@@ -359,6 +359,9 @@ function applySearch() {
 function renderSidebar() {
   const D = S.data, st = D.stats || {};
   $('branch').textContent = 'branch ' + D.branch;
+  const T = D.truncated;
+  $('trunc-note').hidden = !T;
+  if (T) $('trunc-note').textContent = `Projeto grande: mostrando ${T.shown_symbols.toLocaleString('pt-BR')} de ${T.total_symbols.toLocaleString('pt-BR')} símbolos (os com memórias e os mais conectados). Para o resto, use a busca do agente (/cg).`;
   const alerts = [...S.alerts.values()].filter((a) => a.some((x) => x.level === 'high')).length;
   $('chips').innerHTML = [[st.files, 'arquivos'], [st.nodes, 'símbolos'], [st.edges, 'conexões'], [st.memories_active, 'memórias'], [alerts, 'alertas']]
     .map(([v, l]) => `<span><b>${v ?? 0}</b>${l}</span>`).join('');

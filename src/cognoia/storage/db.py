@@ -234,6 +234,10 @@ class CognoiaDB:
             (branch,),
         ).fetchone()
 
+    def clear_index_state(self, branch: str) -> None:
+        """Mark `branch` as not fully indexed (committed with the next structure commit)."""
+        self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))
+
     def set_index_state(self, branch: str, commit_sha: str) -> None:
         self.struct_conn.execute(
             """
@@ -448,20 +452,15 @@ class CognoiaDB:
                 "SELECT id FROM code_nodes WHERE branch = ?", (branch,)
             ).fetchall()
         ]
-        if node_ids:
-            placeholders = ",".join("?" for _ in node_ids)
-            self.struct_conn.execute(
-                f"DELETE FROM search_fts WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                node_ids,
-            )
-            self.struct_conn.execute(
-                f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                node_ids,
-            )
-            if self.vec_loaded:
+        tables = ["search_fts", "vec_sparse"] + (["vec_dense"] if self.vec_loaded else [])
+        # Chunked: a large repo has far more nodes than SQLite's bound-variable limit (32766).
+        for i in range(0, len(node_ids), 500):
+            chunk = node_ids[i : i + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for table in tables:
                 self.struct_conn.execute(
-                    f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                    node_ids,
+                    f"DELETE FROM {table} WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                    chunk,
                 )
         self.struct_conn.execute("DELETE FROM files WHERE branch = ?", (branch,))
         self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))

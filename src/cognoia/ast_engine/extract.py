@@ -328,7 +328,18 @@ def extract_code_source(
                     qual_name = f"{id_prefix}.{qual_name}"
                 node_id = f"{branch}:{rel_path}::{qual_name}"
                 if node_id in seen_ids:
-                    node_id = f"{node_id}@{node.start_point[0] + 1}"
+                    # Same name defined again: suffix the line. Several same-named
+                    # symbols can share a line (e.g. `xs.map(f => ...).filter(f => ...)`
+                    # in JS/TS), so fall back to line:column, then a counter.
+                    base_id = node_id
+                    row, col = node.start_point
+                    node_id = f"{base_id}@{row + 1}"
+                    if node_id in seen_ids:
+                        node_id = f"{base_id}@{row + 1}:{col + 1}"
+                    n = 2
+                    while node_id in seen_ids:
+                        node_id = f"{base_id}@{row + 1}:{col + 1}#{n}"
+                        n += 1
                 seen_ids.add(node_id)
 
                 sig_text = _extract_signature_text(node, source_bytes, spec)

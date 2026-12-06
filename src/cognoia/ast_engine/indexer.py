@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from cognoia.ast_engine.detect import DiscoveredFile, discover_files, discover_single_file
 from cognoia.ast_engine.extract import RawEdgeRef, extract_file
-from cognoia.ast_engine.graph_ops import compute_and_store_metrics
+from cognoia.ast_engine.graph_ops import compute_and_store_metrics, is_test_path
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
 from cognoia.config import CognoiaConfig, load_config
 from cognoia.git_bridge.diff import (
@@ -203,11 +203,17 @@ def _resolve_raw_edges(
                     forced_conf = "EXTRACTED"
 
         if not targets:
-            repo_hits = by_name.get(ref.target_name, [])
-            # Avoid noisy cross-repo INFERRED edges for ubiquitous method names
-            if ref.edge_type == "CALLS" and len(repo_hits) > 3:
+            # Repo-wide match by bare name: only a guess (`path.mkdir()` is not the one
+            # `mkdir` helper some test defines), so it is never EXTRACTED, never lands in a
+            # test file that was not imported, and is dropped for common names.
+            repo_hits = [
+                nid for nid in by_name.get(ref.target_name, [])
+                if not is_test_path(file_path_by_node_id.get(nid, ""))
+            ]
+            if ref.edge_type in ("CALLS", "DOCUMENTS") and len(repo_hits) > 3:
                 continue
             targets = repo_hits
+            forced_conf = "INFERRED"
 
         for dst_id in targets:
             if dst_id == ref.src_id:
@@ -290,9 +296,13 @@ def index_repository(
             current_paths = {f.rel_path for f in current_files}
             to_delete = set(existing_files.keys()) - current_paths
 
+            # No index_state means the last run never finished (killed while embedding or
+            # resolving edges): stored hashes are not proof that edges/vectors exist, so
+            # nothing can be skipped.
+            trust_hashes = not full and index_state is not None
             for item in current_files:
                 prev = existing_files.get(item.rel_path)
-                if not full and prev is not None and prev["file_hash"] == item.file_hash:
+                if trust_hashes and prev is not None and prev["file_hash"] == item.file_hash:
                     skipped += 1
                     continue
                 to_process.append(item)
@@ -328,6 +338,10 @@ def index_repository(
             all_raw_edges.extend(extraction.raw_edges)
             all_direct_edges.extend(extraction.direct_edges)
 
+        if to_process or to_delete:
+            # Nodes are committed before embeddings and edges; if this run dies after this
+            # point, the missing index_state makes the next run redo everything.
+            db.clear_index_state(branch)
         db.commit_structure()
 
         # Generate local dense + sparse embeddings for indexed code nodes if embedder is active

@@ -505,6 +505,13 @@ def analyze_graph_diagnostics(
 
 
 _TEST_FILE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.\w+$|conftest\.py$)")
+
+
+def is_test_path(path: str) -> bool:
+    """True for test files and test directories (tests/, test_*.py, *_test.go, conftest.py)."""
+    return bool(_TEST_FILE.search(path))
+
+
 _CLASS_BASES = re.compile(r"^\s*class\s+\w+\s*\(([^)]*)\)")
 _IGNORED_BASES = {"", "object"}
 

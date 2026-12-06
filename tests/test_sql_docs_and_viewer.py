@@ -124,3 +124,32 @@ def test_viewer_payload_and_http_api(tmp_path: Path) -> None:
     export_graph_file(tmp_path, html_out)
     html_content = html_out.read_text(encoding="utf-8")
     assert "Cognoia Viewer" in html_content and '"ping"' in html_content
+
+
+def test_viewer_payload_is_limited_on_large_repos(tmp_path: Path) -> None:
+    (tmp_path / "core.py").write_text(
+        "def hub():\n    return 1\n\n" + "".join(f"def user_{i}():\n    return hub()\n\n" for i in range(8)),
+        encoding="utf-8",
+    )
+    (tmp_path / "other.py").write_text("def lonely():\n    return 2\n", encoding="utf-8")
+    summary = index_repository(tmp_path, full=True, enable_vec=False)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        mem = db.create_memory(
+            kind="note",
+            title="lonely matters",
+            body="kept because a memory points at it",
+            branch=summary.branch,
+            targets=[{"target_id": f"{summary.branch}:other.py::lonely", "target_kind": "node", "relation": "ABOUT"}],
+        )
+    assert mem
+
+    full = build_viewer_payload(tmp_path)
+    assert full["truncated"] is None
+
+    small = build_viewer_payload(tmp_path, max_symbols=2)
+    syms = {n["name"] for n in small["nodes"] if n["kind"] != "file"}
+    assert syms == {"lonely", "hub"}  # memory-anchored first, then most connected
+    assert small["truncated"]["shown_symbols"] == 2 and small["truncated"]["total_symbols"] == 10
+    ids = {n["id"] for n in small["nodes"]}
+    assert all(e["src_id"] in ids and e["dst_id"] in ids for e in small["edges"])
+    assert {n["file_path"] for n in small["nodes"] if n["kind"] == "file"} <= {"core.py", "other.py"}

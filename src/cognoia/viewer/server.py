@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import sys
 import threading
 import time
 import webbrowser
@@ -42,7 +43,44 @@ def _render_html(
     return page.replace("/*__CSS__*/", css, 1).replace("/*__JS__*/", js, 1)
 
 
-def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
+# A browser cannot lay out (or even download) a whole large repo: hermes-agent has
+# 324k symbols, a 180 MB payload. Above this many symbols the viewer shows a subset.
+VIEWER_MAX_SYMBOLS = 3000
+VIEWER_EDGES_PER_SYMBOL = 7  # 21k edges at the default; more is an unreadable hairball
+
+
+def _limit_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    anchored: set[str],
+    max_symbols: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int] | None]:
+    """Keep the symbols that matter most: memory-anchored first, then the most connected."""
+    symbols = [n for n in nodes if n["kind"] != "file"]
+    if len(symbols) <= max_symbols:
+        return nodes, edges, None
+    symbols.sort(key=lambda n: (n["id"] not in anchored, -(n.get("degree_score") or 0.0), n["id"]))
+    keep = {n["id"] for n in symbols[:max_symbols]}
+    kept_files = {n["file_path"] for n in symbols[:max_symbols]}
+    kept_nodes = [
+        n for n in nodes if n["id"] in keep or (n["kind"] == "file" and n["file_path"] in kept_files)
+    ]
+    ids = {n["id"] for n in kept_nodes}
+    kept_edges = [e for e in edges if e["src_id"] in ids and e["dst_id"] in ids]
+    total_edges = len(kept_edges)
+    if total_edges > max_symbols * VIEWER_EDGES_PER_SYMBOL:
+        # Confident code edges first; inferred and doc links are the first to go.
+        kept_edges.sort(key=lambda e: (e["confidence"] != "EXTRACTED", e["edge_type"] == "DOCUMENTS"))
+        kept_edges = kept_edges[: max_symbols * VIEWER_EDGES_PER_SYMBOL]
+    return kept_nodes, kept_edges, {
+        "shown_symbols": len(keep),
+        "total_symbols": len(symbols),
+        "shown_edges": len(kept_edges),
+        "total_edges": total_edges,
+    }
+
+
+def build_viewer_payload(repo_root: Path, *, max_symbols: int = VIEWER_MAX_SYMBOLS) -> dict[str, Any]:
     """Assemble JSON payload covering Structure, Memories, and History layers."""
     root = repo_root.resolve()
     git_ctx = get_git_context(root)
@@ -50,6 +88,8 @@ def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
         nodes = [dict(r) for r in db.get_all_nodes(git_ctx.branch)]
         edges = [dict(r) for r in db.get_all_edges(git_ctx.branch)]
         memories = [asdict(m) for m in db.list_memories()]
+        anchored = {lnk["target_id"] for m in memories for lnk in m["links"]}
+        nodes, edges, truncated = _limit_graph(nodes, edges, anchored, max_symbols)
 
         memory_edges: list[dict[str, str]] = []
         for m in memories:
@@ -80,6 +120,7 @@ def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
             "telemetry": telemetry,
             "nodes": nodes,
             "edges": edges,
+            "truncated": truncated,
             "memories": memories,
             "memory_edges": memory_edges,
         }
@@ -354,6 +395,15 @@ def make_viewer_handler(
     return ViewerHandler
 
 
+class _ViewerServer(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A tab closed or reloaded mid-response (BrokenPipe/ConnectionReset) is normal for
+        # a local viewer; only print tracebacks for real failures.
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve_viewer(
     repo_root: Path,
     *,
@@ -370,7 +420,7 @@ def serve_viewer(
     """
     tracker = (presence or TabPresence()) if auto_stop else None
     handler = make_viewer_handler(repo_root, tracker)
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _ViewerServer((host, port), handler)
     url = f"http://{host}:{port}/"
 
     if tracker is not None:

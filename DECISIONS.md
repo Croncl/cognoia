@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **64 testes passando** (dez/2026, após os ADRs 013–032).
+  - `uv run --offline pytest -q` → **68 testes passando** (dez/2026, após os ADRs 013–033).
 
 ---
 
@@ -276,6 +276,22 @@
   - A mensagem visível do início de sessão lembra o atalho (`dica: /cg <pergunta> responde pelo grafo`); o Status do `init` confirma que o comando está pronto; o bloco do `CLAUDE.md` diz ao agente que `/cg` pede o fluxo pelo grafo.
   - Regra no `CLAUDE.md`, recall e guarda continuam ativos: custam pouco e ajudam quando funcionam.
 - **Verificação:** `test_cg_command_is_created_respects_user_command_and_is_removed` em [tests/test_uninstall.py](tests/test_uninstall.py).
+
+### ADR-033 — Repositórios Grandes: Índice que se Recupera, Arestas sem Ruído e Viewer Limitado
+- **Contexto:** o hermes-agent (25 mil arquivos, 324 mil símbolos) expôs falhas que os repositórios pequenos não mostram:
+  - lambdas de mesmo nome na mesma linha derrubavam o índice (`UNIQUE constraint failed: code_nodes.id`);
+  - uma execução interrompida depois de gravar os nós deixava o grafo sem arestas, e as seguintes pulavam tudo pelo hash;
+  - o `--full` estourava o limite de variáveis do SQLite;
+  - a busca por nome no repositório inteiro ligava `path.mkdir()` a um `mkdir` de teste como `EXTRACTED` e cada nome entre crases dos `.md` a todos os homônimos (810 mil arestas `DOCUMENTS`);
+  - o viewer tentava baixar 182 MB de JSON.
+- **Decisão:**
+  - ids repetidos caem para `@linha:coluna` e depois `#n` ([extract.py](src/cognoia/ast_engine/extract.py));
+  - o `index_state` é apagado antes de gravar os nós e só com ele presente os hashes permitem pular arquivos: uma execução interrompida é refeita por inteiro ([indexer.py](src/cognoia/ast_engine/indexer.py));
+  - `clear_branch_structure` apaga em lotes de 500;
+  - a busca por nome no repositório inteiro é sempre `INFERRED`, ignora arquivos de teste e é descartada para `CALLS`/`DOCUMENTS` com mais de 3 candidatos (hermes: 1,64 milhão → 799 mil arestas);
+  - acima de 3.000 símbolos o viewer mostra os com memória e os mais conectados, com até 7 arestas por símbolo, e avisa que o grafo foi reduzido (hermes: 182 MB → 6,7 MB); desconexões do navegador não imprimem mais traceback.
+- **Pendente:** `x.foo()` ainda pode casar com o único `foo` do projeto, porque a extração guarda só o nome final; no hermes, `write_text`, `print` e `get` aparecem como os mais conectados. O índice incremental recalcula as métricas do grafo inteiro a cada execução, e os embeddings na CPU dominam o tempo (19 arquivos: ~4,5 min).
+- **Verificação:** [tests/test_extract_ids.py](tests/test_extract_ids.py), [tests/test_interrupted_index.py](tests/test_interrupted_index.py), [tests/test_edge_resolution_noise.py](tests/test_edge_resolution_noise.py), `test_viewer_payload_is_limited_on_large_repos`.
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.
