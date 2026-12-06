@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +94,28 @@ def _is_binary(sample: bytes) -> bool:
     return b"\x00" in sample
 
 
+NOTEBOOK_HARD_LIMIT_BYTES = 100 * 1024 * 1024
+
+
+def _notebook_source_fits(path: Path, size: int, max_bytes: int) -> bool:
+    """Notebooks are judged by their cell sources, not by outputs (plots, tables, HTML).
+
+    A 1.5 MB notebook is usually a few KB of code plus embedded images; skipping it hid
+    every call made from it (and made helpers used only there look unused).
+    """
+    if size > NOTEBOOK_HARD_LIMIT_BYTES:
+        return False
+    try:
+        nb = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+        source = sum(
+            len("".join(c.get("source", [])) if isinstance(c.get("source"), list) else str(c.get("source", "")))
+            for c in nb.get("cells", [])
+        )
+    except (OSError, ValueError, AttributeError):
+        return False
+    return source <= max_bytes
+
+
 def discover_single_file(
     repo_root: Path,
     rel_path: str,
@@ -108,7 +131,9 @@ def discover_single_file(
         return None
 
     size = abs_path.stat().st_size
-    if size > active_cfg.max_file_bytes:
+    if size > active_cfg.max_file_bytes and not (
+        classified[0] == "notebook" and _notebook_source_fits(abs_path, size, active_cfg.max_file_bytes)
+    ):
         return None
 
     raw = abs_path.read_bytes()

@@ -102,3 +102,35 @@ def test_reports_only_really_unused_symbols(tmp_path: Path) -> None:
 
         # another branch's graph cannot be checked against files on disk: nothing reported
         assert find_unused_symbols(db, "some-other-branch") == []
+
+
+def test_large_notebook_is_indexed_and_its_calls_count_as_use(tmp_path: Path) -> None:
+    """A notebook heavy with outputs (plots) must still be indexed by its code cells."""
+    import json as _json
+
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    (tmp_path / "analysis.py").write_text(
+        "def plot_zipf(texts):\n    return texts\n\n\ndef really_dead():\n    return 0\n", encoding="utf-8"
+    )
+    big_png = "iVBORw0KGgo" + "A" * 1_500_000  # ~1.5 MB embedded image, like a real notebook output
+    nb = {
+        "cells": [
+            {"cell_type": "code", "source": ["from analysis import plot_zipf\n", "plot_zipf(['a'])\n"],
+             "outputs": [{"output_type": "display_data", "data": {"image/png": big_png}}],
+             "metadata": {}, "execution_count": 1},
+        ],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5,
+    }
+    (tmp_path / "study.ipynb").write_text(_json.dumps(nb), encoding="utf-8")
+    assert (tmp_path / "study.ipynb").stat().st_size > 1_048_576
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    sig = pygit2.Signature("T", "t@example.com")
+    repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
+    assert CliRunner().invoke(app, ["init", "--no-vec", "--path", str(tmp_path)]).exit_code == 0
+
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        files = {r[0] for r in db.struct_conn.execute("SELECT path FROM files WHERE branch = 'main'")}
+        assert "study.ipynb" in files
+        assert {u["name"] for u in find_unused_symbols(db, "main")} == {"really_dead"}

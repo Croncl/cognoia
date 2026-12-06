@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **49 testes passando** (dez/2026, após os ADRs 013–024).
+  - `uv run --offline pytest -q` → **51 testes passando** (dez/2026, após os ADRs 013–025).
 
 ---
 
@@ -209,6 +209,11 @@
 - **Proteção contra viés do teste:** antes de aplicar, foram acrescentadas 3 perguntas cuja resposta certa é documentação; todas seguem acertadas no modo híbrido.
 - **Resultado (18 perguntas):** híbrido hit@6 61% → 83%, hit@1 44% → 56%, MRR 0,50 → 0,65; só texto hit@6 44% → 50%, mas hit@1 28% → 22% (uma pergunta). Amostra pequena: cada pergunta vale ~5,5 pontos.
 - **Verificação:** [tests/test_ranking.py](tests/test_ranking.py), que falha com o peso em 1,0.
+
+### ADR-025 — Ajustes do Primeiro Teste em Outro Repositório (`previdIA_MBA`)
+- **Notebooks julgados pelo código das células:** o notebook principal (1,56 MB, quase tudo saída gráfica) era ignorado em silêncio pelo limite de 1 MB por arquivo; com isso, 8 de 9 funções apontadas como "sem uso" eram falsos alarmes (usadas só no notebook). Para `.ipynb`, o limite passa a valer para o código das células, com teto de 100 MB por arquivo ([src/cognoia/ast_engine/detect.py](src/cognoia/ast_engine/detect.py)). Resultado: 95 → 99 arquivos indexados e 9 → 1 candidato (o restante, `buscar_anos`, é de fato sem uso).
+- **Ciclos entre funções não são ciclos de import:** recursão mútua (`abrirChat → carregarChats → abrirChat`) recebia o conselho de "extrair tipos para um módulo inferior", que só vale para imports. Agora é severidade baixa, com orientação de checar a condição de parada; ciclos de import seguem severidade alta.
+- **Verificação:** `test_large_notebook_is_indexed_and_its_calls_count_as_use` em [tests/test_unused_symbols.py](tests/test_unused_symbols.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

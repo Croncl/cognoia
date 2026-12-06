@@ -402,13 +402,25 @@ def analyze_graph_diagnostics(
     suggestions: list[dict[str, Any]] = []
     for cyc in circular_deps:
         names = " -> ".join(str(n["name"]) for n in cyc["nodes"])
+        is_import = cyc["kind"] == "import_cycle"
         suggestions.append(
             {
-                "severity": "high",
+                # Import cycles between modules are structural problems; call cycles between
+                # functions are mutual recursion, often intentional (e.g. UI refresh loops).
+                "severity": "high" if is_import else "low",
                 "category": cyc["kind"],
                 "targets": cyc["cycle"],
-                "message": f"Circular dependency detected ({cyc['kind']}): {names}.",
-                "suggested_action": "Extract shared types/interfaces into a lower-level module to break the cycle.",
+                "message": (
+                    f"Circular import between modules: {names}."
+                    if is_import
+                    else f"Mutual recursion between functions: {names}."
+                ),
+                "suggested_action": (
+                    "Extract shared types/interfaces into a lower-level module to break the cycle."
+                    if is_import
+                    else "Usually fine if intentional; check there is a stop condition "
+                    "(no infinite loop or repeated re-render)."
+                ),
             }
         )
     for cp in chokepoints[:2]:
