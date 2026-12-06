@@ -318,22 +318,27 @@ def analyze_graph_diagnostics(
             "closeness": round(float(cl_scores.get(nid, 0.0)), 4),
         }
 
+    # Test helpers called by many tests (fixtures, builders) are not architectural hotspots:
+    # they stay in the graph but are kept out of these rankings.
+    def _is_test(nid: str) -> bool:
+        return bool(_TEST_FILE.search(str(metric_graph.nodes[nid].get("file_path") or "")))
+
     chokepoints = [
         _entry(nid)
         for nid, score in sorted(bw_scores.items(), key=lambda kv: kv[1], reverse=True)
-        if score > 0.0
+        if score > 0.0 and not _is_test(nid)
     ][:top_k]
 
     high_fan_in = [
         _entry(nid)
         for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.in_degree(n), reverse=True)
-        if metric_graph.in_degree(nid) > 0
+        if metric_graph.in_degree(nid) > 0 and not _is_test(nid)
     ][:top_k]
 
     high_fan_out = [
         _entry(nid)
         for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.out_degree(n), reverse=True)
-        if metric_graph.out_degree(nid) > 0
+        if metric_graph.out_degree(nid) > 0 and not _is_test(nid)
     ][:top_k]
 
     # 3. Distances & diameter

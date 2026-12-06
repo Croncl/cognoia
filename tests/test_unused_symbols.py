@@ -134,3 +134,25 @@ def test_large_notebook_is_indexed_and_its_calls_count_as_use(tmp_path: Path) ->
         files = {r[0] for r in db.struct_conn.execute("SELECT path FROM files WHERE branch = 'main'")}
         assert "study.ipynb" in files
         assert {u["name"] for u in find_unused_symbols(db, "main")} == {"really_dead"}
+
+
+def test_test_helpers_are_not_reported_as_hotspots(tmp_path: Path) -> None:
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    (tmp_path / "core.py").write_text("def core_step(x):\n    return x\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    calls = "\n".join(f"def test_{i}():\n    assert _builder() is not None\n" for i in range(8))
+    (tmp_path / "tests" / "test_core.py").write_text(
+        "from core import core_step\n\n\ndef _builder():\n    return core_step(1)\n\n\n" + calls, encoding="utf-8"
+    )
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    sig = pygit2.Signature("T", "t@example.com")
+    repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
+    assert CliRunner().invoke(app, ["init", "--no-vec", "--path", str(tmp_path)]).exit_code == 0
+
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        report = analyze_graph_diagnostics(db, "main")
+    ranked = report["chokepoints"] + report["coupling_hubs"]["high_fan_in"] + report["coupling_hubs"]["high_fan_out"]
+    assert ranked, report
+    assert not [e for e in ranked if str(e["file_path"]).startswith("tests/")], ranked
