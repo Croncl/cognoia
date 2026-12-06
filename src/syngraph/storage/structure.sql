@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS vec_sparse (
     PRIMARY KEY (entity_id, entity_type)
 );
 
+-- Telemetria local de consumo e economia estimada de tokens (zero impacto no Git)
+CREATE TABLE IF NOT EXISTS telemetry_events (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type        TEXT NOT NULL,
+    tokens_delivered  INTEGER NOT NULL DEFAULT 0,
+    baseline_tokens   INTEGER NOT NULL DEFAULT 0,
+    tokens_saved_est  INTEGER NOT NULL DEFAULT 0,
+    gated_skip        INTEGER NOT NULL DEFAULT 0,
+    guard_redirect    INTEGER NOT NULL DEFAULT 0,
+    created_at        TEXT NOT NULL
+);
+
 -- Índices críticos para performance
 CREATE INDEX IF NOT EXISTS idx_files_branch_path
     ON files(branch, path);
@@ -74,3 +86,4 @@ CREATE INDEX IF NOT EXISTS idx_nodes_name
     ON code_nodes(name, branch);
 CREATE INDEX IF NOT EXISTS idx_edges_src ON code_edges(src_id);
 CREATE INDEX IF NOT EXISTS idx_edges_dst ON code_edges(dst_id);
+CREATE INDEX IF NOT EXISTS idx_telemetry_event_type ON telemetry_events(event_type);

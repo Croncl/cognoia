@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from syngraph.ast_engine.detect import DiscoveredFile, discover_files, discover_single_file
 from syngraph.ast_engine.extract import RawEdgeRef, extract_file
@@ -26,6 +26,42 @@ class IndexSummary:
     edges_total: int
     stale_triggered: int
     needs_review_triggered: int
+    memories_backfilled: int = 0
+
+
+def _resolve_relative_import(src_file: str, target_name: str) -> str | None:
+    """Resolve a relative Python (`.mod`, `..pkg.mod`) or JS (`./mod`, `../mod`) specifier."""
+    if not src_file:
+        return None
+    base_dir = PurePosixPath(src_file).parent
+
+    # JS/TS style: `./utils` or `../shared/api`
+    if target_name.startswith(("./", "../")):
+        joined = base_dir / target_name
+        parts: list[str] = []
+        for part in joined.parts:
+            if part == ".":
+                continue
+            if part == "..":
+                if not parts:
+                    return None
+                parts.pop()
+            else:
+                parts.append(part)
+        return "/".join(parts) if parts else None
+
+    # Python style: `.utils` or `..core.db`
+    if target_name.startswith("."):
+        dots = len(target_name) - len(target_name.lstrip("."))
+        rest = target_name[dots:].replace(".", "/")
+        cur = base_dir
+        for _ in range(dots - 1):
+            if str(cur) in ("", "."):
+                return None
+            cur = cur.parent
+        rel_target = (cur / rest) if rest else cur
+        return rel_target.as_posix().removeprefix("./")
+    return None
 
 
 def _resolve_raw_edges(
@@ -33,38 +69,113 @@ def _resolve_raw_edges(
     branch: str,
     raw_edges: list[RawEdgeRef],
 ) -> list[CodeEdgeInput]:
-    """Resolve raw symbol/import names to concrete `code_nodes.id` values in `branch`."""
+    """Resolve raw symbol/import names to concrete `code_nodes.id` values with import scoping."""
     all_nodes = db.get_all_nodes(branch)
     by_name: dict[str, list[str]] = {}
     file_by_stem: dict[str, list[str]] = {}
+    file_by_rel_no_ext: dict[str, str] = {}
+    file_path_by_node_id: dict[str, str] = {}
+    nodes_by_file_and_name: dict[str, dict[str, list[str]]] = {}
 
     for row in all_nodes:
         nid = row["id"]
         name = row["name"]
         kind = row["kind"]
+        rel_path: str = row["file_path"]
+        file_path_by_node_id[nid] = rel_path
         by_name.setdefault(name, []).append(nid)
+        nodes_by_file_and_name.setdefault(rel_path, {}).setdefault(name, []).append(nid)
+
         if kind == "file":
-            rel_path: str = row["file_path"]
-            stem = rel_path.rsplit(".", 1)[0].replace("/", ".")
+            rel_no_ext = rel_path.rsplit(".", 1)[0]
+            file_by_rel_no_ext[rel_no_ext] = nid
+            stem = rel_no_ext.replace("/", ".")
             file_by_stem.setdefault(stem, []).append(nid)
+            if stem.startswith("src."):
+                file_by_stem.setdefault(stem.removeprefix("src."), []).append(nid)
             short_stem = Path(rel_path).stem
             file_by_stem.setdefault(short_stem, []).append(nid)
 
+    # Seed imported file relationships from already-stored IMPORTS edges
+    imported_files_by_src: dict[str, set[str]] = {}
+    for edge in db.get_all_edges(branch):
+        if edge["edge_type"] == "IMPORTS":
+            sf = file_path_by_node_id.get(edge["src_id"])
+            df = file_path_by_node_id.get(edge["dst_id"])
+            if sf and df:
+                imported_files_by_src.setdefault(sf, set()).add(df)
+
     resolved: list[CodeEdgeInput] = []
+
+    # Pass A: Resolve IMPORTS first so CALLS/INHERITS can prioritize imported files
+    non_import_refs: list[RawEdgeRef] = []
     for ref in raw_edges:
+        if ref.edge_type != "IMPORTS":
+            non_import_refs.append(ref)
+            continue
+
+        src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
         targets: list[str] = []
-        if ref.edge_type == "IMPORTS":
-            norm = ref.target_name.lstrip(".").replace("/", ".")
+        rel_resolved = _resolve_relative_import(src_file, ref.target_name)
+        if rel_resolved is not None:
+            for cand in (rel_resolved, f"{rel_resolved}/__init__", f"{rel_resolved}/index"):
+                if cand in file_by_rel_no_ext:
+                    targets.append(file_by_rel_no_ext[cand])
+                    break
+        else:
+            norm = ref.target_name.replace("/", ".")
             targets = file_by_stem.get(norm, [])
             if not targets and "." in norm:
                 targets = file_by_stem.get(norm.split(".")[-1], [])
-        else:
-            targets = by_name.get(ref.target_name, [])
 
         for dst_id in targets:
             if dst_id == ref.src_id:
                 continue
-            conf = "EXTRACTED" if len(targets) == 1 else "INFERRED"
+            dst_file = file_path_by_node_id.get(dst_id)
+            if src_file and dst_file:
+                imported_files_by_src.setdefault(src_file, set()).add(dst_file)
+            resolved.append(
+                CodeEdgeInput(
+                    src_id=ref.src_id,
+                    dst_id=dst_id,
+                    edge_type="IMPORTS",
+                    confidence="EXTRACTED" if len(targets) == 1 else "INFERRED",
+                    source=ref.source,
+                )
+            )
+
+    # Pass B: Resolve CALLS / INHERITS / DOCUMENTS prioritizing same-file & imported modules
+    for ref in non_import_refs:
+        src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
+        targets: list[str] = []
+        forced_conf: str | None = None
+
+        if ref.edge_type in ("CALLS", "INHERITS") and src_file:
+            local_hits = nodes_by_file_and_name.get(src_file, {}).get(ref.target_name, [])
+            if local_hits:
+                targets = local_hits
+                forced_conf = "EXTRACTED"
+            else:
+                imported_hits: list[str] = []
+                for imp_file in imported_files_by_src.get(src_file, set()):
+                    imported_hits.extend(
+                        nodes_by_file_and_name.get(imp_file, {}).get(ref.target_name, [])
+                    )
+                if imported_hits:
+                    targets = imported_hits
+                    forced_conf = "EXTRACTED"
+
+        if not targets:
+            repo_hits = by_name.get(ref.target_name, [])
+            # Avoid noisy cross-repo INFERRED edges for ubiquitous method names
+            if ref.edge_type == "CALLS" and len(repo_hits) > 3:
+                continue
+            targets = repo_hits
+
+        for dst_id in targets:
+            if dst_id == ref.src_id:
+                continue
+            conf = forced_conf or ("EXTRACTED" if len(targets) == 1 else "INFERRED")
             resolved.append(
                 CodeEdgeInput(
                     src_id=ref.src_id,
@@ -193,6 +304,17 @@ def index_repository(
                     db.upsert_code_dense(node.id, dense_vec)
             db.commit_structure()
 
+        # Backfill dense embeddings for existing memories when transitioning from --no-vec or dim change
+        memories_backfilled = 0
+        if active_embedder is not None and db.vec_loaded:
+            missing_mems = db.get_memories_missing_dense_vec()
+            if missing_mems:
+                mem_texts = [f"{m.title}\n{m.body}" for m in missing_mems]
+                mem_vecs = active_embedder.encode_memories(mem_texts)
+                for mem_rec, mem_vec in zip(missing_mems, mem_vecs, strict=True):
+                    db.upsert_memory_dense(mem_rec.id, mem_vec)
+                memories_backfilled = len(missing_mems)
+
         if all_direct_edges:
             db.upsert_edges(all_direct_edges)
         if all_raw_edges:
@@ -241,4 +363,5 @@ def index_repository(
             edges_total=totals["edges"],
             stale_triggered=len(set(stale_ids)),
             needs_review_triggered=len(set(needs_review_ids)),
+            memories_backfilled=memories_backfilled,
         )

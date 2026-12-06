@@ -18,6 +18,8 @@ from syngraph.config import SynGraphConfig, load_config, memory_db_path, structu
 _STORAGE_DIR = Path(__file__).resolve().parent
 _STRUCTURE_SQL = _STORAGE_DIR / "structure.sql"
 _MEMORY_SQL = _STORAGE_DIR / "memory.sql"
+STRUCTURE_SCHEMA_VERSION = 2
+MEMORY_SCHEMA_VERSION = 1
 
 
 def utc_now_iso() -> str:
@@ -115,29 +117,59 @@ class SynGraphDB:
                 self.vec_loaded = False
         return conn
 
+    @staticmethod
+    def _ensure_vec0_table(
+        conn: sqlite3.Connection,
+        table_name: str,
+        ddl_sql: str,
+        expected_dim: int,
+    ) -> None:
+        """Create `vec0` virtual table or recreate it if `embedding_dim` changed."""
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        ).fetchone()
+        if row is not None and f"FLOAT[{expected_dim}]" not in (row["sql"] or ""):
+            conn.execute(f"DROP TABLE IF EXISTS {table_name};")
+        conn.execute(ddl_sql)
+
     def initialize(self) -> None:
-        """Create schemas in both databases and attach memory.db to structure.db."""
+        """Create/migrate schemas in both databases and attach memory.db to structure.db."""
+        struct_ver = int(self.struct_conn.execute("PRAGMA user_version;").fetchone()[0])
+        mem_ver = int(self.mem_conn.execute("PRAGMA user_version;").fetchone()[0])
+
         self.struct_conn.executescript(_STRUCTURE_SQL.read_text(encoding="utf-8"))
         self.mem_conn.executescript(_MEMORY_SQL.read_text(encoding="utf-8"))
 
+        if struct_ver < STRUCTURE_SCHEMA_VERSION:
+            self.struct_conn.execute(f"PRAGMA user_version = {STRUCTURE_SCHEMA_VERSION};")
+        if mem_ver < MEMORY_SCHEMA_VERSION:
+            self.mem_conn.execute(f"PRAGMA user_version = {MEMORY_SCHEMA_VERSION};")
+
         if self.vec_loaded:
             dim = int(self.config.embedding_dim)
-            self.struct_conn.execute(
+            self._ensure_vec0_table(
+                self.struct_conn,
+                "vec_dense",
                 f"""
                 CREATE VIRTUAL TABLE IF NOT EXISTS vec_dense USING vec0(
                     entity_id TEXT,
                     entity_type TEXT,
                     embedding FLOAT[{dim}]
                 );
-                """
+                """,
+                dim,
             )
-            self.mem_conn.execute(
+            self._ensure_vec0_table(
+                self.mem_conn,
+                "vec_memory_dense",
                 f"""
                 CREATE VIRTUAL TABLE IF NOT EXISTS vec_memory_dense USING vec0(
                     memory_id TEXT,
                     embedding FLOAT[{dim}]
                 );
-                """
+                """,
+                dim,
             )
         self.struct_conn.commit()
         self.mem_conn.commit()
@@ -862,6 +894,21 @@ class SynGraphDB:
                 results.append((r["memory_id"], sim))
         return results
 
+    def get_memories_missing_dense_vec(self) -> list[MemoryRecord]:
+        """Return non-superseded memories that do not yet have a `vec_memory_dense` entry."""
+        if not self.vec_loaded:
+            return []
+        rows = self.mem_conn.execute(
+            """
+            SELECT m.*
+            FROM memories m
+            WHERE m.status != 'superseded'
+              AND m.id NOT IN (SELECT memory_id FROM vec_memory_dense)
+            ORDER BY m.id ASC
+            """
+        ).fetchall()
+        return [self._row_to_memory(r, self._get_links_for_memory(r["id"])) for r in rows]
+
     def get_memory_history(self, memory_id: str) -> list[MemoryRecord]:
         """Return the full chronological version chain containing `memory_id`."""
         current = self.get_memory(memory_id)
@@ -894,3 +941,112 @@ class SynGraphDB:
             chain.append(child)
             cur_id = child.id
         return chain
+
+    # ------------------------------------------------------------------
+    # Local token telemetry & estimated savings
+    # ------------------------------------------------------------------
+    def estimate_files_tokens(self, rel_paths: list[str]) -> int:
+        """Estimate full-file token cost (~4 bytes/token) for a set of repo-relative files."""
+        total_bytes = 0
+        for rel in dict.fromkeys(rel_paths):
+            if not rel:
+                continue
+            full_path = self.repo_root / rel
+            if full_path.is_file():
+                total_bytes += full_path.stat().st_size
+        if total_bytes == 0:
+            return 0
+        return max(1, (total_bytes + 3) // 4)
+
+    def estimate_line_slice_tokens(
+        self, rel_path: str | None, start_line: int | None, end_line: int | None
+    ) -> int:
+        """Estimate tokens for the targeted `[start_line, end_line]` slice of a file."""
+        if not rel_path or start_line is None or end_line is None:
+            return 0
+        full_path = self.repo_root / rel_path
+        if not full_path.is_file():
+            return 0
+        lines = full_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lo = max(0, int(start_line) - 1)
+        hi = min(len(lines), int(end_line))
+        slice_text = "\n".join(lines[lo:hi])
+        return max(1, (len(slice_text) + 3) // 4) if slice_text else 0
+
+    def record_telemetry(
+        self,
+        event_type: str,
+        *,
+        tokens_delivered: int = 0,
+        baseline_tokens: int = 0,
+        tokens_saved_est: int | None = None,
+        gated_skip: int = 0,
+        guard_redirect: int = 0,
+    ) -> None:
+        saved = (
+            max(0, int(baseline_tokens) - int(tokens_delivered))
+            if tokens_saved_est is None
+            else max(0, int(tokens_saved_est))
+        )
+        self.struct_conn.execute(
+            """
+            INSERT INTO telemetry_events(
+                event_type, tokens_delivered, baseline_tokens,
+                tokens_saved_est, gated_skip, guard_redirect, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_type,
+                int(tokens_delivered),
+                int(baseline_tokens),
+                saved,
+                int(gated_skip),
+                int(guard_redirect),
+                utc_now_iso(),
+            ),
+        )
+        self.struct_conn.commit()
+
+    def get_telemetry_summary(self) -> dict[str, Any]:
+        """Aggregate local token usage, estimated savings vs full-file reads, and gating stats."""
+        agg = self.struct_conn.execute(
+            """
+            SELECT
+                COUNT(*) AS events,
+                COALESCE(SUM(tokens_delivered), 0) AS tokens_delivered,
+                COALESCE(SUM(baseline_tokens), 0) AS baseline_tokens,
+                COALESCE(SUM(tokens_saved_est), 0) AS estimated_tokens_saved,
+                COALESCE(SUM(gated_skip), 0) AS gated_skips,
+                COALESCE(SUM(guard_redirect), 0) AS guard_redirects
+            FROM telemetry_events
+            """
+        ).fetchone()
+        by_type_rows = self.struct_conn.execute(
+            """
+            SELECT
+                event_type,
+                COUNT(*) AS events,
+                COALESCE(SUM(tokens_delivered), 0) AS tokens_delivered,
+                COALESCE(SUM(baseline_tokens), 0) AS baseline_tokens,
+                COALESCE(SUM(tokens_saved_est), 0) AS estimated_tokens_saved,
+                COALESCE(SUM(gated_skip), 0) AS gated_skips,
+                COALESCE(SUM(guard_redirect), 0) AS guard_redirects
+            FROM telemetry_events
+            GROUP BY event_type
+            ORDER BY events DESC, event_type ASC
+            """
+        ).fetchall()
+        baseline = int(agg["baseline_tokens"])
+        saved = int(agg["estimated_tokens_saved"])
+        pct = round((saved / baseline) * 100.0, 1) if baseline > 0 else 0.0
+        return {
+            "events": int(agg["events"]),
+            "tokens_delivered": int(agg["tokens_delivered"]),
+            "baseline_tokens": baseline,
+            "estimated_tokens_saved": saved,
+            "estimated_savings_pct": pct,
+            "gated_skips": int(agg["gated_skips"]),
+            "guard_redirects": int(agg["guard_redirects"]),
+            "by_event": [dict(r) for r in by_type_rows],
+        }

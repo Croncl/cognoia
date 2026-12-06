@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from syngraph.ast_engine.indexer import index_repository
-from syngraph.storage.db import SynGraphDB
+from syngraph.config import SynGraphConfig
+from syngraph.memory_engine.embeddings import EncodedBatch
+from syngraph.storage.db import MEMORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION, SynGraphDB
 from syngraph.storage.sync_jsonl import export_memories, import_memories
 
 
@@ -95,3 +97,72 @@ def test_jsonl_export_and_idempotent_import(tmp_path: Path) -> None:
         rec2 = db2.get_memory(m2)
         assert rec1 is not None and rec1.status == "superseded"
         assert rec2 is not None and rec2.supersedes_id == m1 and rec2.version == 2
+
+
+class _SimpleDimEmbedder:
+    def __init__(self, dim: int) -> None:
+        self.dim = dim
+
+    def encode_code(self, texts: list[str]) -> EncodedBatch:
+        return EncodedBatch(
+            dense=[[1.0] + [0.0] * (self.dim - 1) for _ in texts],
+            sparse=[{"sym": 1.0} for _ in texts],
+        )
+
+    def encode_memories(self, texts: list[str]) -> list[list[float]]:
+        return [[1.0] + [0.0] * (self.dim - 1) for _ in texts]
+
+    def encode_query(self, query: str, *, include_dense: bool = True, include_sparse: bool = True):
+        return ([1.0] + [0.0] * (self.dim - 1), {"sym": 1.0})
+
+    def rerank_colbert(self, query: str, documents: list[str]) -> list[float]:
+        return [0.5 for _ in documents]
+
+
+def test_schema_version_dim_migration_and_memory_backfill(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+    # Start in light mode (--no-vec) and store a memory without vector
+    light_cfg = SynGraphConfig(mode="light", embedding_dim=8, use_vec=False)
+    s1 = index_repository(tmp_path, full=True, enable_vec=False, cfg=light_cfg)
+    with SynGraphDB(tmp_path, config=light_cfg, enable_vec=False) as db:
+        struct_ver = db.struct_conn.execute("PRAGMA user_version;").fetchone()[0]
+        mem_ver = db.mem_conn.execute("PRAGMA user_version;").fetchone()[0]
+        assert struct_ver == STRUCTURE_SCHEMA_VERSION
+        assert mem_ver == MEMORY_SCHEMA_VERSION
+        mem_id = db.create_memory(
+            kind="decision",
+            title="Light mode memory",
+            body="Recorded before enabling vectors.",
+            branch=s1.branch,
+            scope="global",
+        )
+
+    # Transition to vector mode (dim=8): backfill populates vec_memory_dense automatically
+    vec_cfg_8 = SynGraphConfig(mode="standard", embedding_dim=8, use_vec=True)
+    s2 = index_repository(
+        tmp_path,
+        full=True,
+        enable_vec=True,
+        cfg=vec_cfg_8,
+        embedder=_SimpleDimEmbedder(8),
+    )
+    assert s2.memories_backfilled == 1
+    with SynGraphDB(tmp_path, config=vec_cfg_8, enable_vec=True) as db:
+        hits = db.search_memory_dense([1.0] + [0.0] * 7, limit=5)
+        assert hits[0][0] == mem_id
+
+    # Change embedding_dim (8 -> 4): vec_dense & vec_memory_dense recreate safely and backfill runs
+    vec_cfg_4 = SynGraphConfig(mode="standard", embedding_dim=4, use_vec=True)
+    s3 = index_repository(
+        tmp_path,
+        full=True,
+        enable_vec=True,
+        cfg=vec_cfg_4,
+        embedder=_SimpleDimEmbedder(4),
+    )
+    assert s3.memories_backfilled == 1
+    with SynGraphDB(tmp_path, config=vec_cfg_4, enable_vec=True) as db:
+        assert db.get_memory(mem_id) is not None
+        hits4 = db.search_memory_dense([1.0, 0.0, 0.0, 0.0], limit=5)
+        assert hits4[0][0] == mem_id

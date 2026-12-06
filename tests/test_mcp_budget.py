@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -36,9 +37,22 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
             scope="global",
         )
 
-    # Verify FastMCP registers all 6 consolidated tools
+    # Verify FastMCP registers all 6 consolidated tools with valid JSON schemas
     mcp = create_mcp_server(tmp_path)
     assert mcp.name == "syngraph"
+    tools = asyncio.run(mcp.list_tools())
+    tool_names = {t.name for t in tools}
+    assert tool_names == {
+        "inspect_context",
+        "query_brain",
+        "trace_path",
+        "graph_overview",
+        "remember",
+        "memory_ops",
+    }
+    for tool in tools:
+        assert isinstance(tool.parameters, dict)
+        assert tool.parameters.get("type") == "object"
 
     svc = SynGraphToolService(tmp_path)
     rem = svc.remember(

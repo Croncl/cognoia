@@ -50,6 +50,8 @@ _VIEWER_HTML = """<!doctype html>
     <label><input type="checkbox" id="layer-history" /> Histórico (Superseded)</label>
     <h2>Diagnostics</h2>
     <div id="diag" style="font-size:12px;line-height:1.5;color:#cbd5e1;"></div>
+    <h2>Token Telemetry (Est.)</h2>
+    <div id="telemetry" style="font-size:12px;line-height:1.5;color:#cbd5e1;"></div>
     <h2>Stats</h2>
     <div id="stats" style="font-size:13px;line-height:1.6;"></div>
   </aside>
@@ -68,6 +70,8 @@ _VIEWER_HTML = """<!doctype html>
       DATA = await res.json();
       document.getElementById('meta').textContent = `Branch: ${DATA.branch}`;
       document.getElementById('stats').innerHTML = Object.entries(DATA.stats).map(([k,v]) => `<div>${k}: <b>${v}</b></div>`).join('');
+      const tel = DATA.telemetry || {};
+      document.getElementById('telemetry').innerHTML = `<div>delivered: <b>${tel.tokens_delivered||0}</b> · saved_est: <b>${tel.estimated_tokens_saved||0}</b> (${tel.estimated_savings_pct||0}%)</div><div>gated_skips: <b>${tel.gated_skips||0}</b> · guard_redirects: <b>${tel.guard_redirects||0}</b></div>`;
       const dRes = await fetch('/api/diagnostics');
       const DIAG = await dRes.json();
       const s = DIAG.summary || {};
@@ -162,9 +166,11 @@ def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
                 )
 
         stats = db.stats(branch=git_ctx.branch)
+        telemetry = db.get_telemetry_summary()
         return {
             "branch": git_ctx.branch,
             "stats": stats,
+            "telemetry": telemetry,
             "nodes": nodes,
             "edges": edges,
             "memories": memories,

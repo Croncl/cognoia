@@ -124,6 +124,29 @@
 
 ---
 
+### ADR-011 — Versionamento de Schema (`PRAGMA user_version`), Backfill Vetorial e Resolução Escopada de Imports/Calls
+- **Contexto:** Antes de inicializar o SynGraph em projetos reais, identificaram-se quatro pontos de robustez: (1) evolução futura do schema de `memory.db` e troca de `embedding_dim` sem perda de dados; (2) preenchimento automático de vetores em `vec_memory_dense` ao sair do modo `--no-vec`; (3) redução de falsos positivos `INFERRED` em `CALLS` e suporte a imports relativos (`.mod`, `..pkg.mod`, `./mod`); e (4) validação real de schemas JSON gerados pelo `FastMCP`.
+- **Decisão:**
+  - **Versionamento e migração de `vec0` ([src/syngraph/storage/db.py](src/syngraph/storage/db.py)):** definir `STRUCTURE_SCHEMA_VERSION = 1` e `MEMORY_SCHEMA_VERSION = 1` via `PRAGMA user_version`, e recriar `vec_dense` / `vec_memory_dense` automaticamente via `_ensure_vec0_table` caso `FLOAT[{embedding_dim}]` mude, preservando integralmente as tabelas `memories` e `memory_links`.
+  - **Backfill de memórias ([src/syngraph/ast_engine/indexer.py](src/syngraph/ast_engine/indexer.py)):** `index_repository` consulta `get_memories_missing_dense_vec()` e popula `vec_memory_dense` para memórias não-superseded criadas enquanto o projeto estava em modo `--no-vec` (ou após mudança de `embedding_dim`).
+  - **Imports relativos e `CALLS` escopados ([src/syngraph/ast_engine/extract.py](src/syngraph/ast_engine/extract.py), [src/syngraph/ast_engine/indexer.py](src/syngraph/ast_engine/indexer.py)):** `_collect_imports` preserva prefixos relativos (`.`/`..`, `./`/`../`) e `_resolve_raw_edges` resolve `IMPORTS` relativos com `_resolve_relative_import`, priorizando para `CALLS`/`INHERITS` definições no mesmo arquivo ou em módulos importados (`EXTRACTED`) e filtrando homônimos ambíguos (`len(repo_hits) > 3`).
+  - **Validação real dos schemas MCP ([tests/test_mcp_budget.py](tests/test_mcp_budget.py)):** `asyncio.run(mcp.list_tools())` verifica registro e schema JSON (`parameters`) das 6 tools no `FastMCP`.
+- **Verificação:** coberto por `test_schema_version_dim_migration_and_memory_backfill` ([tests/test_storage_and_sync.py](tests/test_storage_and_sync.py)), `test_relative_imports_and_scoped_calls_resolution` ([tests/test_incremental_git.py](tests/test_incremental_git.py)) e `test_mcp_six_tools_and_token_budgets` ([tests/test_mcp_budget.py](tests/test_mcp_budget.py)).
+
+---
+
+### ADR-012 — Telemetria Local de Tokens e Economia Estimada (`telemetry_events`)
+- **Contexto:** Necessidade de acompanhar o consumo real de contexto do SynGraph e estimar a economia em relação à leitura integral de arquivos sem inflar schemas MCP nem simular precisão absoluta onde o comportamento do LLM é não-determinístico.
+- **Decisão:**
+  - **Storage em `structure.db` (`STRUCTURE_SCHEMA_VERSION = 2`):** tabela `telemetry_events` ([src/syngraph/storage/structure.sql](src/syngraph/storage/structure.sql)) armazena `event_type`, `tokens_delivered`, `baseline_tokens`, `tokens_saved_est`, `gated_skip`, `guard_redirect` e `created_at` — mantendo `memory.db` e o Git livres de ruído operacional.
+  - **Metodologia explícita (exato vs. estimado):**
+    - *Exato:* `tokens_delivered` (payload + fatia `[start_line, end_line]` em `inspect_context`, ou texto injetado em `SessionStart`/`UserPromptSubmit`), `gated_skips` (prompts `MISS`/`WEAK` suprimidos a `0` tokens) e `guard_redirects` (`PreToolUse` redirecionando `Glob`/`Grep` ou `Read` repetido).
+    - *Estimado:* `baseline_tokens` compara contra o tamanho integral (`bytes / 4`) dos arquivos tocados em `inspect_context`/`query_brain`/`prompt_recall` (e `token_budget_prompt` para gating `MISS`/`WEAK`). Em `trace_path`, `graph_overview` e `session_start`, `tokens_saved_est = 0` para não inflar economia artificialmente.
+  - **Zero overhead nos agentes:** nenhuma informação de telemetria é retornada nos payloads MCP; a visualização é exclusivamente local para humanos via `syngraph stats [--json]` ([src/syngraph/cli.py](src/syngraph/cli.py)) e `/api/graph` no viewer ([src/syngraph/viewer/server.py](src/syngraph/viewer/server.py)).
+- **Verificação:** coberto por [tests/test_telemetry.py](tests/test_telemetry.py).
+
+---
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `syngraph init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

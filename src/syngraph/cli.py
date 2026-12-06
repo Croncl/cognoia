@@ -271,19 +271,39 @@ def stale(
 
 @app.command()
 def stats(
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print graph and token telemetry stats as JSON.")
+    ] = False,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Show graph size, hub nodes, and memory counts for the current branch."""
+    """Show graph size, hub nodes, memory counts, and estimated token savings."""
     root = _resolve_root(path)
     git_ctx = get_git_context(root)
     with SynGraphDB(root, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
         hubs = god_nodes(db, git_ctx.branch, limit=5)
+        telemetry = db.get_telemetry_summary()
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {"branch": git_ctx.branch, "stats": s, "hubs": hubs, "telemetry": telemetry},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
 
     console.print(
         f"Branch [bold]{git_ctx.branch}[/bold] ({git_ctx.head_sha[:8]}): "
         f"files={s['files']} nodes={s['nodes']} edges={s['edges']} "
         f"memories_active={s['memories_active']} memories_stale={s['memories_stale']}"
+    )
+    console.print(
+        f"Token Telemetry (est. vs full-file reads): events={telemetry['events']} "
+        f"delivered={telemetry['tokens_delivered']} baseline={telemetry['baseline_tokens']} "
+        f"saved_est={telemetry['estimated_tokens_saved']} ({telemetry['estimated_savings_pct']}%) "
+        f"gated_skips={telemetry['gated_skips']} guard_redirects={telemetry['guard_redirects']}"
     )
     if hubs:
         table = Table(title="Top Hub Symbols")

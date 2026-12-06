@@ -156,7 +156,7 @@ class SynGraphToolService:
                     else:
                         staleness_alerts.append(entry)
 
-            return {
+            result = {
                 "found": True,
                 "branch": git_ctx.branch,
                 "centrality": node_centrality_profile(graph, primary_id),
@@ -176,6 +176,19 @@ class SynGraphToolService:
                 "memories": active_memories,
                 "staleness_alerts": staleness_alerts,
             }
+            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
+            slice_tokens = db.estimate_line_slice_tokens(
+                primary["file_path"], primary["start_line"], primary["end_line"]
+            )
+            baseline = db.estimate_files_tokens(
+                [n["file_path"] for n in nodes[:5] if n.get("file_path")]
+            )
+            db.record_telemetry(
+                "inspect_context",
+                tokens_delivered=payload_tokens + slice_tokens,
+                baseline_tokens=max(payload_tokens + slice_tokens, baseline),
+            )
+            return result
 
     def query_brain(
         self,
@@ -194,7 +207,7 @@ class SynGraphToolService:
                 scope=scope,
                 limit=limit,
             )
-            return {
+            result = {
                 "confidence": res.confidence,
                 "branch": git_ctx.branch,
                 "hits": [
@@ -212,6 +225,16 @@ class SynGraphToolService:
                     for h in res.hits
                 ],
             }
+            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
+            hit_files = [h["file_path"] for h in result["hits"] if h.get("file_path")]
+            baseline = db.estimate_files_tokens(hit_files) if hit_files else payload_tokens
+            db.record_telemetry(
+                "query_brain",
+                tokens_delivered=payload_tokens,
+                baseline_tokens=max(payload_tokens, baseline),
+                gated_skip=1 if res.confidence == "MISS" else 0,
+            )
+            return result
 
     def trace_path(self, src: str, dst: str) -> dict[str, Any]:
         """Find shortest path with confidence tags and reverse impact callers for `src`."""
@@ -243,23 +266,33 @@ class SynGraphToolService:
                         }
                     )
 
-            return {
+            result = {
                 **path_info,
                 "src_id": src_id,
                 "dst_id": dst_id,
                 "affected": affected[:15],
             }
+            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
+            db.record_telemetry(
+                "trace_path",
+                tokens_delivered=payload_tokens,
+                baseline_tokens=payload_tokens,
+                tokens_saved_est=0,
+            )
+            return result
 
     def graph_overview(self, mode: str = "stats") -> dict[str, Any]:
         """Inspect `hubs`, `clusters`, `stats`, or `diagnostics` for the current branch."""
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
             if mode == "diagnostics":
-                return {"mode": "diagnostics", **analyze_graph_diagnostics(db, git_ctx.branch)}
-            if mode == "hubs":
-                return {"mode": "hubs", "branch": git_ctx.branch, "hubs": god_nodes(db, git_ctx.branch)}
-
-            if mode == "clusters":
+                result: dict[str, Any] = {
+                    "mode": "diagnostics",
+                    **analyze_graph_diagnostics(db, git_ctx.branch),
+                }
+            elif mode == "hubs":
+                result = {"mode": "hubs", "branch": git_ctx.branch, "hubs": god_nodes(db, git_ctx.branch)}
+            elif mode == "clusters":
                 rows = db.struct_conn.execute(
                     """
                     SELECT cn.community_id, cn.name, cn.kind, f.path AS file_path
@@ -288,31 +321,39 @@ class SynGraphToolService:
                     }
                     for cid, members in sorted(clusters.items())
                 ]
-                return {"mode": "clusters", "branch": git_ctx.branch, "clusters": formatted}
+                result = {"mode": "clusters", "branch": git_ctx.branch, "clusters": formatted}
+            else:
+                base_stats = db.stats(branch=git_ctx.branch)
+                lang_rows = db.struct_conn.execute(
+                    "SELECT COALESCE(language, kind) AS lang, COUNT(*) AS cnt FROM files WHERE branch = ? GROUP BY lang",
+                    (git_ctx.branch,),
+                ).fetchall()
+                edge_rows = db.struct_conn.execute(
+                    """
+                    SELECT ce.edge_type, COUNT(*) AS cnt
+                    FROM code_edges ce
+                    JOIN code_nodes cn ON cn.id = ce.src_id
+                    WHERE cn.branch = ?
+                    GROUP BY ce.edge_type
+                    """,
+                    (git_ctx.branch,),
+                ).fetchall()
+                result = {
+                    "mode": "stats",
+                    "branch": git_ctx.branch,
+                    **base_stats,
+                    "languages": {r["lang"]: int(r["cnt"]) for r in lang_rows},
+                    "edge_distribution": {r["edge_type"]: int(r["cnt"]) for r in edge_rows},
+                }
 
-            # Default: stats
-            base_stats = db.stats(branch=git_ctx.branch)
-            lang_rows = db.struct_conn.execute(
-                "SELECT COALESCE(language, kind) AS lang, COUNT(*) AS cnt FROM files WHERE branch = ? GROUP BY lang",
-                (git_ctx.branch,),
-            ).fetchall()
-            edge_rows = db.struct_conn.execute(
-                """
-                SELECT ce.edge_type, COUNT(*) AS cnt
-                FROM code_edges ce
-                JOIN code_nodes cn ON cn.id = ce.src_id
-                WHERE cn.branch = ?
-                GROUP BY ce.edge_type
-                """,
-                (git_ctx.branch,),
-            ).fetchall()
-            return {
-                "mode": "stats",
-                "branch": git_ctx.branch,
-                **base_stats,
-                "languages": {r["lang"]: int(r["cnt"]) for r in lang_rows},
-                "edge_distribution": {r["edge_type"]: int(r["cnt"]) for r in edge_rows},
-            }
+            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
+            db.record_telemetry(
+                "graph_overview",
+                tokens_delivered=payload_tokens,
+                baseline_tokens=payload_tokens,
+                tokens_saved_est=0,
+            )
+            return result
 
     def remember(
         self,

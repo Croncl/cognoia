@@ -31,6 +31,7 @@ class RawEdgeRef:
     edge_type: str  # 'IMPORTS' | 'CALLS' | 'INHERITS' | 'DOCUMENTS' | 'CELL_USES'
     confidence: str = "EXTRACTED"
     source: str = "ast"
+    src_file: str = ""
 
 
 @dataclass
@@ -226,9 +227,28 @@ def _collect_imports(root: Node, source_bytes: bytes, spec: LanguageSpec) -> lis
     while stack:
         cur = stack.pop()
         if cur.type in spec.import_types:
-            text = _node_text(cur, source_bytes)
-            # Extract module / symbol tokens
-            for m in re.findall(r"[A-Za-z_][A-Za-z0-9_./]*", text):
+            text = _node_text(cur, source_bytes).strip()
+            if cur.type == "import_from_statement":
+                m_from = re.match(
+                    r"^from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$",
+                    text,
+                    re.DOTALL,
+                )
+                if m_from:
+                    mod = m_from.group(1)
+                    syms_raw = m_from.group(2)
+                    if mod.rstrip(".") == "":
+                        for sym in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", syms_raw):
+                            if sym != "as":
+                                imports.append(f"{mod}{sym}")
+                    else:
+                        imports.append(mod)
+                    continue
+            quoted = re.findall(r"['\"]([^'\"]+)['\"]", text)
+            if quoted:
+                imports.extend(quoted)
+                continue
+            for m in re.findall(r"\.?[A-Za-z_][A-Za-z0-9_./]*", text):
                 if m not in {"import", "from", "as", "use", "include", "require"}:
                     imports.append(m)
             continue
@@ -278,7 +298,13 @@ def extract_code_source(
 
     for imp in _collect_imports(root, source_bytes, spec):
         extraction.raw_edges.append(
-            RawEdgeRef(src_id=file_node_id, target_name=imp, edge_type="IMPORTS", source="import_resolver")
+            RawEdgeRef(
+                src_id=file_node_id,
+                target_name=imp,
+                edge_type="IMPORTS",
+                source="import_resolver",
+                src_file=rel_path,
+            )
         )
 
     seen_ids: set[str] = {file_node_id}
@@ -328,14 +354,24 @@ def extract_code_source(
                 if symbol_kind == "class" and language == "python":
                     for base in _collect_python_superclasses(node, source_bytes):
                         extraction.raw_edges.append(
-                            RawEdgeRef(src_id=node_id, target_name=base, edge_type="INHERITS")
+                            RawEdgeRef(
+                                src_id=node_id,
+                                target_name=base,
+                                edge_type="INHERITS",
+                                src_file=rel_path,
+                            )
                         )
 
                 if symbol_kind in ("function", "method"):
                     for callee in _collect_calls(node, source_bytes, spec):
                         if callee != name:
                             extraction.raw_edges.append(
-                                RawEdgeRef(src_id=node_id, target_name=callee, edge_type="CALLS")
+                                RawEdgeRef(
+                                    src_id=node_id,
+                                    target_name=callee,
+                                    edge_type="CALLS",
+                                    src_file=rel_path,
+                                )
                             )
 
                 if symbol_kind in ("class", "interface"):

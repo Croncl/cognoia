@@ -75,7 +75,10 @@ def handle_session_start(repo_root: Path) -> dict[str, Any]:
             lines.append(f"- {mem.title}: {mem.body[:80]}")
 
     text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_session)
-    return {"text": text, "tokens": estimate_tokens(text)}
+    tok = estimate_tokens(text)
+    with SynGraphDB(root, config=cfg, enable_vec=False) as db:
+        db.record_telemetry("session_start", tokens_delivered=tok, baseline_tokens=tok, tokens_saved_est=0)
+    return {"text": text, "tokens": tok}
 
 
 def handle_prompt_submit(
@@ -94,21 +97,32 @@ def handle_prompt_submit(
         retriever = HybridRetriever(db, embedder=active_embedder)
         res = retriever.fast_prompt_recall(prompt, branch=git_ctx.branch, limit=3)
 
-    if res.confidence != "STRONG" or not res.hits:
-        return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0}
+        if res.confidence != "STRONG" or not res.hits:
+            db.record_telemetry(
+                "prompt_recall",
+                tokens_delivered=0,
+                baseline_tokens=cfg.token_budget_prompt,
+                tokens_saved_est=cfg.token_budget_prompt,
+                gated_skip=1,
+            )
+            return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0}
 
-    lines = ["[SynGraph Recall]"]
-    for hit in res.hits[:3]:
-        loc = f" ({hit.file_path}:{hit.start_line}-{hit.end_line})" if hit.file_path else ""
-        lines.append(f"- [{hit.entity_type}] {hit.title}{loc}: {hit.summary[:100]}")
+        lines = ["[SynGraph Recall]"]
+        for hit in res.hits[:3]:
+            loc = f" ({hit.file_path}:{hit.start_line}-{hit.end_line})" if hit.file_path else ""
+            lines.append(f"- [{hit.entity_type}] {hit.title}{loc}: {hit.summary[:100]}")
 
-    text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_prompt)
-    return {
-        "inject": True,
-        "confidence": res.confidence,
-        "text": text,
-        "tokens": estimate_tokens(text),
-    }
+        text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_prompt)
+        tok = estimate_tokens(text)
+        hit_files = [h.file_path for h in res.hits[:3] if h.file_path]
+        baseline = max(tok, db.estimate_files_tokens(hit_files)) if hit_files else tok
+        db.record_telemetry("prompt_recall", tokens_delivered=tok, baseline_tokens=baseline)
+        return {
+            "inject": True,
+            "confidence": res.confidence,
+            "text": text,
+            "tokens": tok,
+        }
 
 
 def handle_pre_tool_use(
@@ -122,6 +136,8 @@ def handle_pre_tool_use(
     graph_queried = bool(state.get("graph_queried", False))
 
     if tool_name in ("Glob", "Grep") and not graph_queried:
+        with SynGraphDB(root, enable_vec=False) as db:
+            db.record_telemetry("hook_guard", guard_redirect=1)
         return {
             "decision": "advise",
             "reason": (
@@ -147,6 +163,8 @@ def handle_pre_tool_use(
         _save_session_state(root, state)
 
         if prev_reads >= 1 and not graph_queried:
+            with SynGraphDB(root, enable_vec=False) as db:
+                db.record_telemetry("hook_guard", guard_redirect=1)
             return {
                 "decision": "advise",
                 "reason": (
