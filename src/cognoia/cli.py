@@ -31,6 +31,14 @@ from cognoia.config import (
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
 from cognoia.memory_engine.embeddings import get_embedder
+from cognoia.memory_engine.evaluation import (
+    MODES,
+    EvalCase,
+    add_case,
+    eval_path,
+    load_cases,
+    run_eval,
+)
 from cognoia.memory_engine.lifecycle import (
     latest_session_summary,
     revalidate_memory,
@@ -69,6 +77,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 sync_app = typer.Typer(help="Export or import memories (JSONL or compressed chunks) for Git sync.")
+eval_app = typer.Typer(help="Measure retrieval quality on a set of questions with known answers.")
 memory_app = typer.Typer(help="Curate memories: topics, suggestions, compare, judge, handoff.")
 hooks_app = typer.Typer(help="Manage Git or agent hooks.")
 git_hooks_app = typer.Typer(help="Install or remove incremental Git hooks.")
@@ -76,6 +85,7 @@ git_hooks_app = typer.Typer(help="Install or remove incremental Git hooks.")
 hooks_app.add_typer(git_hooks_app, name="git")
 app.add_typer(sync_app, name="sync")
 app.add_typer(memory_app, name="memory")
+app.add_typer(eval_app, name="eval")
 app.add_typer(hooks_app, name="hooks")
 
 console = Console()
@@ -727,6 +737,62 @@ def uninstall(
         "Open a new agent session to unload Cognoia. "
         "To remove the command from this machine: [bold]uv tool uninstall cognoia[/bold]"
     )
+
+
+@eval_app.command("run")
+def eval_run(
+    file: Annotated[Path | None, typer.Option("--file", "-f", help="Eval set (default .cognoia/eval.jsonl).")] = None,
+    limit: Annotated[int, typer.Option("--limit", "-k", help="Results per query (k).")] = 6,
+    modes: Annotated[str, typer.Option("--modes", help=f"Comma list of: {', '.join(MODES)}.")] = ",".join(MODES),
+    show_misses: Annotated[bool, typer.Option("--misses", help="List the questions each mode missed.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print machine-readable results.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Compare lexical, hybrid and reranked retrieval on questions with known answers."""
+    root = _resolve_root(path)
+    cases = load_cases(file or eval_path(root))
+    if not cases:
+        console.print(
+            "No eval cases yet. Add one with: [bold]cognoia eval add \"question\" --expect <id or title part>[/bold]"
+        )
+        raise typer.Exit(1)
+    cfg = load_config(root)
+    wanted = tuple(m.strip() for m in modes.split(",") if m.strip())
+    embedder = get_embedder(cfg) if cfg.vec_enabled and any(m != "fts" for m in wanted) else None
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
+        results = run_eval(db, cases, branch=git_ctx.branch, embedder=embedder, modes=wanted, limit=limit)
+
+    if as_json:
+        print(json.dumps([r.__dict__ for r in results], ensure_ascii=False, indent=2))
+        return
+    tbl = Table(title=f"Retrieval eval · {len(cases)} questions · k={limit} · branch {git_ctx.branch}")
+    for col in ("Mode", "hit@1", "hit@3", f"hit@{limit}", "MRR", "avg ms"):
+        tbl.add_column(col, justify="left" if col == "Mode" else "right")
+    for r in results:
+        tbl.add_row(r.mode, f"{r.hit1:.0%}", f"{r.hit3:.0%}", f"{r.hitk:.0%}", f"{r.mrr:.2f}", f"{r.avg_ms:.0f}")
+    console.print(tbl)
+    if not embedder and any(m != "fts" for m in wanted):
+        console.print("[dim]Vector modes skipped: vector search is off (mode=light) or BGE-M3 is not installed.[/dim]")
+    if show_misses:
+        for r in results:
+            for q in r.misses:
+                console.print(f"  [red]{r.mode} missed:[/red] {q}")
+
+
+@eval_app.command("add")
+def eval_add(
+    query: Annotated[str, typer.Argument(help="The question, as an agent or person would ask it.")],
+    expect: Annotated[list[str], typer.Option("--expect", "-e", help="Part of the id or title of a correct result.")],
+    scope: Annotated[str, typer.Option("--scope", help="all | code | memory")] = "all",
+    file: Annotated[Path | None, typer.Option("--file", "-f")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Add a question with its expected answer(s) to the eval set."""
+    root = _resolve_root(path)
+    target = file or eval_path(root)
+    add_case(target, EvalCase(query=query, expect=expect, scope=scope))
+    console.print(f"[green]Added[/green] to {target} ({len(load_cases(target))} questions).")
 
 
 if __name__ == "__main__":

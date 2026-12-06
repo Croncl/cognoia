@@ -1,0 +1,16 @@
+// Eval set do Cognoia: perguntas reais com a resposta certa conhecida. Rode: cognoia eval run
+{"query": "evitar duas indexações rodando ao mesmo tempo depois do commit", "expect": ["hooks.py::_hook_snippet"], "scope": "code"}
+{"query": "servidor do viewer desliga quando a aba do navegador fecha", "expect": ["server.py::TabPresence", "server.py::serve_viewer"], "scope": "code"}
+{"query": "detectar chave de API ou senha antes de salvar uma memória", "expect": ["safety.py::find_secrets", "safety.py::ensure_no_secrets"], "scope": "code"}
+{"query": "remover o cognoia de um projeto sem apagar config do usuário", "expect": ["cli.py::uninstall", "setup.py::remove_agent_config"], "scope": "code"}
+{"query": "busca não pode devolver código de outra branch", "expect": ["retriever.py::_same_branch", "retriever.py::HybridRetriever.search"], "scope": "code"}
+{"query": "apagar o grafo de uma branch que foi deletada", "expect": ["indexer.py::prune_stale_branches", "indexer.py::find_stale_branches"], "scope": "code"}
+{"query": "montar o corpo da memória com what why where learned", "expect": ["protocol.py::build_protocol_body"], "scope": "code"}
+{"query": "injetar o handoff da sessão anterior no início", "expect": ["claude_hooks.py::handle_session_start"], "scope": "code"}
+{"query": "funções e classes que ninguém usa", "expect": ["graph_ops.py::find_unused_symbols"], "scope": "code"}
+{"query": "memória salva não aparece no memory.db commitado", "expect": ["db.py::CognoiaDB.close"], "scope": "code"}
+{"query": "aprovar memórias importadas de outra pessoa", "expect": ["cli.py::memory_verify", "cli.py::memory_review"], "scope": "code"}
+{"query": "index_repository", "expect": ["indexer.py::index_repository"], "scope": "code"}
+{"query": "por que o download do modelo travou", "expect": ["Download do BGE-M3"], "scope": "memory"}
+{"query": "o que fazer depois de mover a pasta do projeto", "expect": ["Mover/renomear a pasta"], "scope": "memory"}
+{"query": "regra sobre misturar branches", "expect": ["isolado por branch"], "scope": "memory"}
