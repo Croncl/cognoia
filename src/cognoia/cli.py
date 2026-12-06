@@ -14,7 +14,12 @@ from rich.table import Table
 
 from cognoia.agents.claude_hooks import dispatch_hook_stdin
 from cognoia.agents.mcp_server import run_mcp_server
-from cognoia.agents.onboarding import checklist, configure_agents, configured_agents
+from cognoia.agents.onboarding import (
+    checklist,
+    configure_agents,
+    configured_agents,
+    project_profile,
+)
 from cognoia.agents.setup import SUPPORTED_AGENTS, remove_agent_config, setup_agent
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
 from cognoia.ast_engine.indexer import index_repository
@@ -186,6 +191,7 @@ def init(
         hooks_ok = _install_git_hooks_quietly(root)
     with CognoiaDB(root, enable_vec=False) as db:
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
+        profile = project_profile(db, summary.branch)
 
     console.print("\n[bold]Status[/bold]")
     for step in checklist(
@@ -195,6 +201,7 @@ def init(
         vec_enabled=cfg.vec_enabled,
         nodes=summary.nodes_total,
         unverified=len(unverified),
+        profile=profile,
     ):
         mark = "[green]✓[/green]" if step.done else "[yellow]![/yellow]"
         console.print(f" {mark} {step.text}")

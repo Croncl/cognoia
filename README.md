@@ -77,8 +77,10 @@ Status
  ✓ Git hooks installed: the index updates by itself after commits and checkouts.
  ! Add to .gitignore (they hold this machine's paths): .mcp.json, .claude/settings.json
  ! Open a NEW Claude Code session in this folder (in VS Code/VSCodium: close and reopen ...) and check with /mcp ...
- ✓ Light mode (text search). For semantic search: cognoia init --mode standard ...
+ ! Recommended: semantic search (1199 symbols: text search starts to miss; Portuguese names: ...). Run: cognoia init --mode standard ...
 ```
+
+Em modo leve, o Status analisa o projeto e **recomenda ou não** a busca vetorial: recomenda a partir de 500 símbolos, com muita documentação ou notebooks, ou com nomes em português (a busca semântica liga português e inglês); senão diz que o modo leve basta.
 
 Opções: `--agent codex|cursor|gemini|antigravity` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
 

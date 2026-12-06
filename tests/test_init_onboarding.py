@@ -79,3 +79,11 @@ def test_outdated_index_format_is_rebuilt_automatically(tmp_path: Path) -> None:
     with CognoiaDB(tmp_path, enable_vec=False) as db:
         assert db.get_meta("index_format") == INDEX_FORMAT_VERSION
     assert not index_repository(tmp_path, full=False, enable_vec=False).rebuilt_for_new_format
+
+
+def test_upgrade_recommendation_depends_on_the_project() -> None:
+    from cognoia.agents.onboarding import upgrade_reasons
+
+    assert upgrade_reasons(40, {"docs": 2, "names": 30, "pt_names": 0}) == []
+    big_pt = upgrade_reasons(1199, {"docs": 80, "notebook_cells": 20, "names": 400, "pt_names": 200})
+    assert len(big_pt) == 3

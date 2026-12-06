@@ -12,6 +12,7 @@ import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from cognoia.agents.setup import SKILL_PATH, setup_agent
 
@@ -100,6 +101,35 @@ def committable_local_files(root: Path, agents: list[str]) -> list[str]:
     return [p for p in paths if p not in ignored]
 
 
+PT_HINT = ("ar", "er", "ir", "cao", "coes", "dade", "mento", "agem")
+
+
+def upgrade_reasons(nodes: int, profile: dict[str, int]) -> list[str]:
+    """Why vector search would pay off here (empty list: light mode is enough)."""
+    reasons = []
+    if nodes >= 500:
+        reasons.append(f"{nodes} symbols: text search starts to miss")
+    if profile.get("docs", 0) + profile.get("notebook_cells", 0) >= 50:
+        reasons.append("much documentation/notebooks: questions match by meaning, not exact words")
+    if profile.get("pt_names", 0) >= 0.2 * max(1, profile.get("names", 0)):
+        reasons.append("Portuguese names: semantic search bridges Portuguese and English")
+    return reasons
+
+
+def project_profile(db: Any, branch: str) -> dict[str, int]:
+    rows = db.struct_conn.execute(
+        "SELECT kind, name FROM code_nodes WHERE branch = ?", (branch,)
+    ).fetchall()
+    names = [r[1] for r in rows if r[0] in ("function", "method", "class")]
+    pt = sum(1 for n in names if any(part.endswith(PT_HINT) for part in n.lower().split("_") if len(part) > 3))
+    return {
+        "docs": sum(1 for r in rows if r[0] == "doc_section"),
+        "notebook_cells": sum(1 for r in rows if r[0] == "notebook_cell"),
+        "names": len(names),
+        "pt_names": pt,
+    }
+
+
 def checklist(
     root: Path,
     *,
@@ -108,6 +138,7 @@ def checklist(
     vec_enabled: bool,
     nodes: int,
     unverified: int,
+    profile: dict[str, int] | None = None,
 ) -> list[Step]:
     steps: list[Step] = [Step(True, f"Index ready: {nodes} symbols.")]
     if agents:
@@ -141,11 +172,13 @@ def checklist(
         )
     if not vec_enabled:
         minutes = max(1, round(nodes * 1.5 / 60))
-        steps.append(
-            Step(
-                True,
-                f"Light mode (text search). For semantic search: cognoia init --mode standard "
-                f"(first indexing ~{minutes} min on CPU; downloads the ~2.3 GB model if not cached yet).",
-            )
+        how = (
+            f"cognoia init --mode standard (first indexing ~{minutes} min on CPU; "
+            "downloads the ~2.3 GB model if not cached yet)"
         )
+        reasons = upgrade_reasons(nodes, profile or {})
+        if reasons:
+            steps.append(Step(False, f"Recommended: semantic search ({'; '.join(reasons)}). Run: {how}"))
+        else:
+            steps.append(Step(True, f"Light mode (text search) fits this project. Optional: {how}"))
     return steps
