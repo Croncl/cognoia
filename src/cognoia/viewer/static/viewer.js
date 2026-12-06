@@ -437,6 +437,16 @@ $('group-mode').addEventListener('click', (e) => {
 });
 window.addEventListener('resize', () => {});
 
+// ---------- presence: lets `cognoia view` stop when the last tab closes ----------
+if (!EMBEDDED_DATA) {
+  const tab = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const ping = () => fetch('/api/ping?tab=' + tab, { cache: 'no-store' }).catch(() => {});
+  ping();
+  setInterval(ping, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
+  window.addEventListener('pagehide', () => navigator.sendBeacon('/api/bye?tab=' + tab));
+}
+
 // ---------- boot ----------
 (async () => {
   S.data = EMBEDDED_DATA || await (await fetch('/api/graph')).json();

@@ -545,6 +545,10 @@ def view(
     no_open: Annotated[
         bool, typer.Option("--no-open", help="Do not automatically open web browser.")
     ] = False,
+    keep_alive: Annotated[
+        bool,
+        typer.Option("--keep-alive", help="Keep serving after the browser tab is closed (stop with Ctrl+C)."),
+    ] = False,
     export: Annotated[
         Path | None,
         typer.Option("--export", "-o", help="Export static graph image (.svg or standalone .html) instead of serving."),
@@ -558,7 +562,13 @@ def view(
         console.print(f"[green]Exported graph[/green] to {out}")
         return
     console.print(f"[green]Serving Cognoia viewer[/green] at http://127.0.0.1:{port}/")
-    serve_viewer(root, port=port, open_browser=not no_open)
+    console.print(
+        "[dim]Press Ctrl+C to stop.[/dim]"
+        if keep_alive
+        else "[dim]Stops by itself 30 s after you close the browser tab (or press Ctrl+C).[/dim]"
+    )
+    serve_viewer(root, port=port, open_browser=not no_open, auto_stop=not keep_alive)
+    console.print("Cognoia viewer stopped.")
 
 
 @sync_app.command("export")

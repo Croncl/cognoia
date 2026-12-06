@@ -44,14 +44,36 @@
       </section>
       <section>
         <h3>Como ler</h3>
-        <ul class="howto">
-          <li>Cada <b>bloco</b> é uma comunidade: símbolos que se usam muito entre si.</li>
-          <li>Cada <b>linha</b> é um símbolo; o cabeçalho cinza indica o arquivo.</li>
-          <li><span class="badge k-fn">f</span> função · <span class="badge k-fn">m</span> método · <span class="badge k-class">C</span> classe · <span class="badge k-table">T</span> tabela · <span class="badge k-doc">§</span> doc</li>
-          <li>Número à direita: <b>quantos usam</b> este símbolo.</li>
-          <li><span class="mk alert"></span> alerta (ciclo / ponto crítico) · <span class="mk mem"></span> tem memória</li>
-          <li>Linha contínua: o que ele usa. Tracejada: quem usa ele.</li>
-        </ul>
+        <div class="legend">
+          <h4>Organização</h4>
+          <dl>
+            <dt><span class="lg-box"></span></dt><dd><b>Bloco</b>: comunidade de símbolos que se usam entre si</dd>
+            <dt><span class="lg-file"></span></dt><dd><b>Cabeçalho cinza</b>: arquivo</dd>
+            <dt><span class="lg-row"></span></dt><dd><b>Linha</b>: um símbolo</dd>
+          </dl>
+
+          <h4>Tipos</h4>
+          <dl class="cols">
+            <dt><span class="badge k-fn">f</span></dt><dd>função</dd>
+            <dt><span class="badge k-fn">m</span></dt><dd>método</dd>
+            <dt><span class="badge k-class">C</span></dt><dd>classe</dd>
+            <dt><span class="badge k-table">T</span></dt><dd>tabela</dd>
+            <dt><span class="badge k-doc">§</span></dt><dd>doc</dd>
+          </dl>
+
+          <h4>Marcadores</h4>
+          <dl>
+            <dt><span class="lg-num">12</span></dt><dd>quantos símbolos usam este</dd>
+            <dt><span class="mk alert"></span></dt><dd>alerta: ciclo ou ponto crítico</dd>
+            <dt><span class="mk mem"></span></dt><dd>tem memória</dd>
+          </dl>
+
+          <h4>Conexões <small>(ao passar o mouse)</small></h4>
+          <dl>
+            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>o que ele usa</dd>
+            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="3 3"/></svg></dt><dd>quem usa ele</dd>
+          </dl>
+        </div>
       </section>
       <section>
         <h3>Saúde do código</h3>

@@ -5,13 +5,15 @@ from __future__ import annotations
 import html
 import json
 import math
+import threading
+import time
 import webbrowser
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
 from cognoia.git_bridge.diff import get_git_context
@@ -217,9 +219,65 @@ def export_graph_file(repo_root: Path, output_path: Path) -> Path:
     return out
 
 
-def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
+class TabPresence:
+    """Tracks open viewer tabs so the server can stop once the last one is closed.
+
+    Each tab pings `/api/ping?tab=<id>` every few seconds and sends `/api/bye?tab=<id>`
+    when it closes. A reload sends `bye` and the new page pings right away, so the
+    grace period keeps the server alive across reloads.
+    """
+
+    def __init__(
+        self,
+        *,
+        stale_after: float = 90.0,
+        grace: float = 30.0,
+        never_opened_after: float = 600.0,
+        clock: Any = time.monotonic,
+    ) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._tabs: dict[str, float] = {}
+        self._started = clock()
+        self._empty_since: float | None = None
+        self.stale_after = stale_after  # hidden tabs may ping only once a minute
+        self.grace = grace
+        self.never_opened_after = never_opened_after
+
+    def ping(self, tab: str) -> None:
+        with self._lock:
+            self._tabs[tab] = self._clock()
+            self._empty_since = None
+
+    def bye(self, tab: str) -> None:
+        with self._lock:
+            self._tabs.pop(tab, None)
+            if not self._tabs:
+                self._empty_since = self._clock()
+
+    def should_stop(self) -> bool:
+        now = self._clock()
+        with self._lock:
+            for tab, seen in list(self._tabs.items()):
+                if now - seen > self.stale_after:
+                    del self._tabs[tab]
+                    if not self._tabs:
+                        self._empty_since = now
+            if self._tabs:
+                return False
+            if self._empty_since is None:  # no tab has ever connected
+                return now - self._started > self.never_opened_after
+            return now - self._empty_since > self.grace
+
+
+def make_viewer_handler(
+    repo_root: Path, presence: TabPresence | None = None
+) -> type[BaseHTTPRequestHandler]:
     """Create an HTTP request handler bound to `repo_root`."""
     resolved = repo_root.resolve()
+
+    def _tab_id(path: str) -> str:
+        return (parse_qs(urlparse(path).query).get("tab") or ["default"])[0][:64]
 
     class ViewerHandler(BaseHTTPRequestHandler):
         def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
@@ -230,7 +288,27 @@ def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
+        def _presence(self) -> bool:
+            route = urlparse(self.path).path
+            if route not in ("/api/ping", "/api/bye"):
+                return False
+            if presence is not None:
+                (presence.ping if route == "/api/ping" else presence.bye)(_tab_id(self.path))
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("X-Cognoia-Autostop", "1" if presence is not None else "0")
+            self.end_headers()
+            return True
+
+        def do_POST(self) -> None:  # navigator.sendBeacon uses POST
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            if not self._presence():
+                self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+
         def do_GET(self) -> None:
+            if self._presence():
+                return
             if self.path == "/" or self.path.startswith("/?"):
                 body = _render_html().encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -282,14 +360,33 @@ def serve_viewer(
     host: str = "127.0.0.1",
     port: int = 8765,
     open_browser: bool = True,
+    auto_stop: bool = True,
+    presence: TabPresence | None = None,
 ) -> None:
-    """Start local Cognoia web viewer server."""
-    handler = make_viewer_handler(repo_root)
+    """Start the local Cognoia web viewer.
+
+    With `auto_stop`, the server exits 30 seconds after the last browser tab closes
+    (or after 10 minutes if no tab ever connects). Ctrl+C always works.
+    """
+    tracker = (presence or TabPresence()) if auto_stop else None
+    handler = make_viewer_handler(repo_root, tracker)
     server = ThreadingHTTPServer((host, port), handler)
     url = f"http://{host}:{port}/"
+
+    if tracker is not None:
+
+        def _watch() -> None:
+            while not tracker.should_stop():
+                time.sleep(1)
+            server.shutdown()
+
+        threading.Thread(target=_watch, name="cognoia-viewer-autostop", daemon=True).start()
+
     if open_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
         server.server_close()

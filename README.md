@@ -93,7 +93,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | tudo `ok` |
 | Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
-| Navegador | `cognoia view` | grafo, memórias e histórico |
+| Navegador | `cognoia view` | grafo, memórias e histórico (encerra 30 s após fechar a aba) |
 
 ### 5. No dia a dia
 
@@ -251,9 +251,11 @@ cognoia hooks git install
 # Configura agentes (claudecode | codex | cursor | gemini | antigravity)
 cognoia setup claudecode
 
-# Abre o visualizador web local (Estrutura / Memórias / Histórico)
+# Abre o visualizador web local (Estrutura / Memórias / Histórico) no navegador.
+# Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
 cognoia view
-cognoia view --export grafo.html     # exporta HTML estático (ou .svg)
+cognoia view --keep-alive            # não encerra ao fechar a aba
+cognoia view --export grafo.html     # exporta HTML estático (ou .svg), sem servidor
 
 # Remove o Cognoia do projeto (faz backup das memórias antes)
 cognoia uninstall

@@ -47,7 +47,20 @@ input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: -
 .badge { display: inline-block; min-width: 16px; padding: 0 3px; border-radius: 3px; color: #fff; font: 700 10px/14px ui-monospace, monospace; text-align: center; }
 .badge.k-fn { background: var(--k-fn); } .badge.k-class { background: var(--k-class); } .badge.k-table { background: var(--k-table); }
 .badge.k-doc { background: var(--k-doc); } .badge.k-const { background: var(--k-const); } .badge.k-mem { background: var(--k-mem); } .badge.k-file { background: var(--muted); }
-.howto { margin: 0; padding-left: 16px; color: var(--muted); } .howto li { margin: 4px 0; } .howto b { color: var(--text); }
+.legend { font-size: 12px; color: var(--muted); }
+.legend h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--text); }
+.legend h4:first-child { margin-top: 0; }
+.legend h4 small { font-weight: 400; color: var(--muted); }
+.legend dl { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; row-gap: 5px; align-items: center; margin: 0; }
+.legend dl.cols { grid-template-columns: 22px 1fr 22px 1fr; }
+.legend dt { display: flex; justify-content: center; align-items: center; height: 14px; }
+.legend dd { margin: 0; line-height: 1.35; }
+.legend b { color: var(--text); font-weight: 600; }
+.lg-box { width: 16px; height: 12px; border: 1px solid var(--box-line); border-radius: 3px; background: var(--box); }
+.lg-file { width: 16px; height: 6px; border-radius: 2px; background: var(--head); border: 1px solid var(--box-line); }
+.lg-row { width: 16px; height: 2px; border-radius: 1px; background: var(--muted); opacity: .6; }
+.lg-num { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lg-line { width: 22px; height: 8px; stroke: var(--e-calls); stroke-width: 1.6; }
 .mk { display: inline-block; width: 9px; height: 9px; vertical-align: middle; }
 .mk.alert { background: var(--alert); width: 3px; height: 12px; } .mk.mem { background: var(--k-mem); border-radius: 50%; }
 .etype { display: flex; align-items: center; gap: 8px; }
