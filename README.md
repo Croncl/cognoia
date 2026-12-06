@@ -129,25 +129,32 @@ O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o 
 | `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | opcional |
 | blocos `COGNOIA HOOK` em `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | não (ficam fora do Git) |
 
-> ⚠ O `setup claudecode` **substitui** os hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` do `.claude/settings.json`. Se o projeto já tiver hooks próprios nesses eventos, faça backup do arquivo antes e junte os dois à mão depois.
+O `setup` **soma** seus hooks e seu servidor MCP aos que o projeto já tiver; nada seu é apagado.
 
 ### Remover de um projeto
 
 Na pasta do projeto:
 
 ```bash
-cognoia hooks git uninstall            # remove só os blocos do Cognoia dos git hooks
-rm -rf .claude/skills/cognoia
+cognoia uninstall
 ```
 
-Depois, à mão:
+O comando mostra o que vai remover, pede confirmação e então:
 
-1. No `.mcp.json`, apague a entrada `"cognoia"` de `mcpServers`. Se ela era a única, apague o arquivo.
-2. No `.claude/settings.json`, apague os hooks cujo comando começa com `cognoia hook`.
-3. No `.gitignore`, apague as linhas `.cognoia/...`.
-4. Apague a pasta de dados: `rm -rf .cognoia`. **Isso apaga as memórias.** Para guardá-las antes, rode `cognoia sync export`, que gera `.cognoia/memories.jsonl`, e copie esse arquivo para fora da pasta.
+1. **Salva as memórias** em `cognoia-memories-backup.jsonl`, na raiz do projeto.
+2. Remove a skill, o servidor MCP e os hooks do Cognoia **de todos os agentes** (Claude Code, Codex, Cursor, Gemini, Antigravity), mantendo suas próprias configurações nesses arquivos.
+3. Remove os blocos do Cognoia dos git hooks, mantendo seus scripts.
+4. Remove as linhas `.cognoia/` do `.gitignore`.
+5. Apaga a pasta `.cognoia/`.
 
-Abra uma nova sessão do Claude Code para que ele pare de carregar o MCP e os hooks.
+Seu código não é tocado.
+
+| Opção | Efeito |
+|---|---|
+| `--yes` / `-y` | não pede confirmação |
+| `--keep-data` | mantém a pasta `.cognoia/` (grafo e memórias) |
+
+Depois, abra uma nova sessão do agente para ele parar de carregar o Cognoia. Para restaurar as memórias num projeto onde o Cognoia for reinstalado, use `cognoia sync import --file cognoia-memories-backup.jsonl`.
 
 Para desinstalar o comando da máquina (vale para todos os projetos): `uv tool uninstall cognoia`.
 
@@ -229,6 +236,9 @@ cognoia setup claudecode
 # Abre o visualizador web local (Estrutura / Memórias / Histórico)
 cognoia view
 cognoia view --export grafo.html     # exporta HTML estático (ou .svg)
+
+# Remove o Cognoia do projeto (faz backup das memórias antes)
+cognoia uninstall
 ```
 
 ### Curadoria e handoff pela CLI

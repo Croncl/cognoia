@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -13,15 +14,17 @@ from rich.table import Table
 
 from cognoia.agents.claude_hooks import dispatch_hook_stdin
 from cognoia.agents.mcp_server import run_mcp_server
-from cognoia.agents.setup import SUPPORTED_AGENTS, setup_agent
+from cognoia.agents.setup import SUPPORTED_AGENTS, remove_agent_config, setup_agent
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.config import (
     CognoiaConfig,
+    cognoia_dir,
     ensure_gitignore_entries,
     load_config,
     memories_jsonl_path,
     memory_chunks_dir,
+    remove_gitignore_entries,
     save_config,
 )
 from cognoia.git_bridge.diff import get_git_context
@@ -597,6 +600,65 @@ def git_hooks_uninstall(
     root = _resolve_root(path)
     removed = uninstall_git_hooks(root)
     console.print(f"[yellow]Updated/removed {len(removed)} git hooks.[/yellow]")
+
+
+BACKUP_FILE = "cognoia-memories-backup.jsonl"
+
+
+@app.command()
+def uninstall(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+    keep_data: Annotated[
+        bool, typer.Option("--keep-data", help="Keep the `.cognoia/` folder (graph and memories).")
+    ] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Remove Cognoia from this project: agent configs, git hooks, .gitignore lines and `.cognoia/`.
+
+    Memories are first exported to `cognoia-memories-backup.jsonl` in the project root.
+    Your source code is never touched.
+    """
+    root = _resolve_root(path)
+    data_dir = cognoia_dir(root)
+    remove_data = data_dir.is_dir() and not keep_data
+
+    console.print(f"[bold]Removing Cognoia from[/bold] {root}")
+    console.print("  - skill, MCP server and hooks of every agent (keeps your own entries)")
+    console.print("  - Cognoia blocks in git hooks and `.cognoia/` lines in .gitignore")
+    if remove_data:
+        console.print(f"  - folder {data_dir.name}/ (memories backed up to {BACKUP_FILE} first)")
+    if not yes and not typer.confirm("Continue?", default=False):
+        raise typer.Exit(1)
+
+    if remove_data and (data_dir / "memory.db").is_file():
+        backup = root / BACKUP_FILE
+        with CognoiaDB(root, enable_vec=False) as db:
+            count = export_memories(db, backup)
+        if count:
+            console.print(f"[green]Backed up {count} memories to {BACKUP_FILE}[/green]")
+        else:
+            backup.unlink(missing_ok=True)
+
+    done = remove_agent_config(root)
+    try:
+        if uninstall_git_hooks(root):
+            done.append("removed Cognoia blocks from git hooks")
+    except Exception as exc:  # noqa: BLE001 - e.g. not a git repository
+        console.print(f"[dim]git hooks skipped: {exc}[/dim]")
+    if remove_gitignore_entries(root):
+        done.append("removed .cognoia/ lines from .gitignore")
+    if remove_data:
+        shutil.rmtree(data_dir)
+        done.append(f"removed {data_dir.name}/")
+
+    for item in done:
+        console.print(f"  [yellow]✓[/yellow] {item}")
+    if not done:
+        console.print("[dim]Nothing to remove.[/dim]")
+    console.print(
+        "Open a new agent session to unload Cognoia. "
+        "To remove the command from this machine: [bold]uv tool uninstall cognoia[/bold]"
+    )
 
 
 if __name__ == "__main__":

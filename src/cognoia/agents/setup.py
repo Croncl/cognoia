@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any
 
 SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity")
+HOOK_COMMAND_PREFIX = "cognoia hook "
+AGENTS_MD_START = "<!-- COGNOIA START -->"
+AGENTS_MD_END = "<!-- COGNOIA END -->"
 
 _SKILL_FALLBACK = """---
 name: cognoia
@@ -56,9 +59,25 @@ def _merge_json_file(path: Path, updater: Any) -> Path:
     return path
 
 
+def _is_cognoia_hook(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return any(
+        isinstance(h, dict) and str(h.get("command", "")).startswith(HOOK_COMMAND_PREFIX)
+        for h in entry.get("hooks", [])
+    )
+
+
+def _set_cognoia_hook(hooks: dict[str, Any], event: str, entry: dict[str, Any]) -> None:
+    """Replace only Cognoia's own entry for `event`, keeping the user's other hooks."""
+    current = hooks.get(event)
+    kept = [e for e in current if not _is_cognoia_hook(e)] if isinstance(current, list) else []
+    hooks[event] = [*kept, entry]
+
+
 def _upsert_agents_md(path: Path) -> Path:
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    if "<!-- COGNOIA START -->" in existing:
+    if AGENTS_MD_START in existing:
         return path
     sep = "" if not existing or existing.endswith("\n") else "\n"
     path.write_text(existing + sep + _AGENTS_MD_BLOCK.lstrip("\n"), encoding="utf-8")
@@ -96,18 +115,24 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
 
         def _update_claude_hooks(data: dict[str, Any]) -> None:
             hooks = data.setdefault("hooks", {})
-            hooks["SessionStart"] = [
-                {"hooks": [{"type": "command", "command": f"cognoia hook session-start --path {root}"}]}
-            ]
-            hooks["UserPromptSubmit"] = [
-                {"hooks": [{"type": "command", "command": f"cognoia hook prompt-submit --path {root}"}]}
-            ]
-            hooks["PreToolUse"] = [
+            _set_cognoia_hook(
+                hooks,
+                "SessionStart",
+                {"hooks": [{"type": "command", "command": f"cognoia hook session-start --path {root}"}]},
+            )
+            _set_cognoia_hook(
+                hooks,
+                "UserPromptSubmit",
+                {"hooks": [{"type": "command", "command": f"cognoia hook prompt-submit --path {root}"}]},
+            )
+            _set_cognoia_hook(
+                hooks,
+                "PreToolUse",
                 {
                     "matcher": "Bash|Grep|Glob|Read",
                     "hooks": [{"type": "command", "command": f"cognoia hook pre-tool-use --path {root}"}],
-                }
-            ]
+                },
+            )
 
         written.append(_merge_json_file(root / ".claude" / "settings.json", _update_claude_hooks))
 
@@ -143,15 +168,19 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         def _update_gemini(data: dict[str, Any]) -> None:
             data.setdefault("mcpServers", {})["cognoia"] = mcp_entry
             hooks = data.setdefault("hooks", {})
-            hooks["SessionStart"] = [
-                {"hooks": [{"type": "command", "command": f"cognoia hook session-start --path {root}"}]}
-            ]
-            hooks["BeforeTool"] = [
+            _set_cognoia_hook(
+                hooks,
+                "SessionStart",
+                {"hooks": [{"type": "command", "command": f"cognoia hook session-start --path {root}"}]},
+            )
+            _set_cognoia_hook(
+                hooks,
+                "BeforeTool",
                 {
                     "matcher": "Bash|Grep|Glob|Read",
                     "hooks": [{"type": "command", "command": f"cognoia hook pre-tool-use --path {root}"}],
-                }
-            ]
+                },
+            )
 
         written.append(_merge_json_file(root / ".gemini" / "settings.json", _update_gemini))
 
@@ -163,3 +192,127 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         written.append(_upsert_agents_md(root / "AGENTS.md"))
 
     return written
+
+
+# ---------------------------------------------------------------------------
+# Removal (`cognoia uninstall`)
+# ---------------------------------------------------------------------------
+
+_SKILL_PATHS = (
+    (".claude", "skills", "cognoia"),
+    (".agents", "skills", "cognoia"),
+    (".gemini", "skills", "cognoia"),
+    (".agent", "skills", "cognoia"),
+    (".cursor", "rules", "cognoia.mdc"),
+)
+_MCP_FILES = (".mcp.json", ".cursor/mcp.json", ".gemini/settings.json")
+_HOOK_FILES = (".claude/settings.json", ".gemini/settings.json")
+
+
+def _prune_empty_dirs(path: Path, stop: Path) -> None:
+    """Remove `path` and its parents while they are empty, never going above `stop`."""
+    current = path
+    while current != stop and current.is_dir() and not any(current.iterdir()):
+        current.rmdir()
+        current = current.parent
+
+
+def _edit_json_file(path: Path, editor: Any) -> bool:
+    """Apply `editor(data) -> changed`; delete the file if it ends up empty. Returns changed."""
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict) or not editor(data):
+        return False
+    if data:
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        path.unlink()
+    return True
+
+
+def _drop_mcp_server(data: dict[str, Any]) -> bool:
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict) or "cognoia" not in servers:
+        return False
+    del servers["cognoia"]
+    if not servers:
+        del data["mcpServers"]
+    return True
+
+
+def _drop_cognoia_hooks(data: dict[str, Any]) -> bool:
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    changed = False
+    for event in list(hooks):
+        entries = hooks[event]
+        if not isinstance(entries, list):
+            continue
+        kept = [e for e in entries if not _is_cognoia_hook(e)]
+        if len(kept) != len(entries):
+            changed = True
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+    if changed and not hooks:
+        del data["hooks"]
+    return changed
+
+
+def _strip_agents_md(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8")
+    start = text.find(AGENTS_MD_START)
+    end = text.find(AGENTS_MD_END)
+    if start == -1 or end == -1:
+        return False
+    cleaned = (text[:start].rstrip("\n") + "\n" + text[end + len(AGENTS_MD_END) :].lstrip("\n")).strip("\n")
+    if cleaned:
+        path.write_text(cleaned + "\n", encoding="utf-8")
+    else:
+        path.unlink()
+    return True
+
+
+def remove_agent_config(repo_root: Path) -> list[str]:
+    """Undo `setup_agent` for every supported agent, keeping anything that is not Cognoia's.
+
+    Returns a human-readable list of what was removed or edited.
+    """
+    root = repo_root.resolve()
+    done: list[str] = []
+
+    for parts in _SKILL_PATHS:
+        target = root.joinpath(*parts)
+        if target.is_dir():
+            for child in sorted(target.rglob("*"), reverse=True):
+                child.unlink() if child.is_file() or child.is_symlink() else child.rmdir()
+            target.rmdir()
+        elif target.is_file():
+            target.unlink()
+        else:
+            continue
+        done.append(f"removed {target.relative_to(root)}")
+        _prune_empty_dirs(target.parent, root)
+
+    for rel in _MCP_FILES:
+        if _edit_json_file(root / rel, _drop_mcp_server):
+            done.append(f"removed MCP server from {rel}")
+    for rel in _HOOK_FILES:
+        if _edit_json_file(root / rel, _drop_cognoia_hooks):
+            done.append(f"removed hooks from {rel}")
+    for rel in _MCP_FILES + _HOOK_FILES:
+        path = root / rel
+        if not path.exists():
+            _prune_empty_dirs(path.parent, root)
+
+    if _strip_agents_md(root / "AGENTS.md"):
+        done.append("removed Cognoia block from AGENTS.md")
+    return done

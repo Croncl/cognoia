@@ -134,6 +134,27 @@ def load_ignore_spec(repo_root: Path, cfg: CognoiaConfig | None = None) -> paths
     return pathspec.PathSpec.from_lines("gitignore", lines)
 
 
+GITIGNORE_COMMENT = "# Cognoia rebuildable structural cache"
+
+
+def remove_gitignore_entries(repo_root: Path) -> bool:
+    """Drop the `.cognoia/...` lines (and their comment) that `init` added to `.gitignore`."""
+    gitignore = repo_root / ".gitignore"
+    if not gitignore.is_file():
+        return False
+    lines = gitignore.read_text(encoding="utf-8", errors="ignore").splitlines()
+    kept = [ln for ln in lines if not ln.strip().startswith(".cognoia/") and ln.strip() != GITIGNORE_COMMENT]
+    if kept == lines:
+        return False
+    while kept and not kept[-1].strip():
+        kept.pop()
+    if kept:
+        gitignore.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    else:
+        gitignore.unlink()
+    return True
+
+
 def ensure_gitignore_entries(repo_root: Path) -> None:
     """Ensure `.cognoia/structure.db*` is ignored in `.gitignore`."""
     gitignore = repo_root / ".gitignore"
