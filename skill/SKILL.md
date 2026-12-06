@@ -1,13 +1,59 @@
 ---
-name: syngraph
-description: Use SynGraph structural code graph and versioned episodic memory before exploring files or making architectural changes.
+name: cognoia
+description: Use CognoIA structural code graph and versioned episodic memory before exploring files or making architectural changes. Follow its Memory Protocol when saving knowledge and write a session handoff before finishing long work.
 ---
 
-# SynGraph Rules
+# CognoIA Rules
 
-1. **Before exploring with `Glob`/`Grep`/`Read`**: call `query_brain` or `inspect_context` to locate files, symbol line ranges, and historical rules already known.
-2. **Read only the necessary slice**: use `start_line`/`end_line` returned by the graph instead of loading whole files.
-3. **Do not load history by default**: only call `memory_ops(action="history")` when investigating how a decision evolved.
-4. **Close the loop**: after fixing a non-obvious bug, discovering a gotcha, or receiving a business rule, call `remember` anchored to the affected symbol IDs.
-5. **Handle staleness**: if `inspect_context` warns about a `stale` or `needs_review` memory, inspect the current code and call `memory_ops(action="confirm")` or `action="supersede"`.
-6. **Diagnose architecture & dependencies**: when debugging circular imports, assessing refactoring blast radius, or auditing coupling, call `graph_overview(mode="diagnostics")` (or `syngraph doctor --json`) to inspect cycles, chokepoints (`betweenness`), `in_degree`/`out_degree`, cross-community leaks, and `risk_hotspots`.
+## 1. Navigate with the graph, not with file dumps
+- **Before `Glob`/`Grep`/`Read`**: call `query_brain` or `inspect_context` to locate files, symbol line ranges, and the rules already known about them.
+- **Read only the slice you need**: use the `start_line`/`end_line` returned by the graph.
+- **Blast radius / cycles / coupling**: `graph_overview(mode="diagnostics")`.
+- **Something looks wrong with CognoIA itself** (missing results, search drift, after `git pull`): `graph_overview(mode="health")` or `cognoia doctor --health`.
+
+## 2. Memory Protocol — how to save knowledge
+Save only knowledge a future session could not cheaply rediscover: non-obvious bug causes, architectural decisions, business rules, traps. Never save a diary ("tried to refactor auth").
+
+Call `remember` with **all four protocol fields**:
+
+| Field | Content |
+|---|---|
+| `what` | What was done or decided, in one or two sentences. |
+| `why` | The cause or motivation — the part that is not visible in the code. |
+| `where` | Files / symbols involved (also pass their node IDs in `targets`). |
+| `learned` | The reusable lesson: what to do (or avoid) next time. |
+
+Example:
+```
+remember(kind="bugfix", title="Tenant leak in refresh_token",
+  what="Added tenant check before issuing the new token.",
+  why="refresh_token trusted the user id only; tokens crossed tenants.",
+  where="src/auth.py::refresh_token",
+  learned="Every token path must validate tenant before signing.",
+  targets=["<branch>:src/auth.py::refresh_token"],
+  topic_key="auth/tenant-isolation")
+```
+`kind`: `decision` | `bugfix` | `gotcha` | `constraint` | `notebook_finding`. Read the `warnings` in the response (missing protocol fields, anchors not found, similar topic exists) and act on them.
+
+## 3. Topics — one evolving subject, one key
+- A `topic_key` (`area/subject`, lowercase, hyphenated: `architecture/auth-model`) groups memories about the same subject. **Re-saving with the same key supersedes the previous version** (history is kept).
+- Not sure which key to use? `memory_ops(action="suggest_topic", query="<title>")` — reuse an existing topic whenever it is recommended; never invent near-duplicates (`auth`, `authentication`, `auth-module`).
+- `memory_ops(action="topics")` lists existing topics.
+
+## 4. Curation — resolve overlapping memories
+When two live memories cover the same thing (doctor reports `topic_conflicts`, or `remember` warns about a similar topic):
+1. `memory_ops(action="compare", memory_id=A, other_id=B)` → read the `recommendation`.
+2. `memory_ops(action="judge", memory_id=<winner>, other_id=<loser>, verdict=...)`:
+   - `supersedes` / `duplicate` → loser retired, winner becomes the current version;
+   - `related` → both kept under one `topic_key`;
+   - `unrelated` → nothing changes.
+
+## 5. Staleness
+If `inspect_context` reports a `stale` (signature changed) or `needs_review` (body changed) memory, check the current code, then `memory_ops(action="confirm", memory_id=...)` if still true, or save a corrected version with the same `topic_key` / `supersedes_id`.
+
+## 6. Session handoff — before you stop
+Before finishing a long task, when the user ends the session, or when the context is getting full, call:
+```
+session_summary(goal="...", discoveries=[...], completed=[...], next_steps=[...], files=[...])
+```
+It replaces the previous handoff for this branch and is injected automatically at the next session start **and after context compaction**, so the next agent knows exactly where work stopped. Do not load memory history by default; `memory_ops(action="history")` only when investigating how a decision evolved.

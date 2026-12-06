@@ -21,28 +21,51 @@ from syngraph.config import (
     ensure_gitignore_entries,
     load_config,
     memories_jsonl_path,
+    memory_chunks_dir,
     save_config,
 )
 from syngraph.git_bridge.diff import get_git_context
 from syngraph.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
 from syngraph.memory_engine.embeddings import get_embedder
-from syngraph.memory_engine.lifecycle import revalidate_memory, store_memory, supersede_memory
+from syngraph.memory_engine.lifecycle import (
+    latest_session_summary,
+    revalidate_memory,
+    store_memory,
+    store_session_summary,
+    supersede_memory,
+)
+from syngraph.memory_engine.protocol import (
+    JUDGE_VERDICTS,
+    build_protocol_body,
+    compare_memories,
+    judge_memories,
+    protocol_gaps,
+    suggest_topic_key,
+)
 from syngraph.memory_engine.retriever import HybridRetriever
 from syngraph.storage.db import SynGraphDB
-from syngraph.storage.sync_jsonl import export_memories, import_memories
-from syngraph.viewer.server import serve_viewer
+from syngraph.storage.health import run_health_check
+from syngraph.storage.sync_jsonl import (
+    export_chunks,
+    export_memories,
+    import_chunks,
+    import_memories,
+)
+from syngraph.viewer.server import export_graph_file, serve_viewer
 
 app = typer.Typer(
     name="syngraph",
     help="Structural code graph + versioned episodic memory for coding agents.",
     no_args_is_help=True,
 )
-sync_app = typer.Typer(help="Export or import `.syngraph/memories.jsonl`.")
+sync_app = typer.Typer(help="Export or import memories (JSONL or compressed chunks) for Git sync.")
+memory_app = typer.Typer(help="Curate memories: topics, suggestions, compare, judge, handoff.")
 hooks_app = typer.Typer(help="Manage Git or agent hooks.")
 git_hooks_app = typer.Typer(help="Install or remove incremental Git hooks.")
 
 hooks_app.add_typer(git_hooks_app, name="git")
 app.add_typer(sync_app, name="sync")
+app.add_typer(memory_app, name="memory")
 app.add_typer(hooks_app, name="hooks")
 
 console = Console()
@@ -180,7 +203,14 @@ def query(
 @app.command()
 def remember(
     title: Annotated[str, typer.Option("--title", "-t", help="Short summary title.")],
-    body: Annotated[str, typer.Option("--body", "-b", help="Detailed memory content.")],
+    body: Annotated[str, typer.Option("--body", "-b", help="Free-form content (optional with protocol fields).")] = "",
+    what: Annotated[str | None, typer.Option("--what", help="Protocol: what was done.")] = None,
+    why: Annotated[str | None, typer.Option("--why", help="Protocol: why it was needed.")] = None,
+    where: Annotated[str | None, typer.Option("--where", help="Protocol: where in the code.")] = None,
+    learned: Annotated[str | None, typer.Option("--learned", help="Protocol: the reusable lesson.")] = None,
+    topic: Annotated[
+        str | None, typer.Option("--topic", help="Stable topic key, e.g. architecture/auth-model.")
+    ] = None,
     kind: Annotated[
         str,
         typer.Option(
@@ -201,7 +231,12 @@ def remember(
     ] = None,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Store a versioned episodic memory anchored to symbols, files, or global scope."""
+    """Store a memory (Memory Protocol: --what/--why/--where/--learned) anchored to code."""
+    if any((what, why, where, learned)):
+        structured = build_protocol_body(what, why, where, learned)
+        body = f"{structured}\n\n{body.strip()}" if body.strip() else structured
+    if not body.strip():
+        raise typer.BadParameter("Provide --body or the protocol fields --what/--why/--where/--learned.")
     root = _resolve_root(path)
     cfg = load_config(root)
     git_ctx = get_git_context(root)
@@ -224,10 +259,16 @@ def remember(
             targets=links,
             supersedes_id=supersedes,
             embedder=embedder,
+            topic_key=topic,
         )
+        stored = db.get_memory(mem_id)
     console.print(
         f"[green]Stored memory[/green] id=[bold]{mem_id}[/bold] scope={scope} targets={len(links)}"
+        + (f" topic={stored.topic_key} v{stored.version}" if stored and stored.topic_key else "")
     )
+    gaps = protocol_gaps(body, kind)
+    if gaps:
+        console.print(f"[yellow]Memory Protocol: missing {', '.join(gaps)}.[/yellow]")
 
 
 @app.command()
@@ -316,6 +357,26 @@ def stats(
         console.print(table)
 
 
+_STATUS_STYLE = {"ok": "[green]ok[/green]", "warn": "[yellow]warn[/yellow]", "error": "[red]error[/red]"}
+
+
+def _print_health(health: dict) -> None:
+    tbl = Table(title=f"Health check — overall: {health['status'].upper()}")
+    tbl.add_column("Check", style="cyan")
+    tbl.add_column("Status")
+    tbl.add_column("Detail")
+    tbl.add_column("Fix", style="dim")
+    for c in health["checks"]:
+        tbl.add_row(c["name"], _STATUS_STYLE[c["status"]], c["detail"], c.get("fix", ""))
+    console.print(tbl)
+    for line in health["fixed"]:
+        console.print(f"[green]fixed:[/green] {line}")
+    for c in health["checks"]:
+        for item in (c.get("items") or [])[:5]:
+            if c["status"] != "ok":
+                console.print(f"  [dim]{c['name']}[/dim] {json.dumps(item, ensure_ascii=False)}")
+
+
 @app.command()
 def doctor(
     top: Annotated[int, typer.Option("--top", "-n", help="Top N items per diagnostic section.")] = 5,
@@ -326,21 +387,36 @@ def doctor(
     json_output: Annotated[
         bool, typer.Option("--json", help="Print machine-readable JSON diagnostics.")
     ] = False,
+    fix: Annotated[
+        bool, typer.Option("--fix", help="Apply safe repairs (FTS drift, anchors from other branches).")
+    ] = False,
+    health_only: Annotated[
+        bool, typer.Option("--health", help="Only run the operational health check.")
+    ] = False,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Analyze graph centrality, betweenness, circular dependencies, distances, and memory hotspots."""
+    """Health check (integrity, schema, FTS5, orphans) + graph diagnostics (cycles, hubs)."""
     root = _resolve_root(path)
     git_ctx = get_git_context(root)
-    with SynGraphDB(root, enable_vec=False) as db:
-        report = analyze_graph_diagnostics(
-            db,
-            git_ctx.branch,
-            top_k=top,
-            include_inferred_cycles=include_inferred,
-        )
+    health = run_health_check(root, fix=fix)
+    report: dict = {}
+    if not health_only:
+        with SynGraphDB(root, enable_vec=False) as db:
+            report = analyze_graph_diagnostics(
+                db,
+                git_ctx.branch,
+                top_k=top,
+                include_inferred_cycles=include_inferred,
+            )
 
     if json_output:
-        typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
+        typer.echo(json.dumps({**report, "health": health}, indent=2, ensure_ascii=False))
+        return
+
+    _print_health(health)
+    if health_only:
+        if health["status"] == "error":
+            raise typer.Exit(code=1)
         return
 
     s = report["summary"]
@@ -433,10 +509,18 @@ def view(
     no_open: Annotated[
         bool, typer.Option("--no-open", help="Do not automatically open web browser.")
     ] = False,
+    export: Annotated[
+        Path | None,
+        typer.Option("--export", "-o", help="Export static graph image (.svg or standalone .html) instead of serving."),
+    ] = None,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Launch local web viewer for Structure, Memories, and History layers."""
+    """Launch local web viewer or export a static `.svg`/`.html` graph."""
     root = _resolve_root(path)
+    if export is not None:
+        out = export_graph_file(root, export)
+        console.print(f"[green]Exported graph[/green] to {out}")
+        return
     console.print(f"[green]Serving SynGraph viewer[/green] at http://127.0.0.1:{port}/")
     serve_viewer(root, port=port, open_browser=not no_open)
 
@@ -444,10 +528,26 @@ def view(
 @sync_app.command("export")
 def sync_export(
     file: Annotated[Path | None, typer.Option("--file", "-f", help="Output JSONL path.")] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="jsonl (readable, one file) | chunks (append-only gzip).")
+    ] = "jsonl",
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Export memories from `memory.db` to `.syngraph/memories.jsonl`."""
+    """Export memories to `.syngraph/memories.jsonl` or a new chunk in `.syngraph/chunks/`."""
     root = _resolve_root(path)
+    if fmt == "chunks":
+        with SynGraphDB(root, enable_vec=False) as db:
+            res = export_chunks(db, file or memory_chunks_dir(root))
+        if res["written"] is None:
+            console.print("[green]No changes[/green] since the last chunk.")
+        else:
+            console.print(
+                f"[green]Wrote chunk[/green] {res['written']} ({res['records']} records, "
+                f"{res['chunks']} chunks total)"
+            )
+        return
+    if fmt != "jsonl":
+        raise typer.BadParameter("--format must be jsonl or chunks")
     out_path = file or memories_jsonl_path(root)
     with SynGraphDB(root, enable_vec=False) as db:
         count = export_memories(db, out_path)
@@ -459,9 +559,19 @@ def sync_import(
     file: Annotated[Path | None, typer.Option("--file", "-f", help="Input JSONL path.")] = None,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Import memories from `.syngraph/memories.jsonl` into `memory.db`."""
+    """Import memories from `.syngraph/memories.jsonl` and/or `.syngraph/chunks/`."""
     root = _resolve_root(path)
+    chunks = memory_chunks_dir(root)
+    if file is None and chunks.is_dir():
+        with SynGraphDB(root, enable_vec=False) as db:
+            c = import_chunks(db, chunks)
+        console.print(
+            f"[green]Chunks:[/green] imported {c['imported']}, updated {c['updated']}, "
+            f"skipped {c['skipped']}"
+        )
     in_path = file or memories_jsonl_path(root)
+    if file is None and not in_path.exists():
+        return
     with SynGraphDB(root, enable_vec=False) as db:
         imported, skipped = import_memories(db, in_path)
     console.print(
@@ -491,3 +601,100 @@ def git_hooks_uninstall(
 
 if __name__ == "__main__":
     app()
+
+
+# ---------------------------------------------------------------------------
+# memory: topics, suggest, compare, judge, handoff
+# ---------------------------------------------------------------------------
+@memory_app.command("topics")
+def memory_topics(path: RepoPathOption = Path(".")) -> None:
+    """List topic keys with live/total versions."""
+    with SynGraphDB(_resolve_root(path), enable_vec=False) as db:
+        topics = db.list_topics()
+    if not topics:
+        console.print("No topics yet. Use `remember --topic area/subject`.")
+        return
+    tbl = Table(title="Memory topics")
+    for col in ("topic_key", "live", "total", "latest title"):
+        tbl.add_column(col)
+    for t in topics:
+        style = "yellow" if t["live"] > 1 else None
+        tbl.add_row(t["topic_key"], str(t["live"]), str(t["total"]), t["title"] or "", style=style)
+    console.print(tbl)
+
+
+@memory_app.command("suggest-topic")
+def memory_suggest_topic(
+    title: Annotated[str, typer.Argument(help="Memory title or subject.")],
+    kind: Annotated[str, typer.Option("--kind", "-k")] = "decision",
+    target: Annotated[list[str] | None, typer.Option("--target")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Suggest a topic_key, reusing an existing topic when one is close enough."""
+    with SynGraphDB(_resolve_root(path), enable_vec=False) as db:
+        res = suggest_topic_key(db, title, kind=kind, targets=target)
+    console.print(f"[bold]Recommended:[/bold] {res['recommended']}  ({res['hint']})")
+    for m in res["matches"]:
+        console.print(f"  {m['score']:.2f}  {m['topic_key']}  — {m['title']}")
+
+
+@memory_app.command("compare")
+def memory_compare(
+    a: Annotated[str, typer.Argument(help="Memory ID A.")],
+    b: Annotated[str, typer.Argument(help="Memory ID B.")],
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Compare two memories and recommend a curation verdict."""
+    with SynGraphDB(_resolve_root(path), enable_vec=False) as db:
+        typer.echo(json.dumps(compare_memories(db, a, b), indent=2, ensure_ascii=False))
+
+
+@memory_app.command("judge")
+def memory_judge(
+    winner: Annotated[str, typer.Argument(help="Memory that stays current.")],
+    loser: Annotated[str, typer.Argument(help="Memory being judged against it.")],
+    verdict: Annotated[str, typer.Option("--verdict", "-v", help=" | ".join(JUDGE_VERDICTS))],
+    topic: Annotated[str | None, typer.Option("--topic")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Apply a verdict: supersedes | duplicate | related | unrelated."""
+    with SynGraphDB(_resolve_root(path), enable_vec=False) as db:
+        res = judge_memories(db, winner, loser, verdict, topic_key=topic)
+    if "error" in res:
+        raise typer.BadParameter(res["error"])
+    for change in res["changes"] or ["no changes"]:
+        console.print(f"[green]{change}[/green]")
+
+
+@memory_app.command("handoff")
+def memory_handoff(
+    goal: Annotated[str | None, typer.Option("--goal", help="Session goal (omit to show the latest).")] = None,
+    discovery: Annotated[list[str] | None, typer.Option("--discovery")] = None,
+    done: Annotated[list[str] | None, typer.Option("--done")] = None,
+    next_step: Annotated[list[str] | None, typer.Option("--next")] = None,
+    file: Annotated[list[str] | None, typer.Option("--file")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Show the latest session handoff, or store a new one with --goal."""
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    with SynGraphDB(root, enable_vec=False) as db:
+        if goal is None:
+            last = latest_session_summary(db, git_ctx.branch)
+            if last is None:
+                console.print(f"No session handoff for branch `{git_ctx.branch}`.")
+            else:
+                console.print(f"[bold]{last.title}[/bold] (v{last.version}, {last.created_at[:16]})")
+                console.print(last.body)
+            return
+        mem_id = store_session_summary(
+            db,
+            branch=git_ctx.branch,
+            goal=goal,
+            discoveries=discovery,
+            completed=done,
+            next_steps=next_step,
+            files=file,
+            commit_sha=git_ctx.head_sha,
+        )
+    console.print(f"[green]Stored session handoff[/green] id={mem_id}")

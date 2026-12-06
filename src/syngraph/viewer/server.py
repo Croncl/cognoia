@@ -1,8 +1,10 @@
-"""Lightweight local HTTP server and interactive UI for inspecting SynGraph layers."""
+"""Lightweight local HTTP server, interactive canvas graph UI, and SVG/HTML exporter."""
 
 from __future__ import annotations
 
+import html
 import json
+import math
 import webbrowser
 from dataclasses import asdict
 from http import HTTPStatus
@@ -15,123 +17,27 @@ from syngraph.ast_engine.graph_ops import analyze_graph_diagnostics
 from syngraph.git_bridge.diff import get_git_context
 from syngraph.storage.db import SynGraphDB
 
-_VIEWER_HTML = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>SynGraph Local Viewer</title>
-  <style>
-    :root { --bg: #0f172a; --panel: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --mem: #c084fc; --warn: #fbbf24; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); display: grid; grid-template-columns: 280px 1fr 340px; height: 100vh; }
-    aside, main { padding: 16px; overflow: auto; }
-    aside { background: var(--panel); border-right: 1px solid #334155; }
-    #details { border-left: 1px solid #334155; border-right: none; }
-    h1 { font-size: 18px; margin: 0 0 12px; color: var(--accent); }
-    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 8px; }
-    label { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; font-size: 14px; }
-    input[type="search"] { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: var(--text); box-sizing: border-box; }
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: #334155; margin-right: 4px; }
-    .pill.stale { background: #78350f; color: var(--warn); }
-    .pill.memory { background: #581c87; color: #e9d5ff; }
-    .card { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
-    .card:hover { border-color: var(--accent); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-    .edge-item { font-size: 12px; color: var(--muted); padding: 4px 0; border-bottom: 1px solid #1e293b; }
-  </style>
-</head>
-<body>
-  <aside>
-    <h1>SynGraph Viewer</h1>
-    <div id="meta" style="font-size:12px;color:#94a3b8;margin-bottom:12px;"></div>
-    <input id="search" type="search" placeholder="Filter symbols or memories..." />
-    <h2>Layers</h2>
-    <label><input type="checkbox" id="layer-structure" checked /> Estrutura (AST / SQL / Docs)</label>
-    <label><input type="checkbox" id="layer-memories" checked /> Memórias (Active / Stale)</label>
-    <label><input type="checkbox" id="layer-history" /> Histórico (Superseded)</label>
-    <h2>Diagnostics</h2>
-    <div id="diag" style="font-size:12px;line-height:1.5;color:#cbd5e1;"></div>
-    <h2>Token Telemetry (Est.)</h2>
-    <div id="telemetry" style="font-size:12px;line-height:1.5;color:#cbd5e1;"></div>
-    <h2>Stats</h2>
-    <div id="stats" style="font-size:13px;line-height:1.6;"></div>
-  </aside>
-  <main>
-    <h2>Nodes &amp; Memories</h2>
-    <div id="grid" class="grid"></div>
-  </main>
-  <aside id="details">
-    <h2>Inspector</h2>
-    <div id="inspector" style="font-size:13px;color:#94a3b8;">Select any node or memory card.</div>
-  </aside>
-  <script>
-    let DATA = null;
-    async function load() {
-      const res = await fetch('/api/graph');
-      DATA = await res.json();
-      document.getElementById('meta').textContent = `Branch: ${DATA.branch}`;
-      document.getElementById('stats').innerHTML = Object.entries(DATA.stats).map(([k,v]) => `<div>${k}: <b>${v}</b></div>`).join('');
-      const tel = DATA.telemetry || {};
-      document.getElementById('telemetry').innerHTML = `<div>delivered: <b>${tel.tokens_delivered||0}</b> · saved_est: <b>${tel.estimated_tokens_saved||0}</b> (${tel.estimated_savings_pct||0}%)</div><div>gated_skips: <b>${tel.gated_skips||0}</b> · guard_redirects: <b>${tel.guard_redirects||0}</b></div>`;
-      const dRes = await fetch('/api/diagnostics');
-      const DIAG = await dRes.json();
-      const s = DIAG.summary || {};
-      const sugs = (DIAG.suggestions || []).slice(0, 4).map(x => `<div style="margin-top:6px;"><span class="pill stale">${x.severity}</span>${x.message}</div>`).join('');
-      document.getElementById('diag').innerHTML = `<div>cycles: <b>${s.circular_dependencies||0}</b> · diameter: <b>${s.diameter||0}</b> · cross: <b>${s.cross_community_ratio||0}</b></div>` + sugs;
-      render();
-    }
-    function render() {
-      if (!DATA) return;
-      const showStruct = document.getElementById('layer-structure').checked;
-      const showMem = document.getElementById('layer-memories').checked;
-      const showHist = document.getElementById('layer-history').checked;
-      const q = document.getElementById('search').value.toLowerCase();
-      const grid = document.getElementById('grid');
-      grid.innerHTML = '';
+_STATIC_DIR = Path(__file__).parent / "static"
 
-      if (showStruct) {
-        for (const n of DATA.nodes) {
-          if (q && !n.name.toLowerCase().includes(q) && !(n.file_path||'').toLowerCase().includes(q)) continue;
-          const el = document.createElement('div');
-          el.className = 'card';
-          el.innerHTML = `<span class="pill">${n.kind}</span><b>${n.name}</b><div style="font-size:11px;color:#94a3b8;margin-top:4px;">${n.file_path}:${n.start_line||1}</div>`;
-          el.onclick = () => inspectNode(n);
-          grid.appendChild(el);
-        }
-      }
-      if (showMem || showHist) {
-        for (const m of DATA.memories) {
-          if (m.status === 'superseded' && !showHist) continue;
-          if (m.status !== 'superseded' && !showMem) continue;
-          if (q && !m.title.toLowerCase().includes(q) && !m.body.toLowerCase().includes(q)) continue;
-          const el = document.createElement('div');
-          el.className = 'card';
-          const cls = (m.status === 'stale' || m.status === 'needs_review') ? 'stale' : 'memory';
-          el.innerHTML = `<span class="pill ${cls}">${m.kind} · ${m.status}</span><b>${m.title}</b><div style="font-size:11px;color:#94a3b8;margin-top:4px;">v${m.version}</div>`;
-          el.onclick = () => inspectMemory(m);
-          grid.appendChild(el);
-        }
-      }
-    }
-    function inspectNode(n) {
-      const edges = DATA.edges.filter(e => e.src_id === n.id || e.dst_id === n.id);
-      document.getElementById('inspector').innerHTML =
-        `<h3>${n.name}</h3><div><span class="pill">${n.kind}</span></div><p><code>${n.signature||''}</code></p><p>${n.file_path}:${n.start_line}-${n.end_line}</p><h2>Edges (${edges.length})</h2>` +
-        edges.map(e => `<div class="edge-item">${e.edge_type}: ${e.src_id} &rarr; ${e.dst_id}</div>`).join('');
-    }
-    async function inspectMemory(m) {
-      const res = await fetch('/api/history/' + encodeURIComponent(m.id));
-      const hist = await res.json();
-      document.getElementById('inspector').innerHTML =
-        `<h3>${m.title}</h3><div><span class="pill memory">${m.status} · v${m.version}</span></div><p>${m.body}</p><h2>History (${hist.versions.length})</h2>` +
-        hist.versions.map(v => `<div class="edge-item">v${v.version} [${v.status}]: ${v.title}</div>`).join('');
-    }
-    ['layer-structure','layer-memories','layer-history'].forEach(id => document.getElementById(id).onchange = render);
-    document.getElementById('search').oninput = render;
-    load();
-  </script>
-</body>
-</html>
-"""
+
+def _json_for_script(value: Any) -> str:
+    """Serialize JSON safely for inlining inside a <script> tag."""
+    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _render_html(
+    embedded_data: dict[str, Any] | None = None,
+    embedded_diag: dict[str, Any] | None = None,
+) -> str:
+    """Assemble the single-page viewer (HTML + inlined CSS/JS, optionally with embedded data)."""
+    page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
+    js = (_STATIC_DIR / "viewer.js").read_text(encoding="utf-8")
+    if embedded_data is not None:
+        js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
+    if embedded_diag is not None:
+        js = js.replace("/*__DIAG__*/null", _json_for_script(embedded_diag), 1)
+    return page.replace("/*__CSS__*/", css, 1).replace("/*__JS__*/", js, 1)
 
 
 def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
@@ -143,7 +49,6 @@ def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
         edges = [dict(r) for r in db.get_all_edges(git_ctx.branch)]
         memories = [asdict(m) for m in db.list_memories()]
 
-        # Add memory anchor edges and SUPERSEDES edges for graph visualization
         memory_edges: list[dict[str, str]] = []
         for m in memories:
             for lnk in m["links"]:
@@ -178,6 +83,140 @@ def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
         }
 
 
+def _svg_node_color(kind: str, status: str | None = None) -> str:
+    if status == "superseded":
+        return "#6b7280"
+    if status in ("stale", "needs_review"):
+        return "#fbbf24"
+    if status == "active":
+        return "#c084fc"
+    if kind in ("class", "interface", "enum"):
+        return "#818cf8"
+    if kind == "table":
+        return "#34d399"
+    if kind in ("doc_section", "notebook_cell"):
+        return "#2dd4bf"
+    if kind == "file":
+        return "#64748b"
+    return "#38bdf8"
+
+
+def render_graph_svg(repo_root: Path, *, include_files: bool = False) -> str:
+    """Render a standalone clustered SVG image of the SynGraph code and memory graph."""
+    payload = build_viewer_payload(repo_root)
+    width, height = 1400, 960
+    cx, cy = width / 2, height / 2
+
+    struct_nodes = [n for n in payload["nodes"] if include_files or n["kind"] != "file"]
+    if not struct_nodes and payload["nodes"]:
+        struct_nodes = payload["nodes"]
+
+    communities: dict[int, list[dict[str, Any]]] = {}
+    for n in struct_nodes:
+        cid = int(n.get("community_id") or 0)
+        communities.setdefault(cid, []).append(n)
+
+    pos: dict[str, tuple[float, float]] = {}
+    cids = sorted(communities.keys())
+    outer_r = min(width, height) * 0.34
+    for ci, cid in enumerate(cids):
+        ang_c = (2 * math.pi * ci) / max(1, len(cids))
+        gx = cx + (math.cos(ang_c) * outer_r if len(cids) > 1 else 0.0)
+        gy = cy + (math.sin(ang_c) * outer_r if len(cids) > 1 else 0.0)
+        members = communities[cid]
+        inner_r = min(140.0, 26.0 + len(members) * 4.5) if len(members) > 1 else 0.0
+        for mi, n in enumerate(members):
+            ang_m = (2 * math.pi * mi) / max(1, len(members))
+            pos[n["id"]] = (gx + math.cos(ang_m) * inner_r, gy + math.sin(ang_m) * inner_r)
+
+    active_mems = [m for m in payload["memories"] if m["status"] != "superseded"]
+    for mi, m in enumerate(active_mems):
+        ang_m = (2 * math.pi * mi) / max(1, len(active_mems))
+        pos[m["id"]] = (cx + math.cos(ang_m) * 90.0, cy + math.sin(ang_m) * 90.0)
+
+    parts: list[str] = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" style="background:#0f172a;font-family:system-ui,sans-serif;">'
+        ),
+        (
+            '<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" '
+            'markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" '
+            'fill="#64748b"/></marker></defs>'
+        ),
+        (
+            f'<text x="24" y="34" fill="#38bdf8" font-size="18" font-weight="bold">'
+            f'SynGraph — {html.escape(str(payload["branch"]))} '
+            f'(nodes={len(struct_nodes)}, memories={len(active_mems)})</text>'
+        ),
+    ]
+
+    for e in payload["edges"]:
+        p1 = pos.get(e["src_id"])
+        p2 = pos.get(e["dst_id"])
+        if p1 and p2:
+            parts.append(
+                f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" '
+                'stroke="#475569" stroke-opacity="0.45" stroke-width="1" marker-end="url(#arrow)"/>'
+            )
+
+    for e in payload["memory_edges"]:
+        p1 = pos.get(e["src_id"])
+        p2 = pos.get(e["dst_id"])
+        if p1 and p2:
+            parts.append(
+                f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" '
+                'stroke="#c084fc" stroke-opacity="0.6" stroke-width="1.3" stroke-dasharray="4 3"/>'
+            )
+
+    for n in struct_nodes:
+        px, py = pos[n["id"]]
+        deg = int(n.get("degree_score") or 1)
+        r = min(14.0, 4.5 + math.sqrt(deg) * 1.4)
+        col = _svg_node_color(str(n["kind"]))
+        label = html.escape(str(n["name"])[:24])
+        parts.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r:.1f}" fill="{col}" stroke="#0f172a" stroke-width="1.2"/>'
+        )
+        if deg >= 3 or len(struct_nodes) <= 80:
+            parts.append(
+                f'<text x="{px:.1f}" y="{py + r + 11:.1f}" fill="#cbd5e1" '
+                f'font-size="10" text-anchor="middle">{label}</text>'
+            )
+
+    for m in active_mems:
+        px, py = pos[m["id"]]
+        col = _svg_node_color("memory", str(m["status"]))
+        label = html.escape(str(m["title"])[:26])
+        parts.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="8" fill="{col}" stroke="#ffffff" stroke-width="1.2"/>'
+        )
+        parts.append(
+            f'<text x="{px:.1f}" y="{py + 19:.1f}" fill="#e9d5ff" '
+            f'font-size="10" text-anchor="middle">{label}</text>'
+        )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def export_graph_file(repo_root: Path, output_path: Path) -> Path:
+    """Export standalone `.svg` or self-contained `.html` graph visualization."""
+    root = repo_root.resolve()
+    out = output_path.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix.lower() == ".svg":
+        out.write_text(render_graph_svg(root), encoding="utf-8")
+        return out
+
+    payload = build_viewer_payload(root)
+    git_ctx = get_git_context(root)
+    with SynGraphDB(root, enable_vec=False) as db:
+        diag = analyze_graph_diagnostics(db, git_ctx.branch)
+    out.write_text(_render_html(embedded_data=payload, embedded_diag=diag), encoding="utf-8")
+    return out
+
+
 def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
     """Create an HTTP request handler bound to `repo_root`."""
     resolved = repo_root.resolve()
@@ -193,7 +232,7 @@ def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             if self.path == "/" or self.path.startswith("/?"):
-                body = _VIEWER_HTML.encode("utf-8")
+                body = _render_html().encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -203,6 +242,16 @@ def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
 
             if self.path == "/api/graph":
                 self._send_json(build_viewer_payload(resolved))
+                return
+
+            if self.path == "/api/graph.svg":
+                svg_bytes = render_graph_svg(resolved).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="syngraph-graph.svg"')
+                self.send_header("Content-Length", str(len(svg_bytes)))
+                self.end_headers()
+                self.wfile.write(svg_bytes)
                 return
 
             if self.path == "/api/diagnostics":

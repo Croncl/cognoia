@@ -19,7 +19,7 @@ _STORAGE_DIR = Path(__file__).resolve().parent
 _STRUCTURE_SQL = _STORAGE_DIR / "structure.sql"
 _MEMORY_SQL = _STORAGE_DIR / "memory.sql"
 STRUCTURE_SCHEMA_VERSION = 2
-MEMORY_SCHEMA_VERSION = 1
+MEMORY_SCHEMA_VERSION = 2
 
 
 def utc_now_iso() -> str:
@@ -74,6 +74,7 @@ class MemoryRecord:
     created_at: str
     revalidated_at: str | None
     links: list[dict[str, str]]
+    topic_key: str | None = None
 
 
 class SynGraphDB:
@@ -140,6 +141,7 @@ class SynGraphDB:
 
         self.struct_conn.executescript(_STRUCTURE_SQL.read_text(encoding="utf-8"))
         self.mem_conn.executescript(_MEMORY_SQL.read_text(encoding="utf-8"))
+        self._migrate_memory_schema()
 
         if struct_ver < STRUCTURE_SCHEMA_VERSION:
             self.struct_conn.execute(f"PRAGMA user_version = {STRUCTURE_SCHEMA_VERSION};")
@@ -174,6 +176,15 @@ class SynGraphDB:
         self.struct_conn.commit()
         self.mem_conn.commit()
         self.ensure_attached()
+
+    def _migrate_memory_schema(self) -> None:
+        """Additive, idempotent migrations for `memory.db` created by older versions."""
+        cols = {r["name"] for r in self.mem_conn.execute("PRAGMA table_info(memories)")}
+        if "topic_key" not in cols:
+            self.mem_conn.execute("ALTER TABLE memories ADD COLUMN topic_key TEXT")
+        self.mem_conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memories_topic ON memories(topic_key, status)"
+        )
 
     def ensure_attached(self) -> None:
         """Attach `memory.db` as `mem` on `struct_conn` for cross-database SQL queries."""
@@ -536,11 +547,21 @@ class SynGraphDB:
         status: str = "active",
         version: int | None = None,
         created_at: str | None = None,
+        topic_key: str | None = None,
     ) -> str:
-        """Insert a versioned episodic memory and anchor links."""
+        """Insert a versioned episodic memory and anchor links.
+
+        When `topic_key` is given without an explicit `supersedes_id`, the newest live
+        memory of that topic is superseded automatically: the topic groups, the
+        `supersedes_id` chain versions inside the group.
+        """
         mem_id = memory_id or str(ULID())
         ts = created_at or utc_now_iso()
         ver = version if version is not None else 1
+        if topic_key and not supersedes_id and status != "superseded" and memory_id is None:
+            current = self.get_topic_head(topic_key)
+            if current is not None:
+                supersedes_id = current.id
 
         if supersedes_id:
             prev = self.mem_conn.execute(
@@ -563,11 +584,14 @@ class SynGraphDB:
             """
             INSERT INTO memories(
                 id, kind, scope, title, body, status, version,
-                supersedes_id, branch, commit_sha, created_at, revalidated_at
+                supersedes_id, branch, commit_sha, created_at, revalidated_at, topic_key
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
             """,
-            (mem_id, kind, scope, title, body, status, ver, supersedes_id, branch, commit_sha, ts),
+            (
+                mem_id, kind, scope, title, body, status, ver,
+                supersedes_id, branch, commit_sha, ts, topic_key,
+            ),
         )
 
         for link in targets or []:
@@ -641,7 +665,46 @@ class SynGraphDB:
             created_at=row["created_at"],
             revalidated_at=row["revalidated_at"],
             links=links,
+            topic_key=row["topic_key"] if "topic_key" in row.keys() else None,  # noqa: SIM118 (sqlite3.Row)
         )
+
+    def get_topic_head(self, topic_key: str) -> MemoryRecord | None:
+        """Newest non-superseded memory for `topic_key`."""
+        row = self.mem_conn.execute(
+            """
+            SELECT * FROM memories
+            WHERE topic_key = ? AND status != 'superseded'
+            ORDER BY created_at DESC, id DESC LIMIT 1
+            """,
+            (topic_key,),
+        ).fetchone()
+        return self._row_to_memory(row, self._get_links_for_memory(row["id"])) if row else None
+
+    def list_topics(self) -> list[dict[str, Any]]:
+        """Distinct topic keys with live/total counts and the newest title."""
+        rows = self.mem_conn.execute(
+            """
+            SELECT topic_key,
+                   COUNT(*) AS total,
+                   SUM(status != 'superseded') AS live,
+                   MAX(created_at) AS last_at
+            FROM memories WHERE topic_key IS NOT NULL
+            GROUP BY topic_key ORDER BY topic_key
+            """
+        ).fetchall()
+        out = []
+        for r in rows:
+            head = self.get_topic_head(r["topic_key"])
+            out.append(
+                {
+                    "topic_key": r["topic_key"],
+                    "total": int(r["total"]),
+                    "live": int(r["live"] or 0),
+                    "last_at": r["last_at"],
+                    "title": head.title if head else None,
+                }
+            )
+        return out
 
     def list_memories(
         self,
@@ -708,6 +771,21 @@ class SynGraphDB:
                 (memory_id,),
             )
             self.struct_conn.commit()
+
+    def set_memory_fields(self, memory_id: str, **fields: Any) -> None:
+        """Update curation fields (`topic_key`, `supersedes_id`, `version`) of one memory."""
+        allowed = {"topic_key", "supersedes_id", "version"}
+        bad = set(fields) - allowed
+        if bad:
+            raise ValueError(f"Unsupported memory fields: {sorted(bad)}")
+        if not fields:
+            return
+        assignments = ", ".join(f"{k} = ?" for k in fields)
+        self.mem_conn.execute(
+            f"UPDATE memories SET {assignments} WHERE id = ?",
+            [*fields.values(), memory_id],
+        )
+        self.mem_conn.commit()
 
     def mark_memories_for_node(self, node_id: str, new_status: str) -> list[str]:
         """Update non-global active/needs_review memories anchored to `node_id`."""

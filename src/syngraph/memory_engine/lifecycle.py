@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from syngraph.memory_engine.embeddings import EmbedderProtocol
+from syngraph.memory_engine.protocol import (
+    SESSION_KIND,
+    build_session_body,
+    normalize_topic_key,
+    session_topic_key,
+)
 from syngraph.storage.db import MemoryRecord, SynGraphDB, utc_now_iso
 
 
@@ -18,8 +24,15 @@ def store_memory(
     targets: list[dict[str, str]] | None = None,
     supersedes_id: str | None = None,
     embedder: EmbedderProtocol | None = None,
+    topic_key: str | None = None,
 ) -> str:
-    """Persist a memory and optionally index its dense embedding."""
+    """Persist a memory and optionally index its dense embedding.
+
+    A `topic_key` is normalized and, when a live memory already owns it, the new memory
+    supersedes that one (see `SynGraphDB.create_memory`).
+    """
+    if topic_key:
+        topic_key = normalize_topic_key(topic_key) or None
     mem_id = db.create_memory(
         kind=kind,
         title=title,
@@ -29,6 +42,7 @@ def store_memory(
         scope=scope,
         targets=targets,
         supersedes_id=supersedes_id,
+        topic_key=topic_key,
     )
     if embedder is not None and db.vec_loaded:
         vecs = embedder.encode_memories([f"{title}\n{body}"])
@@ -65,6 +79,7 @@ def supersede_memory(
             targets=existing.links,
             supersedes_id=memory_id,
             embedder=embedder,
+            topic_key=existing.topic_key,
         )
 
     db.update_memory_status(memory_id, "superseded")
@@ -92,3 +107,42 @@ def archive_memory(db: SynGraphDB, memory_id: str) -> None:
 def get_history(db: SynGraphDB, memory_id: str) -> list[MemoryRecord]:
     """Return full chronological version history for a memory."""
     return db.get_memory_history(memory_id)
+
+
+def store_session_summary(
+    db: SynGraphDB,
+    *,
+    branch: str,
+    goal: str,
+    discoveries: str | list[str] | None = None,
+    completed: str | list[str] | None = None,
+    next_steps: str | list[str] | None = None,
+    files: list[str] | None = None,
+    commit_sha: str | None = None,
+    embedder: EmbedderProtocol | None = None,
+) -> str:
+    """Store the end-of-session handoff under `session/<branch>`.
+
+    The stable topic means each new summary supersedes the previous one for that branch:
+    the latest handoff is always the live one, older ones remain as history.
+    """
+    body = build_session_body(goal, discoveries, completed, next_steps, files)
+    targets = [{"target_id": f, "target_kind": "file", "relation": "OBSERVED_IN"} for f in files or []]
+    title = f"Session handoff: {goal.strip().splitlines()[0][:80]}"
+    return store_memory(
+        db,
+        kind=SESSION_KIND,
+        title=title,
+        body=body,
+        branch=branch,
+        commit_sha=commit_sha,
+        scope="global",
+        targets=targets,
+        embedder=embedder,
+        topic_key=session_topic_key(branch),
+    )
+
+
+def latest_session_summary(db: SynGraphDB, branch: str) -> MemoryRecord | None:
+    """Live session handoff for `branch`, if any."""
+    return db.get_topic_head(session_topic_key(branch))

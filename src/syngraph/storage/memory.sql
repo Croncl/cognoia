@@ -4,7 +4,7 @@ PRAGMA foreign_keys = ON;
 -- Memórias episódicas versionadas (append-only, nunca destruídas)
 CREATE TABLE IF NOT EXISTS memories (
     id              TEXT PRIMARY KEY,   -- ULID estável
-    kind            TEXT NOT NULL,      -- 'decision' | 'bugfix' | 'gotcha' | 'constraint' | 'notebook_finding'
+    kind            TEXT NOT NULL,      -- 'decision' | 'bugfix' | 'gotcha' | 'constraint' | 'notebook_finding' | 'session_summary'
     scope           TEXT NOT NULL DEFAULT 'symbol',  -- 'symbol' | 'module' | 'global'
     title           TEXT NOT NULL,
     body            TEXT NOT NULL,
@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS memories (
     branch          TEXT NOT NULL,
     commit_sha      TEXT,
     created_at      TEXT NOT NULL,
-    revalidated_at  TEXT
+    revalidated_at  TEXT,
+    topic_key       TEXT                -- chave estável de tópico (ex.: 'architecture/auth-model'); agrupa versões
 );
 
 -- Ancoragem memória <-> nó estrutural ou arquivo

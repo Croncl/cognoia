@@ -15,3 +15,9 @@ build/
 .syngraph/structure.db-shm
 .syngraph/memory.db-wal
 .syngraph/memory.db-shm
+
+# Local agent config (machine-specific paths)
+.mcp.json
+.claude/settings.json
+.claude/settings.local.json
+.syngraph/session_state.json

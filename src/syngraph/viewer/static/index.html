@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SynGraph Viewer</title>
+  <style>/*__CSS__*/</style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">SynGraph</span>
+    <span id="branch" class="pill"></span>
+    <div id="chips" class="chips"></div>
+    <span class="spacer"></span>
+    <a id="btn-svg" class="btn" href="/api/graph.svg">Exportar SVG</a>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <section>
+        <input id="search" type="search" placeholder="Buscar símbolo, arquivo ou memória…" autocomplete="off" />
+        <div id="search-results"></div>
+      </section>
+      <section>
+        <h3>Organizar por</h3>
+        <div class="seg" id="group-mode">
+          <button data-mode="community" class="on">Comunidade</button>
+          <button data-mode="folder">Pasta</button>
+        </div>
+        <p class="note" id="group-note"></p>
+      </section>
+      <section>
+        <h3>Mostrar</h3>
+        <label><input type="checkbox" id="f-docs" /> Documentação <span class="n" id="n-docs"></span></label>
+        <label><input type="checkbox" id="f-tests" checked /> Testes <span class="n" id="n-tests"></span></label>
+        <label><input type="checkbox" id="f-priv" checked /> Símbolos privados (<code>_nome</code>)</label>
+        <label><input type="checkbox" id="f-mem" checked /> Memórias <span class="n" id="n-mem"></span></label>
+        <label><input type="checkbox" id="f-hist" /> Memórias substituídas <span class="n" id="n-hist"></span></label>
+      </section>
+      <section>
+        <h3>Conexões</h3>
+        <label><input type="radio" name="emode" value="hover" checked /> Só do item sob o mouse</label>
+        <label><input type="radio" name="emode" value="all" /> Todas (traço fraco)</label>
+        <div id="edge-types"></div>
+      </section>
+      <section>
+        <h3>Como ler</h3>
+        <ul class="howto">
+          <li>Cada <b>bloco</b> é uma comunidade: símbolos que se usam muito entre si.</li>
+          <li>Cada <b>linha</b> é um símbolo; o cabeçalho cinza indica o arquivo.</li>
+          <li><span class="badge k-fn">f</span> função · <span class="badge k-fn">m</span> método · <span class="badge k-class">C</span> classe · <span class="badge k-table">T</span> tabela · <span class="badge k-doc">§</span> doc</li>
+          <li>Número à direita: <b>quantos usam</b> este símbolo.</li>
+          <li><span class="mk alert"></span> alerta (ciclo / ponto crítico) · <span class="mk mem"></span> tem memória</li>
+          <li>Linha contínua: o que ele usa. Tracejada: quem usa ele.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>Saúde do código</h3>
+        <div id="health"></div>
+      </section>
+      <details>
+        <summary>Economia de tokens (estimada)</summary>
+        <div id="telemetry"></div>
+      </details>
+    </aside>
+    <main class="stage" id="stage">
+      <svg id="graph" xmlns="http://www.w3.org/2000/svg">
+        <defs id="defs"></defs>
+        <g id="viewport">
+          <g id="l-boxes"></g><g id="l-edges-all"></g><g id="l-rows"></g><g id="l-edges-hl"></g>
+        </g>
+      </svg>
+      <div class="zoom">
+        <button id="z-out" title="Diminuir">−</button>
+        <button id="z-in" title="Aumentar">+</button>
+        <button id="z-fit" title="Ajustar à tela">Ajustar</button>
+      </div>
+      <div class="hint">Arraste para mover · roda do mouse para zoom · clique para fixar · Esc limpa</div>
+      <div id="tooltip" hidden></div>
+    </main>
+    <aside id="details" hidden>
+      <button id="d-close" class="close" title="Fechar">×</button>
+      <div id="d-body"></div>
+    </aside>
+  </div>
+  <script>/*__JS__*/</script>
+</body>
+</html>

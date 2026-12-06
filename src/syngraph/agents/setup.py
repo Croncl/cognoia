@@ -16,9 +16,10 @@ description: Use SynGraph structural code graph and versioned episodic memory be
 1. Before Glob/Grep/Read: call `query_brain` or `inspect_context`.
 2. Read only the `start_line`/`end_line` slice returned by the graph.
 3. Load `memory_ops(action="history")` only on demand.
-4. Close the loop with `remember` after non-obvious fixes or decisions.
-5. Resolve `stale` alerts with `memory_ops(action="confirm")` or `action="supersede"`.
-6. Call `graph_overview(mode="diagnostics")` when debugging circular dependencies, assessing refactoring risk, or auditing coupling/chokepoints.
+4. Save knowledge with `remember` using the Memory Protocol: what / why / where / learned, plus a `topic_key` (`area/subject`; ask `memory_ops(action="suggest_topic")` when unsure).
+5. Resolve overlaps with `memory_ops(action="compare")` then `action="judge"`; resolve `stale` alerts with `action="confirm"`.
+6. Before finishing long work, call `session_summary(goal, discoveries, completed, next_steps, files)`.
+7. Call `graph_overview(mode="diagnostics")` for cycles/coupling and `mode="health"` when SynGraph itself looks wrong.
 """
 
 _AGENTS_MD_BLOCK = """
@@ -27,8 +28,9 @@ _AGENTS_MD_BLOCK = """
 
 - Before exploring with `Glob`/`Grep`/`Read`, call `query_brain` or `inspect_context` via the `syngraph` MCP server.
 - Read only the `start_line`–`end_line` ranges returned by SynGraph.
-- When fixing non-obvious bugs or recording architectural rules, call `remember` anchored to the modified symbols.
-- If `inspect_context` reports `stale` or `needs_review` memories, verify and run `memory_ops(action="confirm")` or `supersede`.
+- Save non-obvious fixes and rules with `remember` using the Memory Protocol (`what`, `why`, `where`, `learned`) and a stable `topic_key`; anchor them to the modified symbols.
+- Resolve overlapping memories with `memory_ops(action="compare")` / `action="judge"`; confirm `stale` or `needs_review` memories with `memory_ops(action="confirm")`.
+- Before ending a long session, call `session_summary` so the next session can resume.
 - When debugging dependency cycles or evaluating refactoring blast radius, call `graph_overview(mode="diagnostics")` (or `syngraph doctor --json`).
 <!-- SYNGRAPH END -->
 """

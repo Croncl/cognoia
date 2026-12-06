@@ -9,6 +9,8 @@ from typing import Any
 from syngraph.config import load_config, syngraph_dir
 from syngraph.git_bridge.diff import get_git_context
 from syngraph.memory_engine.embeddings import EmbedderProtocol, get_embedder
+from syngraph.memory_engine.lifecycle import latest_session_summary
+from syngraph.memory_engine.protocol import SESSION_KIND
 from syngraph.memory_engine.retriever import HybridRetriever
 from syngraph.storage.db import SynGraphDB
 
@@ -47,20 +49,29 @@ def _save_session_state(repo_root: Path, state: dict[str, Any]) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
-def handle_session_start(repo_root: Path) -> dict[str, Any]:
-    """Build <=200-token SessionStart context and reset session tracking."""
+HANDOFF_TOKEN_BUDGET = 300
+
+
+def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, Any]:
+    """Build SessionStart context (status <=200 tokens + last handoff <=300 tokens).
+
+    `source` is Claude Code's SessionStart source (`startup`, `resume`, `clear`, `compact`).
+    The session-tracking state is only reset for a genuinely new session.
+    """
     root = repo_root.resolve()
     cfg = load_config(root)
     git_ctx = get_git_context(root)
-    _save_session_state(root, {"graph_queried": False, "read_counts": {}})
+    if source in ("startup", "clear"):
+        _save_session_state(root, {"graph_queried": False, "read_counts": {}})
 
     with SynGraphDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
         globals_active = [
             m
             for m in db.list_memories(statuses=["active"], branch=git_ctx.branch)
-            if m.scope == "global"
+            if m.scope == "global" and m.kind != SESSION_KIND
         ]
+        handoff = latest_session_summary(db, git_ctx.branch)
 
     lines = [
         f"[SynGraph] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}",
@@ -75,6 +86,16 @@ def handle_session_start(repo_root: Path) -> dict[str, Any]:
             lines.append(f"- {mem.title}: {mem.body[:80]}")
 
     text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_session)
+    if handoff is not None:
+        when = handoff.created_at[:16].replace("T", " ")
+        header = (
+            "[SynGraph] Context restored after compaction — last handoff"
+            if source == "compact"
+            else "[SynGraph] Last session handoff"
+        )
+        text += "\n" + truncate_to_token_budget(
+            f"{header} ({when} UTC):\n{handoff.body}", HANDOFF_TOKEN_BUDGET
+        )
     tok = estimate_tokens(text)
     with SynGraphDB(root, config=cfg, enable_vec=False) as db:
         db.record_telemetry("session_start", tokens_delivered=tok, baseline_tokens=tok, tokens_saved_est=0)
@@ -101,8 +122,8 @@ def handle_prompt_submit(
             db.record_telemetry(
                 "prompt_recall",
                 tokens_delivered=0,
-                baseline_tokens=cfg.token_budget_prompt,
-                tokens_saved_est=cfg.token_budget_prompt,
+                baseline_tokens=0,
+                tokens_saved_est=0,  # nothing injected, nothing measurably saved
                 gated_skip=1,
             )
             return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0}
@@ -176,6 +197,14 @@ def handle_pre_tool_use(
     return {"decision": "allow"}
 
 
+def _context_output(event_name: str, text: str) -> str:
+    """Claude Code only reads `additionalContext` inside `hookSpecificOutput`."""
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}},
+        ensure_ascii=False,
+    )
+
+
 def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
     """Process JSON hook payload from stdin and emit hook-compatible JSON output."""
     payload: dict[str, Any] = {}
@@ -186,15 +215,15 @@ def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
             payload = {"prompt": raw_stdin}
 
     if event == "session-start":
-        res = handle_session_start(repo_root)
-        return json.dumps({"additionalContext": res["text"]}, ensure_ascii=False)
+        res = handle_session_start(repo_root, str(payload.get("source") or "startup"))
+        return _context_output("SessionStart", res["text"])
 
     if event == "prompt-submit":
         prompt = str(payload.get("prompt") or payload.get("user_prompt") or "")
         res = handle_prompt_submit(repo_root, prompt)
         if not res["inject"]:
             return json.dumps({})
-        return json.dumps({"additionalContext": res["text"]}, ensure_ascii=False)
+        return _context_output("UserPromptSubmit", res["text"])
 
     if event == "pre-tool-use":
         tool_name = str(payload.get("tool_name") or payload.get("tool") or "")

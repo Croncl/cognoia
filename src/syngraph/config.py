@@ -74,6 +74,10 @@ def memories_jsonl_path(repo_root: Path) -> Path:
     return syngraph_dir(repo_root) / "memories.jsonl"
 
 
+def memory_chunks_dir(repo_root: Path) -> Path:
+    return syngraph_dir(repo_root) / "chunks"
+
+
 def load_config(repo_root: Path) -> SynGraphConfig:
     """Load `.syngraph/config.toml` if present, otherwise return defaults."""
     path = config_path(repo_root)

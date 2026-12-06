@@ -4,8 +4,10 @@ from syngraph.memory_engine.embeddings import BGEM3Embedder, EmbedderProtocol, g
 from syngraph.memory_engine.lifecycle import (
     archive_memory,
     get_history,
+    latest_session_summary,
     revalidate_memory,
     store_memory,
+    store_session_summary,
     supersede_memory,
 )
 from syngraph.memory_engine.retriever import HybridRetriever, RetrievalResult, SearchHit
@@ -19,7 +21,9 @@ __all__ = [
     "archive_memory",
     "get_embedder",
     "get_history",
+    "latest_session_summary",
     "revalidate_memory",
     "store_memory",
+    "store_session_summary",
     "supersede_memory",
 ]

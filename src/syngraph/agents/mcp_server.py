@@ -1,4 +1,4 @@
-"""Consolidated 6-tool FastMCP server and pure-Python service layer."""
+"""Consolidated 7-tool FastMCP server and pure-Python service layer."""
 
 from __future__ import annotations
 
@@ -20,10 +20,19 @@ from syngraph.memory_engine.lifecycle import (
     get_history,
     revalidate_memory,
     store_memory,
+    store_session_summary,
     supersede_memory,
+)
+from syngraph.memory_engine.protocol import (
+    build_protocol_body,
+    compare_memories,
+    judge_memories,
+    protocol_gaps,
+    suggest_topic_key,
 )
 from syngraph.memory_engine.retriever import HybridRetriever
 from syngraph.storage.db import SynGraphDB
+from syngraph.storage.health import run_health_check
 
 
 def _mark_graph_queried(repo_root: Path) -> None:
@@ -284,6 +293,8 @@ class SynGraphToolService:
     def graph_overview(self, mode: str = "stats") -> dict[str, Any]:
         """Inspect `hubs`, `clusters`, `stats`, or `diagnostics` for the current branch."""
         git_ctx = get_git_context(self.repo_root)
+        if mode == "health":
+            return {"mode": "health", **run_health_check(self.repo_root)}
         with self._open_db() as db:
             if mode == "diagnostics":
                 result: dict[str, Any] = {
@@ -359,12 +370,23 @@ class SynGraphToolService:
         self,
         kind: str,
         title: str,
-        body: str,
+        body: str = "",
         targets: list[str] | None = None,
         scope: str = "symbol",
         supersedes_id: str | None = None,
+        topic_key: str | None = None,
+        what: str | None = None,
+        why: str | None = None,
+        where: str | None = None,
+        learned: str | None = None,
     ) -> dict[str, Any]:
-        """Persist a decision, bugfix, gotcha, or constraint anchored to current git state."""
+        """Persist a memory following the Memory Protocol (What / Why / Where / Learned)."""
+        if any((what, why, where, learned)):
+            structured = build_protocol_body(what, why, where, learned)
+            body = f"{structured}\n\n{body.strip()}" if body.strip() else structured
+        if not body.strip():
+            return {"error": "Provide `body` or the protocol fields what/why/where/learned."}
+
         git_ctx = get_git_context(self.repo_root)
         target_kind = "file" if scope == "module" else "node"
         links = [
@@ -372,6 +394,10 @@ class SynGraphToolService:
             for t in (targets or [])
         ]
         with self._open_db() as db:
+            known = {t for t in (targets or []) if db.get_node(t) is not None}
+            if scope == "module":
+                files = db.get_files_map(git_ctx.branch)
+                known |= {t for t in (targets or []) if t in files}
             mem_id = store_memory(
                 db,
                 kind=kind,
@@ -383,17 +409,100 @@ class SynGraphToolService:
                 targets=links,
                 supersedes_id=supersedes_id,
                 embedder=self.embedder,
+                topic_key=topic_key,
             )
-            return {"memory_id": mem_id, "branch": git_ctx.branch, "commit_sha": git_ctx.head_sha}
+            stored = db.get_memory(mem_id)
+            result: dict[str, Any] = {
+                "memory_id": mem_id,
+                "branch": git_ctx.branch,
+                "commit_sha": git_ctx.head_sha,
+                "topic_key": stored.topic_key if stored else None,
+                "version": stored.version if stored else 1,
+                "superseded": stored.supersedes_id if stored else None,
+            }
+            warnings: list[str] = []
+            gaps = protocol_gaps(body, kind)
+            if gaps:
+                warnings.append(f"Memory Protocol: missing {', '.join(gaps)}.")
+            unknown = sorted(set(targets or []) - known)
+            if unknown:
+                warnings.append(f"Anchors not found in the current graph (will never go stale): {unknown}")
+            if not topic_key:
+                sug = suggest_topic_key(db, title, body, kind=kind, targets=targets, limit=3)
+                if sug["reuse_existing"]:
+                    warnings.append(
+                        f"Similar topic `{sug['recommended']}` exists; consider "
+                        "memory_ops(action='compare') or re-saving with that topic_key."
+                    )
+            if warnings:
+                result["warnings"] = warnings
+            return result
+
+    def session_summary(
+        self,
+        goal: str,
+        discoveries: list[str] | None = None,
+        completed: list[str] | None = None,
+        next_steps: list[str] | None = None,
+        files: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Store the end-of-session handoff; it replaces the previous one for this branch."""
+        git_ctx = get_git_context(self.repo_root)
+        with self._open_db() as db:
+            mem_id = store_session_summary(
+                db,
+                branch=git_ctx.branch,
+                goal=goal,
+                discoveries=discoveries,
+                completed=completed,
+                next_steps=next_steps,
+                files=files,
+                commit_sha=git_ctx.head_sha,
+                embedder=self.embedder,
+            )
+            stored = db.get_memory(mem_id)
+        return {
+            "memory_id": mem_id,
+            "topic_key": stored.topic_key if stored else None,
+            "version": stored.version if stored else 1,
+            "note": "Injected automatically at the next SessionStart (and after compaction).",
+        }
 
     def memory_ops(
         self,
         action: str,
-        memory_id: str,
+        memory_id: str | None = None,
         reason: str | None = None,
+        other_id: str | None = None,
+        verdict: str | None = None,
+        query: str | None = None,
+        topic_key: str | None = None,
     ) -> dict[str, Any]:
-        """Inspect memory `history`, `confirm` a stale memory, or `supersede` it."""
+        """Memory lifecycle and curation.
+
+        history|confirm|supersede (memory_id) · topics · suggest_topic (query) ·
+        compare (memory_id, other_id) · judge (memory_id=winner, other_id=loser, verdict).
+        """
         with self._open_db() as db:
+            if action == "topics":
+                return {"action": "topics", "topics": db.list_topics()}
+            if action == "suggest_topic":
+                if not query:
+                    return {"error": "suggest_topic needs `query` (the memory title or subject)."}
+                return {"action": "suggest_topic", **suggest_topic_key(db, query)}
+            if not memory_id:
+                return {"error": f"action `{action}` needs `memory_id`."}
+            if action in ("compare", "judge") and not other_id:
+                return {"error": f"action `{action}` needs `other_id`."}
+            if action == "compare":
+                return {"action": "compare", **compare_memories(db, memory_id, other_id or "")}
+            if action == "judge":
+                if not verdict:
+                    return {"error": "judge needs `verdict`: supersedes|duplicate|related|unrelated."}
+                return {
+                    "action": "judge",
+                    **judge_memories(db, memory_id, other_id or "", verdict, topic_key=topic_key),
+                }
             if action == "history":
                 chain = get_history(db, memory_id)
                 return {
@@ -406,6 +515,7 @@ class SynGraphToolService:
                             "status": m.status,
                             "title": m.title,
                             "body": m.body,
+                            "topic_key": m.topic_key,
                             "commit_sha": m.commit_sha,
                             "created_at": m.created_at,
                         }
@@ -432,7 +542,7 @@ class SynGraphToolService:
 
 
 def create_mcp_server(repo_root: Path):
-    """Build a FastMCP server exposing the 6 consolidated SynGraph tools."""
+    """Build a FastMCP server exposing the 7 consolidated SynGraph tools."""
     from fastmcp import FastMCP  # type: ignore[import-not-found]
 
     mcp = FastMCP("syngraph")
@@ -455,19 +565,31 @@ def create_mcp_server(repo_root: Path):
 
     @mcp.tool()
     def graph_overview(mode: str = "stats") -> dict[str, Any]:
-        """Return structural overview: mode='hubs' | 'clusters' | 'stats' | 'diagnostics'."""
+        """Overview: mode='stats' | 'hubs' | 'clusters' | 'diagnostics' | 'health' (DB self-check)."""
         return svc.graph_overview(mode=mode)
 
     @mcp.tool()
     def remember(
         kind: str,
         title: str,
-        body: str,
+        what: str | None = None,
+        why: str | None = None,
+        where: str | None = None,
+        learned: str | None = None,
         targets: list[str] | None = None,
+        topic_key: str | None = None,
         scope: str = "symbol",
         supersedes_id: str | None = None,
+        body: str = "",
     ) -> dict[str, Any]:
-        """Persist a versioned decision, bugfix, gotcha, or constraint anchored to code."""
+        """Save knowledge anchored to code using the Memory Protocol.
+
+        kind: decision | bugfix | gotcha | constraint | notebook_finding.
+        Fill what (what was done), why (why it was needed), where (files/symbols),
+        learned (the reusable lesson). topic_key (e.g. 'architecture/auth-model') groups an
+        evolving subject: re-saving with the same key supersedes the previous version.
+        Unsure of the key? call memory_ops(action='suggest_topic', query=title) first.
+        """
         return svc.remember(
             kind=kind,
             title=title,
@@ -475,12 +597,57 @@ def create_mcp_server(repo_root: Path):
             targets=targets,
             scope=scope,
             supersedes_id=supersedes_id,
+            topic_key=topic_key,
+            what=what,
+            why=why,
+            where=where,
+            learned=learned,
         )
 
     @mcp.tool()
-    def memory_ops(action: str, memory_id: str, reason: str | None = None) -> dict[str, Any]:
-        """Manage memory lifecycle: action='history' | 'confirm' | 'supersede'."""
-        return svc.memory_ops(action=action, memory_id=memory_id, reason=reason)
+    def session_summary(
+        goal: str,
+        discoveries: list[str] | None = None,
+        completed: list[str] | None = None,
+        next_steps: list[str] | None = None,
+        files: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """End-of-session handoff for the next session (or after context compaction).
+
+        Call before finishing a long task or when the context is getting full.
+        """
+        return svc.session_summary(
+            goal=goal,
+            discoveries=discoveries,
+            completed=completed,
+            next_steps=next_steps,
+            files=files,
+        )
+
+    @mcp.tool()
+    def memory_ops(
+        action: str,
+        memory_id: str | None = None,
+        other_id: str | None = None,
+        verdict: str | None = None,
+        query: str | None = None,
+        topic_key: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Memory lifecycle & curation. action:
+        history|confirm|supersede (memory_id) · topics · suggest_topic (query) ·
+        compare (memory_id, other_id) · judge (memory_id=winner, other_id=loser,
+        verdict=supersedes|duplicate|related|unrelated).
+        """
+        return svc.memory_ops(
+            action=action,
+            memory_id=memory_id,
+            reason=reason,
+            other_id=other_id,
+            verdict=verdict,
+            query=query,
+            topic_key=topic_key,
+        )
 
     return mcp
 

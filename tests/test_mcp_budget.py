@@ -37,7 +37,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
             scope="global",
         )
 
-    # Verify FastMCP registers all 6 consolidated tools with valid JSON schemas
+    # Verify FastMCP registers all 7 consolidated tools with valid JSON schemas
     mcp = create_mcp_server(tmp_path)
     assert mcp.name == "syngraph"
     tools = asyncio.run(mcp.list_tools())
@@ -49,6 +49,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
         "graph_overview",
         "remember",
         "memory_ops",
+        "session_summary",
     }
     for tool in tools:
         assert isinstance(tool.parameters, dict)
@@ -127,7 +128,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
     assert strong_prompt["tokens"] <= 300
 
     stdin_out = json.loads(dispatch_hook_stdin(tmp_path, "session-start", "{}"))
-    assert "additionalContext" in stdin_out
+    assert "additionalContext" in stdin_out["hookSpecificOutput"]
 
 
 def test_setup_all_five_agents(tmp_path: Path) -> None:

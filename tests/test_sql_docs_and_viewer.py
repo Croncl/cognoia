@@ -8,9 +8,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
 
+from typer.testing import CliRunner
+
 from syngraph.ast_engine.indexer import index_repository
+from syngraph.cli import app
 from syngraph.storage.db import SynGraphDB
-from syngraph.viewer.server import build_viewer_payload, make_viewer_handler
+from syngraph.viewer.server import build_viewer_payload, export_graph_file, make_viewer_handler
 
 
 def test_sql_references_queries_and_markdown_documents(tmp_path: Path) -> None:
@@ -99,9 +102,25 @@ def test_viewer_payload_and_http_api(tmp_path: Path) -> None:
             api_graph = json.loads(resp.read().decode("utf-8"))
             assert api_graph["branch"] == summary.branch
 
+        with urlopen(f"http://127.0.0.1:{port}/api/graph.svg") as resp:
+            svg_text = resp.read().decode("utf-8")
+            assert "<svg" in svg_text and "ping" in svg_text
+
         with urlopen(f"http://127.0.0.1:{port}/api/history/{m2}") as resp:
             api_hist = json.loads(resp.read().decode("utf-8"))
             assert [v["id"] for v in api_hist["versions"]] == [m1, m2]
     finally:
         server.shutdown()
         server.server_close()
+
+    # Static SVG & standalone HTML export via function and CLI
+    svg_out = tmp_path / "graph.svg"
+    html_out = tmp_path / "graph.html"
+    runner = CliRunner()
+    res_svg = runner.invoke(app, ["view", "--export", str(svg_out), "--path", str(tmp_path)])
+    assert res_svg.exit_code == 0, res_svg.output
+    assert svg_out.exists() and "<svg" in svg_out.read_text(encoding="utf-8")
+
+    export_graph_file(tmp_path, html_out)
+    html_content = html_out.read_text(encoding="utf-8")
+    assert "SynGraph Viewer" in html_content and '"ping"' in html_content
