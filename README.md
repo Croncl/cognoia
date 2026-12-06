@@ -130,7 +130,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 
 Você não precisa chamar nada. O Claude segue a skill:
 
-- **antes de explorar código**, consulta o grafo (`query_brain`, `inspect_context`, `trace_path`) em vez de sair lendo arquivos. Se ele tentar explorar com `grep`/`sed`/`cat` antes disso, a primeira tentativa é recusada com instruções (no máximo uma vez a cada 2 horas); depois, só avisos. Para só avisar, use `guard_mode = "advise"` no `.cognoia/config.toml` (ou `"off"` para desligar);
+- **antes de explorar código**, consulta o grafo (`query_brain`, `inspect_context`, `trace_path`) em vez de sair lendo arquivos. Se ele explorar com `grep`/`sed`/`cat` antes disso, recebe um aviso (no máximo 2 por sessão). Para recusar a primeira tentativa, use `guard_mode = "deny_once"` no `.cognoia/config.toml` (ou `"off"` para desligar);
 - **ao resolver algo não óbvio** (decisão, bug, armadilha, regra de negócio), salva uma memória no formato What / Why / Where / Learned com `remember`;
 - **ao terminar um trabalho longo**, grava um handoff com `session_summary`, que a próxima sessão recebe automaticamente.
 

@@ -127,6 +127,11 @@ def test_guard_refuses_once_then_advises_on_shell_code_exploration(tmp_path: Pat
     sig = pygit2.Signature("T", "t@example.com")
     repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
     assert runner.invoke(app, ["init", "--no-vec", "--agent", "none", "--path", str(tmp_path)]).exit_code == 0
+    cfg_path = tmp_path / ".cognoia" / "config.toml"
+    cfg_path.write_text(
+        cfg_path.read_text(encoding="utf-8").replace('guard_mode = "advise"', 'guard_mode = "deny_once"'),
+        encoding="utf-8",
+    )
     start = handle_session_start(tmp_path)
     assert "mcp__cognoia__inspect_context" in start["text"]
 

@@ -34,7 +34,7 @@ def test_token_telemetry_and_estimated_savings(tmp_path: Path) -> None:
 
     # 2. PreToolUse Glob before graph lookup records guard_redirect
     guard = handle_pre_tool_use(tmp_path, "Glob", {"pattern": "**/*.py"})
-    assert guard["decision"] == "deny"  # deny_once (default)
+    assert guard["decision"] == "advise"
 
     # 3. UserPromptSubmit MISS records gated_skip with 0 delivered tokens
     miss = handle_prompt_submit(tmp_path, "nonexistent_symbol_xyz_123")

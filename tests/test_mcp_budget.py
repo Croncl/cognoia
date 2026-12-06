@@ -105,7 +105,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
 
     # After SessionStart (graph_queried=False), the first broad Glob is refused once with instructions
     guard_glob = handle_pre_tool_use(tmp_path, "Glob", {"pattern": "**/*.py"})
-    assert guard_glob["decision"] == "deny"
+    assert guard_glob["decision"] == "advise"
 
     # Targeted Read with offset/limit is never blocked
     guard_read_slice = handle_pre_tool_use(

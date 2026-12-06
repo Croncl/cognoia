@@ -46,7 +46,7 @@ class CognoiaConfig:
     # How the PreToolUse guard reacts to code exploration before the graph was consulted:
     # "deny_once" refuses the first such command of a session with instructions (advice alone
     # was ignored in real use), "advise" only suggests, "off" disables the guard.
-    guard_mode: str = "deny_once"
+    guard_mode: str = "advise"
     ignore_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_PATTERNS))
 
     @property
