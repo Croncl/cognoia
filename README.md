@@ -286,12 +286,14 @@ cognoia memory handoff                               # mostra o último handoff
 ### Diagnóstico (`cognoia doctor`)
 
 ```bash
-cognoia doctor            # diagnóstico do grafo (ciclos, hubs) + saúde operacional
+cognoia doctor            # diagnóstico do grafo (ciclos, hubs, código sem uso) + saúde operacional
 cognoia doctor --health   # só a saúde operacional
 cognoia doctor --fix      # aplica reparos seguros
 ```
 
-A verificação de saúde cobre integridade do SQLite, migração do schema (útil depois de um `git pull`), divergência do índice FTS5, memórias e vínculos órfãos e tópicos com versões em conflito. `--fix` reconstrói o FTS e corrige âncoras vindas de outras branches.
+A verificação de saúde cobre integridade do SQLite, migração do schema (útil depois de um `git pull`), divergência do índice FTS5, grafos de branches apagadas, memórias e vínculos órfãos e tópicos com versões em conflito. `--fix` reconstrói o FTS e corrige âncoras vindas de outras branches.
+
+**Código sem uso:** o diagnóstico lista funções e classes que nada no projeto parece usar, só na branch atual. É uma lista de candidatos para revisar; nada é apagado. Para evitar falsos alarmes, ficam de fora testes, símbolos com decorador (comandos, rotas, fixtures), métodos especiais (`__init__`...), métodos que sobrescrevem uma biblioteca (`do_GET`) e qualquer nome citado em outro ponto do código (callbacks, `__all__`, anotações de tipo). A lista também aparece em "Saúde do código" no viewer e em `graph_overview(mode="diagnostics")` no MCP.
 
 ### Servidor MCP (7 tools consolidadas)
 

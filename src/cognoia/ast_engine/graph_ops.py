@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import re
+from pathlib import Path
 from typing import Any
 
 import networkx as nx
@@ -239,10 +241,12 @@ def analyze_graph_diagnostics(
     """Run structural diagnostics: cycles, betweenness, fan-in/out, distances, and memory hotspots."""
     graph = build_nx_graph(db, branch)
     if graph.number_of_nodes() == 0:
+        unused_only = find_unused_symbols(db, branch)
         return {
             "branch": branch,
             "summary": {
                 "nodes": 0,
+                "unused_symbols": len(unused_only),
                 "edges": 0,
                 "weak_components": 0,
                 "communities": 0,
@@ -257,6 +261,7 @@ def analyze_graph_diagnostics(
             "distances": {"weak_components": 0, "avg_shortest_path": 0.0, "diameter": 0, "distant_pairs": []},
             "cross_community_bridges": [],
             "risk_hotspots": [],
+            "unused_symbols": unused_only,
             "suggestions": [],
         }
 
@@ -445,10 +450,21 @@ def analyze_graph_diagnostics(
             }
         )
 
+    unused = find_unused_symbols(db, branch)
+    if unused:
+        suggestions.append(
+            {
+                "severity": "low",
+                "message": f"{len(unused)} function(s)/class(es) look unused in this branch",
+                "suggested_action": "Review the `unused_symbols` list; confirm with a search before deleting.",
+            }
+        )
+
     return {
         "branch": branch,
         "summary": {
             "nodes": graph.number_of_nodes(),
+            "unused_symbols": len(unused),
             "edges": total_edges,
             "weak_components": dist_metrics["weak_components"],
             "communities": len(community_ids),
@@ -466,8 +482,114 @@ def analyze_graph_diagnostics(
         "distances": dist_metrics,
         "cross_community_bridges": cross_edges[:top_k],
         "risk_hotspots": risk_hotspots,
+        "unused_symbols": unused,
         "suggestions": suggestions,
     }
+
+
+_TEST_FILE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.\w+$|conftest\.py$)")
+_CLASS_BASES = re.compile(r"^\s*class\s+\w+\s*\(([^)]*)\)")
+_IGNORED_BASES = {"", "object"}
+
+
+def find_unused_symbols(db: CognoiaDB, branch: str) -> list[dict[str, Any]]:
+    """Functions, methods and classes that nothing in the project seems to use.
+
+    Candidates for review, never removed automatically. Conservative by design: anything
+    that may be used in a way the graph cannot see is left out, namely
+      * tests and test helpers (run by the test runner);
+      * decorated symbols (CLI commands, routes, fixtures, properties register themselves);
+      * dunder methods (`__init__`, `__exit__`... called by Python);
+      * methods of classes extending an external base (framework overrides like `do_GET`);
+      * any name that appears in the project's code outside its own definition
+        (callbacks, dynamic calls, type hints, `__all__`, JS handlers).
+    Only the checked-out branch can be analysed, since the text check reads files on disk.
+    """
+    from cognoia.git_bridge.diff import get_git_context
+
+    root = Path(db.repo_root).resolve()
+    if get_git_context(root).branch != branch:
+        return []
+
+    conn = db.struct_conn
+    rows = conn.execute(
+        """
+        SELECT n.id, n.kind, n.name, n.signature, n.start_line, n.end_line, f.path AS file_path
+        FROM code_nodes n JOIN files f ON f.id = n.file_id
+        WHERE n.branch = ? AND n.kind IN ('function', 'method', 'class')
+          AND NOT EXISTS (
+            SELECT 1 FROM code_edges e
+            WHERE e.dst_id = n.id AND e.src_id != n.id AND e.edge_type != 'DOCUMENTS'
+          )
+        """,
+        (branch,),
+    ).fetchall()
+
+    # classes whose base classes are all outside the project (no INHERITS edge into the graph)
+    external_base: set[str] = set()
+    for cls in conn.execute(
+        "SELECT id, signature FROM code_nodes WHERE branch = ? AND kind = 'class'", (branch,)
+    ):
+        m = _CLASS_BASES.match(cls["signature"] or "")
+        bases = {b.strip() for b in (m.group(1).split(",") if m else [])} - _IGNORED_BASES
+        local = conn.execute(
+            "SELECT 1 FROM code_edges WHERE src_id = ? AND edge_type = 'INHERITS' LIMIT 1", (cls["id"],)
+        ).fetchone()
+        if bases and not local:
+            external_base.add(cls["id"].rsplit("::", 1)[1])
+
+    candidates = []
+    for r in rows:
+        name, path = r["name"], r["file_path"]
+        short = r["id"].rsplit("::", 1)[1]
+        owner = short.rsplit(".", 1)[0] if "." in short else None
+        if (
+            _TEST_FILE.search(path)
+            or (r["signature"] or "").lstrip().startswith("@")
+            or (name.startswith("__") and name.endswith("__"))
+            or (r["kind"] == "method" and owner in external_base)
+        ):
+            continue
+        candidates.append(dict(r))
+    if not candidates:
+        return []
+
+    # text check: is the name mentioned anywhere in code outside its own definition?
+    code_files = [
+        row["path"]
+        for row in conn.execute(
+            "SELECT path FROM files WHERE branch = ? AND kind IN ('code', 'notebook')", (branch,)
+        )
+    ]
+    texts: dict[str, list[str]] = {}
+    for rel in code_files:
+        try:
+            texts[rel] = (root / rel).read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+
+    unused = []
+    for c in candidates:
+        word = re.compile(rf"(?<![\w$]){re.escape(c['name'])}(?![\w$])")
+        own_lines = range((c["start_line"] or 1), (c["end_line"] or c["start_line"] or 1) + 1)
+        mentioned = any(
+            word.search(line)
+            for rel, lines in texts.items()
+            for i, line in enumerate(lines, start=1)
+            if not (rel == c["file_path"] and i in own_lines)
+        )
+        if not mentioned:
+            unused.append(
+                {
+                    "id": c["id"],
+                    "name": c["name"],
+                    "kind": c["kind"],
+                    "file_path": c["file_path"],
+                    "start_line": c["start_line"],
+                    "end_line": c["end_line"],
+                }
+            )
+    return sorted(unused, key=lambda u: (u["file_path"], u["start_line"] or 0))
 
 
 def node_centrality_profile(graph: nx.DiGraph, node_id: str) -> dict[str, Any]:

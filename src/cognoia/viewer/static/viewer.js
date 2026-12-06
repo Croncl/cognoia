@@ -66,6 +66,7 @@ function buildIndex() {
   for (const c of (G.chokepoints || []).slice(0, 5)) flag(c.id, 'high', 'Ponto crítico: muitos caminhos do código passam por aqui');
   for (const c of (G.coupling_hubs?.high_fan_in || []).slice(0, 5)) flag(c.id, 'med', `Muito usado (${c.in_degree} dependentes): mudanças aqui têm grande impacto`);
   for (const c of (G.coupling_hubs?.high_fan_out || []).slice(0, 5)) flag(c.id, 'med', `Depende de ${c.out_degree} outros símbolos`);
+  for (const c of G.unused_symbols || []) flag(c.id, 'med', 'Parece não ser usado no projeto (confira antes de remover)');
 }
 const usedBy = (id) => (S.inn.get(id) || []).filter((e) => e.type !== 'DOCUMENTS' && !S.nodes.get(e.src)?.layer?.startsWith('memory')).length;
 const hasMemory = (id) => (S.inn.get(id) || []).some((e) => S.nodes.get(e.src)?.layer === 'memory');
@@ -380,6 +381,11 @@ function renderSidebar() {
   for (const c of (G.chokepoints || []).slice(0, 3)) h += `<div class="h-item high" data-goto="${esc(c.id)}"><b>Ponto crítico: ${esc(c.name)}</b><small>usado por ${c.in_degree}, usa ${c.out_degree} · ${esc(base(c.file_path))}</small></div>`;
   for (const c of (G.coupling_hubs?.high_fan_in || []).slice(0, 3)) h += `<div class="h-item" data-goto="${esc(c.id)}"><b>Muito usado: ${esc(c.name)}</b><small>${c.in_degree} dependentes · ${esc(base(c.file_path))}</small></div>`;
   for (const c of (G.coupling_hubs?.high_fan_out || []).slice(0, 3)) h += `<div class="h-item" data-goto="${esc(c.id)}"><b>Depende de muitos: ${esc(c.name)}</b><small>usa ${c.out_degree} símbolos · ${esc(base(c.file_path))}</small></div>`;
+  const unused = G.unused_symbols || [];
+  if (unused.length) {
+    h += `<div class="h-item"><b>Possivelmente sem uso: ${unused.length}</b><small>funções/classes que nada no projeto parece usar</small></div>`;
+    for (const c of unused.slice(0, 8)) h += `<div class="h-item" data-goto="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc(c.kind)} · ${esc(base(c.file_path))}:${c.start_line}</small></div>`;
+  }
   $('health').innerHTML = h || '<div class="note">Nenhum alerta estrutural.</div>';
 
   const t = D.telemetry || {};

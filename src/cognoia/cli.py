@@ -495,6 +495,15 @@ def doctor(
             )
         console.print(bw_tbl)
 
+    if report.get("unused_symbols"):
+        un_tbl = Table(title="Possibly Unused Functions/Classes (review before deleting)")
+        un_tbl.add_column("Kind")
+        un_tbl.add_column("Symbol", style="cyan")
+        un_tbl.add_column("Location")
+        for u in report["unused_symbols"]:
+            un_tbl.add_row(u["kind"], u["name"], f"{u['file_path']}:{u['start_line']}")
+        console.print(un_tbl)
+
     if report["suggestions"]:
         console.print("\n[bold yellow]Suggestions:[/bold yellow]")
         for sug in report["suggestions"]:
