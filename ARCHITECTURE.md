@@ -1,6 +1,6 @@
-# ARCHITECTURE.md — SynGraph
+# ARCHITECTURE.md — Cognoia
 
-> Especificação arquitetural do **SynGraph**: grafo estrutural de código + memória episódica versionada + embeddings locais multi-representação, integrado nativamente ao Git e aos principais agentes de código (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
+> Especificação arquitetural do **Cognoia**: grafo estrutural de código + memória episódica versionada + embeddings locais multi-representação, integrado nativamente ao Git e aos principais agentes de código (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
 
 ---
 
@@ -18,7 +18,7 @@
 
 ## 2. Eliminação de Redundâncias
 
-| Redundância se usados separados | Solução SynGraph | Economia |
+| Redundância se usados separados | Solução Cognoia | Economia |
 |---|---|---|
 | Dois storages (`graph.json` + SQLite) | Dois SQLites especializados (`structure.db` + `memory.db`) com `ATTACH DATABASE` para queries cruzadas | Zero duplicação de nós; leitura pontual sem carregar JSON em RAM |
 | Dois grafos desconexos | Grafo heterogêneo único: nós de código ligados a nós de memória por `ABOUT`, `FIXED_IN`, `CONSTRAINS`, `OBSERVED_IN` | Uma query devolve impacto estrutural e armadilhas históricas juntas |
@@ -32,7 +32,7 @@
 
 ### 3.1 Multi-representação Local
 
-- **Dense embeddings** (padrão `1024-dim` nativo do `BAAI/bge-m3`, configurável em `.syngraph/config.toml` para dimensões menores como `768`): busca semântica por similaridade de conceito.
+- **Dense embeddings** (padrão `1024-dim` nativo do `BAAI/bge-m3`, configurável em `.cognoia/config.toml` para dimensões menores como `768`): busca semântica por similaridade de conceito.
 - **Sparse embeddings** (léxico neural): captura termos exatos como nomes de função (`refresh_token`, `handle_packet`).
 - **ColBERT late interaction** (opt-in `--rerank`): re-ranking de alta precisão sob demanda em empates `WEAK`, nunca na indexação.
 - **Multi-lingual nativo e contexto de 8192 tokens:** cobre PT-BR, inglês e código misto sem truncar funções longas.
@@ -50,14 +50,14 @@ Opt-in:    ColBERT como re-ranker pontual via flag --rerank
 
 ## 4. Arquitetura de Storage — Dois SQLites com `ATTACH`
 
-### 4.1 `.syngraph/structure.db` — Cache Reconstruível
-Sempre no `.gitignore`. Recriado por `syngraph index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`.
+### 4.1 `.cognoia/structure.db` — Cache Reconstruível
+Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`.
 
-### 4.2 `.syngraph/memory.db` — Conhecimento Acumulado
-Opcional no `.gitignore` (commit direto para projetos pequenos ou export incremental via `.syngraph/memories.jsonl`). Contém: `memories`, `memory_links`, `vec_memory_dense` (opcional).
+### 4.2 `.cognoia/memory.db` — Conhecimento Acumulado
+Opcional no `.gitignore` (commit direto para projetos pequenos ou export incremental via `.cognoia/memories.jsonl`). Contém: `memories`, `memory_links`, `vec_memory_dense` (opcional).
 
 ```sql
-ATTACH DATABASE '.syngraph/memory.db' AS mem;
+ATTACH DATABASE '.cognoia/memory.db' AS mem;
 
 SELECT m.title, m.body, m.status
 FROM mem.memories m

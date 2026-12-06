@@ -7,7 +7,7 @@ from pathlib import Path
 import pygit2
 from typer.testing import CliRunner
 
-from syngraph.cli import app
+from cognoia.cli import app
 
 runner = CliRunner()
 
@@ -30,7 +30,7 @@ def test_cli_init_remember_query_stale_sync_and_hooks(tmp_path: Path) -> None:
 
     res = runner.invoke(app, ["init", "--no-vec", "--path", str(tmp_path)])
     assert res.exit_code == 0, res.output
-    assert (tmp_path / ".syngraph" / "config.toml").exists()
+    assert (tmp_path / ".cognoia" / "config.toml").exists()
 
     res_rem = runner.invoke(
         app,
@@ -56,7 +56,7 @@ def test_cli_init_remember_query_stale_sync_and_hooks(tmp_path: Path) -> None:
 
     res_exp = runner.invoke(app, ["sync", "export", "--path", str(tmp_path)])
     assert res_exp.exit_code == 0, res_exp.output
-    assert (tmp_path / ".syngraph" / "memories.jsonl").exists()
+    assert (tmp_path / ".cognoia" / "memories.jsonl").exists()
 
     res_hook_in = runner.invoke(app, ["hooks", "git", "install", "--path", str(tmp_path)])
     assert res_hook_in.exit_code == 0, res_hook_in.output

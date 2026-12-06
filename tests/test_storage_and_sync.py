@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.config import SynGraphConfig
-from syngraph.memory_engine.embeddings import EncodedBatch
-from syngraph.storage.db import MEMORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION, SynGraphDB
-from syngraph.storage.sync_jsonl import export_memories, import_memories
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.config import CognoiaConfig
+from cognoia.memory_engine.embeddings import EncodedBatch
+from cognoia.storage.db import MEMORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION, CognoiaDB
+from cognoia.storage.sync_jsonl import export_memories, import_memories
 
 
 def test_attach_cross_query_and_supersede(tmp_path: Path) -> None:
@@ -19,7 +19,7 @@ def test_attach_cross_query_and_supersede(tmp_path: Path) -> None:
     assert summary.nodes_total >= 2
 
     target_id = f"{summary.branch}:auth.py::refresh_token"
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m1 = db.create_memory(
             kind="constraint",
             title="Validate tenant first",
@@ -61,8 +61,8 @@ def test_attach_cross_query_and_supersede(tmp_path: Path) -> None:
 
 
 def test_jsonl_export_and_idempotent_import(tmp_path: Path) -> None:
-    jsonl_path = tmp_path / ".syngraph" / "memories.jsonl"
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    jsonl_path = tmp_path / ".cognoia" / "memories.jsonl"
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m1 = db.create_memory(
             kind="decision",
             title="Use WAL mode",
@@ -82,8 +82,8 @@ def test_jsonl_export_and_idempotent_import(tmp_path: Path) -> None:
         assert exported == 2
 
     # Recreate memory.db cleanly and import
-    (tmp_path / ".syngraph" / "memory.db").unlink()
-    with SynGraphDB(tmp_path, enable_vec=False) as db2:
+    (tmp_path / ".cognoia" / "memory.db").unlink()
+    with CognoiaDB(tmp_path, enable_vec=False) as db2:
         imported, skipped = import_memories(db2, jsonl_path)
         assert imported == 2
         assert skipped == 0
@@ -123,9 +123,9 @@ def test_schema_version_dim_migration_and_memory_backfill(tmp_path: Path) -> Non
     (tmp_path / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
 
     # Start in light mode (--no-vec) and store a memory without vector
-    light_cfg = SynGraphConfig(mode="light", embedding_dim=8, use_vec=False)
+    light_cfg = CognoiaConfig(mode="light", embedding_dim=8, use_vec=False)
     s1 = index_repository(tmp_path, full=True, enable_vec=False, cfg=light_cfg)
-    with SynGraphDB(tmp_path, config=light_cfg, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, config=light_cfg, enable_vec=False) as db:
         struct_ver = db.struct_conn.execute("PRAGMA user_version;").fetchone()[0]
         mem_ver = db.mem_conn.execute("PRAGMA user_version;").fetchone()[0]
         assert struct_ver == STRUCTURE_SCHEMA_VERSION
@@ -139,7 +139,7 @@ def test_schema_version_dim_migration_and_memory_backfill(tmp_path: Path) -> Non
         )
 
     # Transition to vector mode (dim=8): backfill populates vec_memory_dense automatically
-    vec_cfg_8 = SynGraphConfig(mode="standard", embedding_dim=8, use_vec=True)
+    vec_cfg_8 = CognoiaConfig(mode="standard", embedding_dim=8, use_vec=True)
     s2 = index_repository(
         tmp_path,
         full=True,
@@ -148,12 +148,12 @@ def test_schema_version_dim_migration_and_memory_backfill(tmp_path: Path) -> Non
         embedder=_SimpleDimEmbedder(8),
     )
     assert s2.memories_backfilled == 1
-    with SynGraphDB(tmp_path, config=vec_cfg_8, enable_vec=True) as db:
+    with CognoiaDB(tmp_path, config=vec_cfg_8, enable_vec=True) as db:
         hits = db.search_memory_dense([1.0] + [0.0] * 7, limit=5)
         assert hits[0][0] == mem_id
 
     # Change embedding_dim (8 -> 4): vec_dense & vec_memory_dense recreate safely and backfill runs
-    vec_cfg_4 = SynGraphConfig(mode="standard", embedding_dim=4, use_vec=True)
+    vec_cfg_4 = CognoiaConfig(mode="standard", embedding_dim=4, use_vec=True)
     s3 = index_repository(
         tmp_path,
         full=True,
@@ -162,7 +162,7 @@ def test_schema_version_dim_migration_and_memory_backfill(tmp_path: Path) -> Non
         embedder=_SimpleDimEmbedder(4),
     )
     assert s3.memories_backfilled == 1
-    with SynGraphDB(tmp_path, config=vec_cfg_4, enable_vec=True) as db:
+    with CognoiaDB(tmp_path, config=vec_cfg_4, enable_vec=True) as db:
         assert db.get_memory(mem_id) is not None
         hits4 = db.search_memory_dense([1.0, 0.0, 0.0, 0.0], limit=5)
         assert hits4[0][0] == mem_id

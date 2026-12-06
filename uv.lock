@@ -426,6 +426,75 @@ wheels = [
 ]
 
 [[package]]
+name = "cognoia"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pathspec" },
+    { name = "pygit2" },
+    { name = "python-ulid" },
+    { name = "rich" },
+    { name = "sqlite-vec" },
+    { name = "tomli-w" },
+    { name = "tree-sitter" },
+    { name = "tree-sitter-language-pack" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+docs = [
+    { name = "pypdf" },
+]
+mcp = [
+    { name = "fastmcp" },
+]
+sql = [
+    { name = "sqlglot" },
+]
+vec = [
+    { name = "flagembedding" },
+]
+viewer = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
+watch = [
+    { name = "watchdog" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", marker = "extra == 'viewer'", specifier = ">=0.115.0" },
+    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=2.0.0" },
+    { name = "flagembedding", marker = "extra == 'vec'", specifier = ">=1.3.0" },
+    { name = "networkx", specifier = ">=3.3" },
+    { name = "pathspec", specifier = ">=0.12.0" },
+    { name = "pygit2", specifier = ">=1.15.0" },
+    { name = "pypdf", marker = "extra == 'docs'", specifier = ">=4.0.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
+    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
+    { name = "python-ulid", specifier = ">=2.7.0" },
+    { name = "rich", specifier = ">=13.7.0" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
+    { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=25.0.0" },
+    { name = "sqlite-vec", specifier = ">=0.1.6" },
+    { name = "tomli-w", specifier = ">=1.0.0" },
+    { name = "tree-sitter", specifier = ">=0.23.0,<0.25.0" },
+    { name = "tree-sitter-language-pack", specifier = ">=0.7.0,<0.10.0" },
+    { name = "typer", specifier = ">=0.12.0" },
+    { name = "uvicorn", marker = "extra == 'viewer'", specifier = ">=0.30.0" },
+    { name = "watchdog", marker = "extra == 'watch'", specifier = ">=4.0.0" },
+]
+provides-extras = ["vec", "mcp", "watch", "docs", "sql", "viewer", "dev"]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -3477,75 +3546,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/83/d3/803453b36afefb7c2
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl", hash = "sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5", size = 6299353, upload-time = "2025-04-27T18:04:59.103Z" },
 ]
-
-[[package]]
-name = "syngraph"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pathspec" },
-    { name = "pygit2" },
-    { name = "python-ulid" },
-    { name = "rich" },
-    { name = "sqlite-vec" },
-    { name = "tomli-w" },
-    { name = "tree-sitter" },
-    { name = "tree-sitter-language-pack" },
-    { name = "typer" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-]
-docs = [
-    { name = "pypdf" },
-]
-mcp = [
-    { name = "fastmcp" },
-]
-sql = [
-    { name = "sqlglot" },
-]
-vec = [
-    { name = "flagembedding" },
-]
-viewer = [
-    { name = "fastapi" },
-    { name = "uvicorn" },
-]
-watch = [
-    { name = "watchdog" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", marker = "extra == 'viewer'", specifier = ">=0.115.0" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=2.0.0" },
-    { name = "flagembedding", marker = "extra == 'vec'", specifier = ">=1.3.0" },
-    { name = "networkx", specifier = ">=3.3" },
-    { name = "pathspec", specifier = ">=0.12.0" },
-    { name = "pygit2", specifier = ">=1.15.0" },
-    { name = "pypdf", marker = "extra == 'docs'", specifier = ">=4.0.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "python-ulid", specifier = ">=2.7.0" },
-    { name = "rich", specifier = ">=13.7.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
-    { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=25.0.0" },
-    { name = "sqlite-vec", specifier = ">=0.1.6" },
-    { name = "tomli-w", specifier = ">=1.0.0" },
-    { name = "tree-sitter", specifier = ">=0.23.0,<0.25.0" },
-    { name = "tree-sitter-language-pack", specifier = ">=0.7.0,<0.10.0" },
-    { name = "typer", specifier = ">=0.12.0" },
-    { name = "uvicorn", marker = "extra == 'viewer'", specifier = ">=0.30.0" },
-    { name = "watchdog", marker = "extra == 'watch'", specifier = ">=4.0.0" },
-]
-provides-extras = ["vec", "mcp", "watch", "docs", "sql", "viewer", "dev"]
 
 [[package]]
 name = "threadpoolctl"

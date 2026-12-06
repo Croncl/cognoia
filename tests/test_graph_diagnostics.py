@@ -10,12 +10,12 @@ from urllib.request import urlopen
 
 from typer.testing import CliRunner
 
-from syngraph.agents.mcp_server import SynGraphToolService
-from syngraph.ast_engine.graph_ops import analyze_graph_diagnostics
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.cli import app
-from syngraph.storage.db import SynGraphDB
-from syngraph.viewer.server import make_viewer_handler
+from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.cli import app
+from cognoia.storage.db import CognoiaDB
+from cognoia.viewer.server import make_viewer_handler
 
 runner = CliRunner()
 
@@ -39,7 +39,7 @@ def test_graph_diagnostics_cycles_chokepoints_hotspots_and_cli(tmp_path: Path) -
     branch = summary.branch
     bridge_id = f"{branch}:mod_b.py::bridge_step"
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         db.create_memory(
             kind="bugfix",
             title="Bridge race condition",
@@ -58,7 +58,7 @@ def test_graph_diagnostics_cycles_chokepoints_hotspots_and_cli(tmp_path: Path) -
     assert len(diag["suggestions"]) >= 2
 
     # MCP tool layer: graph_overview('diagnostics') + inspect_context centrality
-    svc = SynGraphToolService(tmp_path)
+    svc = CognoiaToolService(tmp_path)
     mcp_diag = svc.graph_overview("diagnostics")
     assert mcp_diag["mode"] == "diagnostics"
     assert mcp_diag["summary"]["circular_dependencies"] >= 1
@@ -68,7 +68,7 @@ def test_graph_diagnostics_cycles_chokepoints_hotspots_and_cli(tmp_path: Path) -
     assert ctx["centrality"]["in_degree"] >= 1
     assert ctx["centrality"]["out_degree"] >= 2
 
-    # CLI `syngraph doctor --json`
+    # CLI `cognoia doctor --json`
     cli_res = runner.invoke(app, ["doctor", "--json", "--path", str(tmp_path)])
     assert cli_res.exit_code == 0, cli_res.output
     parsed_cli = json.loads(cli_res.output)

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.storage.db import SynGraphDB, utc_now_iso
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.storage.db import CognoiaDB, utc_now_iso
 
 
 def test_signature_vs_body_staleness_levels(tmp_path: Path) -> None:
@@ -19,7 +19,7 @@ def test_signature_vs_body_staleness_levels(tmp_path: Path) -> None:
     s1 = index_repository(tmp_path, full=True, enable_vec=False)
     node_id = f"{s1.branch}:service.py::refresh_token"
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         sym_mem = db.create_memory(
             kind="constraint",
             title="Validate user_id format",
@@ -47,7 +47,7 @@ def test_signature_vs_body_staleness_levels(tmp_path: Path) -> None:
     assert s2.needs_review_triggered == 1
     assert s2.stale_triggered == 0
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m_sym = db.get_memory(sym_mem)
         m_glb = db.get_memory(global_mem)
         assert m_sym is not None and m_sym.status == "needs_review"
@@ -63,7 +63,7 @@ def test_signature_vs_body_staleness_levels(tmp_path: Path) -> None:
     s3 = index_repository(tmp_path, full=False, enable_vec=False)
     assert s3.stale_triggered == 1
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m_sym = db.get_memory(sym_mem)
         m_glb = db.get_memory(global_mem)
         assert m_sym is not None and m_sym.status == "stale"

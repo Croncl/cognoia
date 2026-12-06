@@ -1,0 +1,700 @@
+"""Cognoia CLI entrypoint."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from cognoia.agents.claude_hooks import dispatch_hook_stdin
+from cognoia.agents.mcp_server import run_mcp_server
+from cognoia.agents.setup import SUPPORTED_AGENTS, setup_agent
+from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.config import (
+    CognoiaConfig,
+    ensure_gitignore_entries,
+    load_config,
+    memories_jsonl_path,
+    memory_chunks_dir,
+    save_config,
+)
+from cognoia.git_bridge.diff import get_git_context
+from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
+from cognoia.memory_engine.embeddings import get_embedder
+from cognoia.memory_engine.lifecycle import (
+    latest_session_summary,
+    revalidate_memory,
+    store_memory,
+    store_session_summary,
+    supersede_memory,
+)
+from cognoia.memory_engine.protocol import (
+    JUDGE_VERDICTS,
+    build_protocol_body,
+    compare_memories,
+    judge_memories,
+    protocol_gaps,
+    suggest_topic_key,
+)
+from cognoia.memory_engine.retriever import HybridRetriever
+from cognoia.storage.db import CognoiaDB
+from cognoia.storage.health import run_health_check
+from cognoia.storage.sync_jsonl import (
+    export_chunks,
+    export_memories,
+    import_chunks,
+    import_memories,
+)
+from cognoia.viewer.server import export_graph_file, serve_viewer
+
+app = typer.Typer(
+    name="cognoia",
+    help="Structural code graph + versioned episodic memory for coding agents.",
+    no_args_is_help=True,
+)
+sync_app = typer.Typer(help="Export or import memories (JSONL or compressed chunks) for Git sync.")
+memory_app = typer.Typer(help="Curate memories: topics, suggestions, compare, judge, handoff.")
+hooks_app = typer.Typer(help="Manage Git or agent hooks.")
+git_hooks_app = typer.Typer(help="Install or remove incremental Git hooks.")
+
+hooks_app.add_typer(git_hooks_app, name="git")
+app.add_typer(sync_app, name="sync")
+app.add_typer(memory_app, name="memory")
+app.add_typer(hooks_app, name="hooks")
+
+console = Console()
+RepoPathOption = Annotated[Path, typer.Option("--path", "-p", help="Repository root path.")]
+
+
+def _resolve_root(path: Path) -> Path:
+    return path.resolve()
+
+
+@app.command()
+def init(
+    path: RepoPathOption = Path("."),
+    no_vec: Annotated[
+        bool, typer.Option("--no-vec", help="Use FTS5-only light mode without vector extensions.")
+    ] = False,
+    mode: Annotated[
+        str, typer.Option("--mode", help="Operating mode: standard | light | team.")
+    ] = "standard",
+    dim: Annotated[
+        int, typer.Option("--dim", help="Dense embedding dimension (1024 default for BGE-M3).")
+    ] = 1024,
+) -> None:
+    """Initialize `.cognoia/` databases, config, and index the repository."""
+    root = _resolve_root(path)
+    effective_mode = "light" if no_vec else mode
+    cfg = CognoiaConfig(
+        mode=effective_mode,
+        embedding_dim=dim,
+        use_vec=not no_vec and effective_mode != "light",
+    )
+    save_config(root, cfg)
+    ensure_gitignore_entries(root)
+
+    summary = index_repository(root, full=True, enable_vec=cfg.vec_enabled, cfg=cfg)
+    console.print(
+        f"[green]Initialized Cognoia[/green] on branch [bold]{summary.branch}[/bold] "
+        f"(mode={cfg.mode}, files={summary.files_indexed}, "
+        f"nodes={summary.nodes_total}, edges={summary.edges_total})."
+    )
+
+
+@app.command()
+def index(
+    path: RepoPathOption = Path("."),
+    full: Annotated[
+        bool, typer.Option("--full", help="Rebuild structure.db from scratch for current branch.")
+    ] = False,
+    diff: Annotated[
+        bool, typer.Option("--diff/--no-diff", help="Use incremental git diff (default).")
+    ] = True,
+    no_vec: Annotated[
+        bool, typer.Option("--no-vec", help="Disable vector table initialization.")
+    ] = False,
+) -> None:
+    """Index code structure incrementally via Git diff or rebuild with `--full`."""
+    root = _resolve_root(path)
+    cfg = load_config(root)
+    use_full = full or (not diff)
+    summary = index_repository(
+        root,
+        full=use_full,
+        enable_vec=False if no_vec else cfg.vec_enabled,
+        cfg=cfg,
+    )
+    console.print(
+        f"[green]Indexed[/green] branch=[bold]{summary.branch}[/bold] "
+        f"indexed={summary.files_indexed} skipped={summary.files_skipped} "
+        f"deleted={summary.files_deleted} nodes={summary.nodes_total} edges={summary.edges_total}"
+    )
+    if summary.stale_triggered or summary.needs_review_triggered:
+        console.print(
+            f"[yellow]Staleness alerts:[/yellow] stale={summary.stale_triggered}, "
+            f"needs_review={summary.needs_review_triggered}. Run `cognoia stale` to inspect."
+        )
+
+
+@app.command()
+def query(
+    text: Annotated[str, typer.Argument(help="Symbol name or search query.")],
+    scope: Annotated[str, typer.Option("--scope", help="Search scope: all | code | memory.")] = "all",
+    limit: Annotated[int, typer.Option("--limit", "-n", help="Max results per category.")] = 6,
+    rerank: Annotated[
+        bool, typer.Option("--rerank", help="Enable ColBERT re-ranking on ambiguous WEAK pairs.")
+    ] = False,
+    no_vec: Annotated[bool, typer.Option("--no-vec", help="Force FTS5-only search.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Hybrid search across code symbols and versioned memories."""
+    root = _resolve_root(path)
+    cfg = load_config(root)
+    git_ctx = get_git_context(root)
+    use_vec = False if no_vec else cfg.vec_enabled
+    embedder = get_embedder(cfg) if use_vec else None
+
+    with CognoiaDB(root, config=cfg, enable_vec=use_vec) as db:
+        retriever = HybridRetriever(db, embedder=embedder)
+        res = retriever.search(
+            text,
+            branch=git_ctx.branch,
+            scope=scope,
+            limit=limit,
+            rerank=rerank,
+        )
+
+        if not res.hits:
+            console.print(f"[dim]No matches found (confidence={res.confidence}).[/dim]")
+            return
+
+        table = Table(title=f"Cognoia Query [{res.confidence}] ({git_ctx.branch})")
+        table.add_column("Type")
+        table.add_column("ID", style="cyan")
+        table.add_column("Title")
+        table.add_column("Location / Summary")
+        table.add_column("Channel")
+
+        for hit in res.hits:
+            loc = (
+                f"{hit.file_path}:{hit.start_line}-{hit.end_line}"
+                if hit.file_path
+                else hit.summary[:60]
+            )
+            table.add_row(hit.entity_type, hit.entity_id, hit.title, loc, hit.match_reason)
+        console.print(table)
+
+        for hit in res.hits:
+            if hit.entity_type == "code":
+                for m in db.get_memories_for_target(hit.entity_id):
+                    console.print(
+                        f"  [magenta]Memory [{m['status']}][/magenta] ({m['kind']}) "
+                        f"[bold]{m['title']}[/bold]: {m['body']}"
+                    )
+
+
+@app.command()
+def remember(
+    title: Annotated[str, typer.Option("--title", "-t", help="Short summary title.")],
+    body: Annotated[str, typer.Option("--body", "-b", help="Free-form content (optional with protocol fields).")] = "",
+    what: Annotated[str | None, typer.Option("--what", help="Protocol: what was done.")] = None,
+    why: Annotated[str | None, typer.Option("--why", help="Protocol: why it was needed.")] = None,
+    where: Annotated[str | None, typer.Option("--where", help="Protocol: where in the code.")] = None,
+    learned: Annotated[str | None, typer.Option("--learned", help="Protocol: the reusable lesson.")] = None,
+    topic: Annotated[
+        str | None, typer.Option("--topic", help="Stable topic key, e.g. architecture/auth-model.")
+    ] = None,
+    kind: Annotated[
+        str,
+        typer.Option(
+            "--kind", "-k", help="decision | bugfix | gotcha | constraint | notebook_finding"
+        ),
+    ] = "decision",
+    scope: Annotated[
+        str, typer.Option("--scope", "-s", help="symbol | module | global")
+    ] = "symbol",
+    target: Annotated[
+        list[str] | None, typer.Option("--target", help="Target node ID or file path (repeatable).")
+    ] = None,
+    relation: Annotated[
+        str, typer.Option("--relation", "-r", help="ABOUT | FIXED_IN | CONSTRAINS | OBSERVED_IN")
+    ] = "ABOUT",
+    supersedes: Annotated[
+        str | None, typer.Option("--supersedes", help="Previous memory ID to supersede.")
+    ] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Store a memory (Memory Protocol: --what/--why/--where/--learned) anchored to code."""
+    if any((what, why, where, learned)):
+        structured = build_protocol_body(what, why, where, learned)
+        body = f"{structured}\n\n{body.strip()}" if body.strip() else structured
+    if not body.strip():
+        raise typer.BadParameter("Provide --body or the protocol fields --what/--why/--where/--learned.")
+    root = _resolve_root(path)
+    cfg = load_config(root)
+    git_ctx = get_git_context(root)
+    embedder = get_embedder(cfg)
+    target_kind = "file" if scope == "module" else "node"
+    links = [
+        {"target_id": t, "target_kind": target_kind, "relation": relation}
+        for t in (target or [])
+    ]
+
+    with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
+        mem_id = store_memory(
+            db,
+            kind=kind,
+            title=title,
+            body=body,
+            branch=git_ctx.branch,
+            commit_sha=git_ctx.head_sha,
+            scope=scope,
+            targets=links,
+            supersedes_id=supersedes,
+            embedder=embedder,
+            topic_key=topic,
+        )
+        stored = db.get_memory(mem_id)
+    console.print(
+        f"[green]Stored memory[/green] id=[bold]{mem_id}[/bold] scope={scope} targets={len(links)}"
+        + (f" topic={stored.topic_key} v{stored.version}" if stored and stored.topic_key else "")
+    )
+    gaps = protocol_gaps(body, kind)
+    if gaps:
+        console.print(f"[yellow]Memory Protocol: missing {', '.join(gaps)}.[/yellow]")
+
+
+@app.command()
+def stale(
+    confirm: Annotated[
+        str | None, typer.Option("--confirm", help="Revalidate a stale/needs_review memory ID.")
+    ] = None,
+    supersede: Annotated[
+        str | None, typer.Option("--supersede", help="Mark a memory ID as superseded.")
+    ] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """List or resolve `stale` and `needs_review` memories."""
+    root = _resolve_root(path)
+    with CognoiaDB(root, enable_vec=False) as db:
+        if confirm:
+            revalidate_memory(db, confirm)
+            console.print(f"[green]Confirmed memory[/green] {confirm} -> active")
+            return
+        if supersede:
+            supersede_memory(db, supersede)
+            console.print(f"[yellow]Superseded memory[/yellow] {supersede}")
+            return
+
+        pending = db.list_memories(statuses=["stale", "needs_review"])
+        if not pending:
+            console.print("[green]No stale or needs_review memories.[/green]")
+            return
+
+        table = Table(title="Pending Staleness Review")
+        table.add_column("ID", style="cyan")
+        table.add_column("Status", style="yellow")
+        table.add_column("Kind")
+        table.add_column("Title")
+        table.add_column("Targets")
+        for mem in pending:
+            targets_str = ", ".join(lnk["target_id"] for lnk in mem.links)
+            table.add_row(mem.id, mem.status, mem.kind, mem.title, targets_str)
+        console.print(table)
+
+
+@app.command()
+def stats(
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print graph and token telemetry stats as JSON.")
+    ] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Show graph size, hub nodes, memory counts, and estimated token savings."""
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        s = db.stats(branch=git_ctx.branch)
+        hubs = god_nodes(db, git_ctx.branch, limit=5)
+        telemetry = db.get_telemetry_summary()
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {"branch": git_ctx.branch, "stats": s, "hubs": hubs, "telemetry": telemetry},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
+
+    console.print(
+        f"Branch [bold]{git_ctx.branch}[/bold] ({git_ctx.head_sha[:8]}): "
+        f"files={s['files']} nodes={s['nodes']} edges={s['edges']} "
+        f"memories_active={s['memories_active']} memories_stale={s['memories_stale']}"
+    )
+    console.print(
+        f"Token Telemetry (est. vs full-file reads): events={telemetry['events']} "
+        f"delivered={telemetry['tokens_delivered']} baseline={telemetry['baseline_tokens']} "
+        f"saved_est={telemetry['estimated_tokens_saved']} ({telemetry['estimated_savings_pct']}%) "
+        f"gated_skips={telemetry['gated_skips']} guard_redirects={telemetry['guard_redirects']}"
+    )
+    if hubs:
+        table = Table(title="Top Hub Symbols")
+        table.add_column("Symbol", style="cyan")
+        table.add_column("Kind")
+        table.add_column("Degree")
+        table.add_column("File")
+        for h in hubs:
+            table.add_row(h["name"], h["kind"], str(h["degree_score"]), h["file_path"])
+        console.print(table)
+
+
+_STATUS_STYLE = {"ok": "[green]ok[/green]", "warn": "[yellow]warn[/yellow]", "error": "[red]error[/red]"}
+
+
+def _print_health(health: dict) -> None:
+    tbl = Table(title=f"Health check — overall: {health['status'].upper()}")
+    tbl.add_column("Check", style="cyan")
+    tbl.add_column("Status")
+    tbl.add_column("Detail")
+    tbl.add_column("Fix", style="dim")
+    for c in health["checks"]:
+        tbl.add_row(c["name"], _STATUS_STYLE[c["status"]], c["detail"], c.get("fix", ""))
+    console.print(tbl)
+    for line in health["fixed"]:
+        console.print(f"[green]fixed:[/green] {line}")
+    for c in health["checks"]:
+        for item in (c.get("items") or [])[:5]:
+            if c["status"] != "ok":
+                console.print(f"  [dim]{c['name']}[/dim] {json.dumps(item, ensure_ascii=False)}")
+
+
+@app.command()
+def doctor(
+    top: Annotated[int, typer.Option("--top", "-n", help="Top N items per diagnostic section.")] = 5,
+    include_inferred: Annotated[
+        bool,
+        typer.Option("--include-inferred", help="Include INFERRED edges when checking call cycles."),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print machine-readable JSON diagnostics.")
+    ] = False,
+    fix: Annotated[
+        bool, typer.Option("--fix", help="Apply safe repairs (FTS drift, anchors from other branches).")
+    ] = False,
+    health_only: Annotated[
+        bool, typer.Option("--health", help="Only run the operational health check.")
+    ] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Health check (integrity, schema, FTS5, orphans) + graph diagnostics (cycles, hubs)."""
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    health = run_health_check(root, fix=fix)
+    report: dict = {}
+    if not health_only:
+        with CognoiaDB(root, enable_vec=False) as db:
+            report = analyze_graph_diagnostics(
+                db,
+                git_ctx.branch,
+                top_k=top,
+                include_inferred_cycles=include_inferred,
+            )
+
+    if json_output:
+        typer.echo(json.dumps({**report, "health": health}, indent=2, ensure_ascii=False))
+        return
+
+    _print_health(health)
+    if health_only:
+        if health["status"] == "error":
+            raise typer.Exit(code=1)
+        return
+
+    s = report["summary"]
+    console.print(
+        f"[bold]Cognoia Diagnostics[/bold] branch={s_branch} "
+        if (s_branch := report["branch"])
+        else ""
+    )
+    console.print(
+        f"nodes={s['nodes']} edges={s['edges']} communities={s['communities']} "
+        f"components={s['weak_components']} avg_dist={s['avg_shortest_path']} "
+        f"diameter={s['diameter']} cycles={s['circular_dependencies']} "
+        f"cross_community_ratio={s['cross_community_ratio']}"
+    )
+
+    if report["circular_dependencies"]:
+        cyc_tbl = Table(title="Circular Dependencies")
+        cyc_tbl.add_column("Kind", style="red")
+        cyc_tbl.add_column("Size")
+        cyc_tbl.add_column("Cycle")
+        for cyc in report["circular_dependencies"]:
+            chain = " -> ".join(str(n["name"]) for n in cyc["nodes"])
+            cyc_tbl.add_row(cyc["kind"], str(cyc["size"]), chain)
+        console.print(cyc_tbl)
+
+    if report["chokepoints"]:
+        bw_tbl = Table(title="Chokepoints (Betweenness Centrality)")
+        bw_tbl.add_column("Symbol", style="cyan")
+        bw_tbl.add_column("Betweenness")
+        bw_tbl.add_column("In")
+        bw_tbl.add_column("Out")
+        bw_tbl.add_column("File")
+        for cp in report["chokepoints"]:
+            bw_tbl.add_row(
+                str(cp["name"]),
+                str(cp["betweenness"]),
+                str(cp["in_degree"]),
+                str(cp["out_degree"]),
+                str(cp["file_path"]),
+            )
+        console.print(bw_tbl)
+
+    if report["suggestions"]:
+        console.print("\n[bold yellow]Suggestions:[/bold yellow]")
+        for sug in report["suggestions"]:
+            console.print(f"  [{sug['severity']}] {sug['message']} -> {sug['suggested_action']}")
+
+
+@app.command()
+def setup(
+    agent: Annotated[
+        str,
+        typer.Argument(help=f"Agent to configure: {', '.join(SUPPORTED_AGENTS)}"),
+    ],
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Install Skill, MCP config, and hooks/rules for an AI coding agent."""
+    root = _resolve_root(path)
+    written = setup_agent(root, agent)
+    console.print(f"[green]Configured {agent}[/green] ({len(written)} files):")
+    for p in written:
+        console.print(f"  - {p}")
+
+
+@app.command()
+def mcp(
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Start the FastMCP stdio server (used automatically by coding agents)."""
+    run_mcp_server(_resolve_root(path))
+
+
+@app.command()
+def hook(
+    event: Annotated[
+        str,
+        typer.Argument(help="Hook event: session-start | prompt-submit | pre-tool-use"),
+    ],
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Handle an agent hook event from stdin and write JSON response to stdout."""
+    raw = sys.stdin.read() if not sys.stdin.isatty() else "{}"
+    out = dispatch_hook_stdin(_resolve_root(path), event, raw)
+    typer.echo(out)
+
+
+@app.command()
+def view(
+    port: Annotated[int, typer.Option("--port", help="HTTP port for local viewer.")] = 8765,
+    no_open: Annotated[
+        bool, typer.Option("--no-open", help="Do not automatically open web browser.")
+    ] = False,
+    export: Annotated[
+        Path | None,
+        typer.Option("--export", "-o", help="Export static graph image (.svg or standalone .html) instead of serving."),
+    ] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Launch local web viewer or export a static `.svg`/`.html` graph."""
+    root = _resolve_root(path)
+    if export is not None:
+        out = export_graph_file(root, export)
+        console.print(f"[green]Exported graph[/green] to {out}")
+        return
+    console.print(f"[green]Serving Cognoia viewer[/green] at http://127.0.0.1:{port}/")
+    serve_viewer(root, port=port, open_browser=not no_open)
+
+
+@sync_app.command("export")
+def sync_export(
+    file: Annotated[Path | None, typer.Option("--file", "-f", help="Output JSONL path.")] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="jsonl (readable, one file) | chunks (append-only gzip).")
+    ] = "jsonl",
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Export memories to `.cognoia/memories.jsonl` or a new chunk in `.cognoia/chunks/`."""
+    root = _resolve_root(path)
+    if fmt == "chunks":
+        with CognoiaDB(root, enable_vec=False) as db:
+            res = export_chunks(db, file or memory_chunks_dir(root))
+        if res["written"] is None:
+            console.print("[green]No changes[/green] since the last chunk.")
+        else:
+            console.print(
+                f"[green]Wrote chunk[/green] {res['written']} ({res['records']} records, "
+                f"{res['chunks']} chunks total)"
+            )
+        return
+    if fmt != "jsonl":
+        raise typer.BadParameter("--format must be jsonl or chunks")
+    out_path = file or memories_jsonl_path(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        count = export_memories(db, out_path)
+    console.print(f"[green]Exported {count} memories[/green] to {out_path}")
+
+
+@sync_app.command("import")
+def sync_import(
+    file: Annotated[Path | None, typer.Option("--file", "-f", help="Input JSONL path.")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Import memories from `.cognoia/memories.jsonl` and/or `.cognoia/chunks/`."""
+    root = _resolve_root(path)
+    chunks = memory_chunks_dir(root)
+    if file is None and chunks.is_dir():
+        with CognoiaDB(root, enable_vec=False) as db:
+            c = import_chunks(db, chunks)
+        console.print(
+            f"[green]Chunks:[/green] imported {c['imported']}, updated {c['updated']}, "
+            f"skipped {c['skipped']}"
+        )
+    in_path = file or memories_jsonl_path(root)
+    if file is None and not in_path.exists():
+        return
+    with CognoiaDB(root, enable_vec=False) as db:
+        imported, skipped = import_memories(db, in_path)
+    console.print(
+        f"[green]Imported {imported}[/green], skipped {skipped} existing memories from {in_path}"
+    )
+
+
+@git_hooks_app.command("install")
+def git_hooks_install(
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Install incremental `post-commit`, `post-checkout`, and `post-merge` git hooks."""
+    root = _resolve_root(path)
+    installed = install_git_hooks(root)
+    console.print(f"[green]Installed {len(installed)} git hooks.[/green]")
+
+
+@git_hooks_app.command("uninstall")
+def git_hooks_uninstall(
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Remove Cognoia blocks from git hooks."""
+    root = _resolve_root(path)
+    removed = uninstall_git_hooks(root)
+    console.print(f"[yellow]Updated/removed {len(removed)} git hooks.[/yellow]")
+
+
+if __name__ == "__main__":
+    app()
+
+
+# ---------------------------------------------------------------------------
+# memory: topics, suggest, compare, judge, handoff
+# ---------------------------------------------------------------------------
+@memory_app.command("topics")
+def memory_topics(path: RepoPathOption = Path(".")) -> None:
+    """List topic keys with live/total versions."""
+    with CognoiaDB(_resolve_root(path), enable_vec=False) as db:
+        topics = db.list_topics()
+    if not topics:
+        console.print("No topics yet. Use `remember --topic area/subject`.")
+        return
+    tbl = Table(title="Memory topics")
+    for col in ("topic_key", "live", "total", "latest title"):
+        tbl.add_column(col)
+    for t in topics:
+        style = "yellow" if t["live"] > 1 else None
+        tbl.add_row(t["topic_key"], str(t["live"]), str(t["total"]), t["title"] or "", style=style)
+    console.print(tbl)
+
+
+@memory_app.command("suggest-topic")
+def memory_suggest_topic(
+    title: Annotated[str, typer.Argument(help="Memory title or subject.")],
+    kind: Annotated[str, typer.Option("--kind", "-k")] = "decision",
+    target: Annotated[list[str] | None, typer.Option("--target")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Suggest a topic_key, reusing an existing topic when one is close enough."""
+    with CognoiaDB(_resolve_root(path), enable_vec=False) as db:
+        res = suggest_topic_key(db, title, kind=kind, targets=target)
+    console.print(f"[bold]Recommended:[/bold] {res['recommended']}  ({res['hint']})")
+    for m in res["matches"]:
+        console.print(f"  {m['score']:.2f}  {m['topic_key']}  — {m['title']}")
+
+
+@memory_app.command("compare")
+def memory_compare(
+    a: Annotated[str, typer.Argument(help="Memory ID A.")],
+    b: Annotated[str, typer.Argument(help="Memory ID B.")],
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Compare two memories and recommend a curation verdict."""
+    with CognoiaDB(_resolve_root(path), enable_vec=False) as db:
+        typer.echo(json.dumps(compare_memories(db, a, b), indent=2, ensure_ascii=False))
+
+
+@memory_app.command("judge")
+def memory_judge(
+    winner: Annotated[str, typer.Argument(help="Memory that stays current.")],
+    loser: Annotated[str, typer.Argument(help="Memory being judged against it.")],
+    verdict: Annotated[str, typer.Option("--verdict", "-v", help=" | ".join(JUDGE_VERDICTS))],
+    topic: Annotated[str | None, typer.Option("--topic")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Apply a verdict: supersedes | duplicate | related | unrelated."""
+    with CognoiaDB(_resolve_root(path), enable_vec=False) as db:
+        res = judge_memories(db, winner, loser, verdict, topic_key=topic)
+    if "error" in res:
+        raise typer.BadParameter(res["error"])
+    for change in res["changes"] or ["no changes"]:
+        console.print(f"[green]{change}[/green]")
+
+
+@memory_app.command("handoff")
+def memory_handoff(
+    goal: Annotated[str | None, typer.Option("--goal", help="Session goal (omit to show the latest).")] = None,
+    discovery: Annotated[list[str] | None, typer.Option("--discovery")] = None,
+    done: Annotated[list[str] | None, typer.Option("--done")] = None,
+    next_step: Annotated[list[str] | None, typer.Option("--next")] = None,
+    file: Annotated[list[str] | None, typer.Option("--file")] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Show the latest session handoff, or store a new one with --goal."""
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        if goal is None:
+            last = latest_session_summary(db, git_ctx.branch)
+            if last is None:
+                console.print(f"No session handoff for branch `{git_ctx.branch}`.")
+            else:
+                console.print(f"[bold]{last.title}[/bold] (v{last.version}, {last.created_at[:16]})")
+                console.print(last.body)
+            return
+        mem_id = store_session_summary(
+            db,
+            branch=git_ctx.branch,
+            goal=goal,
+            discoveries=discovery,
+            completed=done,
+            next_steps=next_step,
+            files=file,
+            commit_sha=git_ctx.head_sha,
+        )
+    console.print(f"[green]Stored session handoff[/green] id={mem_id}")

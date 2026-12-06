@@ -6,16 +6,16 @@ import asyncio
 import json
 from pathlib import Path
 
-from syngraph.agents.claude_hooks import (
+from cognoia.agents.claude_hooks import (
     dispatch_hook_stdin,
     handle_pre_tool_use,
     handle_prompt_submit,
     handle_session_start,
 )
-from syngraph.agents.mcp_server import SynGraphToolService, create_mcp_server
-from syngraph.agents.setup import SUPPORTED_AGENTS, setup_agent
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.storage.db import SynGraphDB
+from cognoia.agents.mcp_server import CognoiaToolService, create_mcp_server
+from cognoia.agents.setup import SUPPORTED_AGENTS, setup_agent
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.storage.db import CognoiaDB
 
 
 def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
@@ -28,7 +28,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
     target_id = f"{summary.branch}:core.py::process_order"
 
     # Global memory + symbol-scoped memory
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         db.create_memory(
             kind="constraint",
             title="Idempotent orders",
@@ -39,7 +39,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
 
     # Verify FastMCP registers all 7 consolidated tools with valid JSON schemas
     mcp = create_mcp_server(tmp_path)
-    assert mcp.name == "syngraph"
+    assert mcp.name == "cognoia"
     tools = asyncio.run(mcp.list_tools())
     tool_names = {t.name for t in tools}
     assert tool_names == {
@@ -55,7 +55,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
         assert isinstance(tool.parameters, dict)
         assert tool.parameters.get("type") == "object"
 
-    svc = SynGraphToolService(tmp_path)
+    svc = CognoiaToolService(tmp_path)
     rem = svc.remember(
         kind="gotcha",
         title="Helper returns int",
@@ -101,7 +101,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
     # Hook budgets
     ss = handle_session_start(tmp_path)
     assert ss["tokens"] <= 200
-    assert "SynGraph" in ss["text"]
+    assert "Cognoia" in ss["text"]
 
     # After SessionStart (graph_queried=False), broad Glob triggers hook-guard advise
     guard_glob = handle_pre_tool_use(tmp_path, "Glob", {"pattern": "**/*.py"})
@@ -128,6 +128,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
     assert strong_prompt["tokens"] <= 300
 
     stdin_out = json.loads(dispatch_hook_stdin(tmp_path, "session-start", "{}"))
+    assert stdin_out["systemMessage"].startswith("🧠 Cognoia ativo")
     assert "additionalContext" in stdin_out["hookSpecificOutput"]
 
 

@@ -10,10 +10,10 @@ from urllib.request import urlopen
 
 from typer.testing import CliRunner
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.cli import app
-from syngraph.storage.db import SynGraphDB
-from syngraph.viewer.server import build_viewer_payload, export_graph_file, make_viewer_handler
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.cli import app
+from cognoia.storage.db import CognoiaDB
+from cognoia.viewer.server import build_viewer_payload, export_graph_file, make_viewer_handler
 
 
 def test_sql_references_queries_and_markdown_documents(tmp_path: Path) -> None:
@@ -42,7 +42,7 @@ def test_sql_references_queries_and_markdown_documents(tmp_path: Path) -> None:
     summary = index_repository(tmp_path, full=True, enable_vec=False)
     branch = summary.branch
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         edges = db.get_all_edges(branch)
         edge_set = {(e["src_id"], e["dst_id"], e["edge_type"]) for e in edges}
 
@@ -67,7 +67,7 @@ def test_viewer_payload_and_http_api(tmp_path: Path) -> None:
     (tmp_path / "mod.py").write_text("def ping():\n    return 'pong'\n", encoding="utf-8")
     summary = index_repository(tmp_path, full=True, enable_vec=False)
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m1 = db.create_memory(
             kind="decision",
             title="Ping v1",
@@ -96,7 +96,7 @@ def test_viewer_payload_and_http_api(tmp_path: Path) -> None:
     try:
         with urlopen(f"http://127.0.0.1:{port}/") as resp:
             html = resp.read().decode("utf-8")
-            assert "SynGraph Viewer" in html
+            assert "Cognoia Viewer" in html
 
         with urlopen(f"http://127.0.0.1:{port}/api/graph") as resp:
             api_graph = json.loads(resp.read().decode("utf-8"))
@@ -123,4 +123,4 @@ def test_viewer_payload_and_http_api(tmp_path: Path) -> None:
 
     export_graph_file(tmp_path, html_out)
     html_content = html_out.read_text(encoding="utf-8")
-    assert "SynGraph Viewer" in html_content and '"ping"' in html_content
+    assert "Cognoia Viewer" in html_content and '"ping"' in html_content

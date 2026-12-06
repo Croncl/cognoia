@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.storage.db import SynGraphDB
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.storage.db import CognoiaDB
 
 
 def test_notebook_extraction_cells_and_edges(tmp_path: Path) -> None:
@@ -47,7 +47,7 @@ def test_notebook_extraction_cells_and_edges(tmp_path: Path) -> None:
     summary = index_repository(tmp_path, full=True, enable_vec=False)
     assert summary.files_indexed == 1
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         nodes = db.get_all_nodes(summary.branch)
         kinds = {n["id"]: n["kind"] for n in nodes}
         assert kinds[f"{summary.branch}:analysis.ipynb::cell_000"] == "doc_section"

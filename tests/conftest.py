@@ -7,11 +7,11 @@ import pytest
 # Modules that import `get_embedder` by name and would otherwise load the real
 # BGE-M3 model (~2.2 GB download) whenever the `vec` extra is installed.
 _GET_EMBEDDER_SITES = (
-    "syngraph.memory_engine.embeddings",
-    "syngraph.ast_engine.indexer",
-    "syngraph.agents.mcp_server",
-    "syngraph.agents.claude_hooks",
-    "syngraph.cli",
+    "cognoia.memory_engine.embeddings",
+    "cognoia.ast_engine.indexer",
+    "cognoia.agents.mcp_server",
+    "cognoia.agents.claude_hooks",
+    "cognoia.cli",
 )
 
 

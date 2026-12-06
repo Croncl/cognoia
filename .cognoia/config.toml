@@ -1,0 +1,28 @@
+mode = "standard"
+embedding_model = "BAAI/bge-m3"
+embedding_dim = 1024
+use_vec = true
+max_file_bytes = 1048576
+token_budget_session = 200
+token_budget_prompt = 300
+ignore_patterns = [
+    ".git/",
+    ".cognoia/",
+    ".venv/",
+    "venv/",
+    "node_modules/",
+    "__pycache__/",
+    ".pytest_cache/",
+    ".mypy_cache/",
+    ".ruff_cache/",
+    "dist/",
+    "build/",
+    "*.pyc",
+    "*.pyo",
+    "*.so",
+    "*.dylib",
+    "*.dll",
+    "*.db",
+    "*.db-wal",
+    "*.db-shm",
+]

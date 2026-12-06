@@ -7,16 +7,16 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from syngraph.agents.claude_hooks import (
+from cognoia.agents.claude_hooks import (
     handle_pre_tool_use,
     handle_prompt_submit,
     handle_session_start,
 )
-from syngraph.agents.mcp_server import SynGraphToolService
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.cli import app
-from syngraph.storage.db import SynGraphDB
-from syngraph.viewer.server import build_viewer_payload
+from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.cli import app
+from cognoia.storage.db import CognoiaDB
+from cognoia.viewer.server import build_viewer_payload
 
 runner = CliRunner()
 
@@ -41,14 +41,14 @@ def test_token_telemetry_and_estimated_savings(tmp_path: Path) -> None:
     assert miss["inject"] is False
 
     # 4. Inspecting target_handler delivers payload+slice << full file baseline
-    svc = SynGraphToolService(tmp_path)
+    svc = CognoiaToolService(tmp_path)
     ctx = svc.inspect_context("target_handler")
     assert ctx["found"] is True
     assert "telemetry" not in ctx  # Never leak telemetry into MCP payload
 
     svc.query_brain("target_handler")
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         tel = db.get_telemetry_summary()
         assert tel["events"] == 5
         assert tel["gated_skips"] >= 1
@@ -57,7 +57,7 @@ def test_token_telemetry_and_estimated_savings(tmp_path: Path) -> None:
         assert tel["estimated_tokens_saved"] > 0
         assert tel["estimated_savings_pct"] > 0.0
 
-    # CLI `syngraph stats --json` exposes telemetry cleanly
+    # CLI `cognoia stats --json` exposes telemetry cleanly
     cli_res = runner.invoke(app, ["stats", "--json", "--path", str(tmp_path)])
     assert cli_res.exit_code == 0, cli_res.output
     parsed = json.loads(cli_res.output)

@@ -1,8 +1,8 @@
-# SynGraph
+# Cognoia
 
 **Grafo estrutural de código + Memória episódica versionada + Embeddings locais multi-representação para agentes de código.**
 
-O SynGraph une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
+O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
 
 - **Mapa Estrutural** — parsing determinístico local via Tree-sitter (~40 linguagens, incluindo `.ipynb`), conectando funções, classes, imports, schemas SQL e documentação em um grafo consultável. Zero tokens de LLM para código.
 - **Memória Persistente Versionada** — registro local de decisões arquiteturais, correções de bugs, armadilhas e regras de negócio, com versionamento temporal (`supersedes_id`), agrupamento por tópico (`topic_key`), filtro por confiança e detecção automática de obsolescência ancorada no Git (`stale` vs `needs_review`).
@@ -12,8 +12,8 @@ O SynGraph une em uma única ferramenta local-first duas abordagens que reduzem 
 ## Modos de Operação
 
 - **Modo Leve (`--no-vec`)**: Tree-sitter + FTS5 apenas. Zero download adicional, funciona imediatamente.
-- **Modo Padrão**: Tree-sitter + FTS5 + BGE-M3 local (dense + sparse, dimensão nativa `1024` configurável em `.syngraph/config.toml`).
-- **Modo Time (`--mode team`)**: igual ao padrão com export incremental de memórias para `.syngraph/memories.jsonl` ou para chunks comprimidos em `.syngraph/chunks/`.
+- **Modo Padrão**: Tree-sitter + FTS5 + BGE-M3 local (dense + sparse, dimensão nativa `1024` configurável em `.cognoia/config.toml`).
+- **Modo Time (`--mode team`)**: igual ao padrão com export incremental de memórias para `.cognoia/memories.jsonl` ou para chunks comprimidos em `.cognoia/chunks/`.
 
 ---
 
@@ -29,9 +29,105 @@ Extras opcionais definidos em `pyproject.toml`: `vec`, `watch`, `docs`, `sql`, `
 
 ---
 
+## Usando com o Claude Code
+
+### 1. Instalar o comando `cognoia` (uma vez por máquina)
+
+O Claude Code executa o comando `cognoia` do PATH, então ele precisa estar instalado globalmente:
+
+```bash
+cd /caminho/do/cognoia
+uv tool install --force -e ".[mcp,viewer,vec]"   # sem busca vetorial: ".[mcp,viewer]"
+cognoia --help                                  # confirma que está no PATH
+```
+
+O `-e` (editável) faz o comando usar o código desta pasta, então alterações no código valem na hora. **Se você mover ou renomear a pasta, rode o `uv tool install` de novo.**
+
+### 2. Ativar em um projeto (uma vez por projeto)
+
+Na pasta do projeto que o Claude vai trabalhar:
+
+```bash
+cognoia init --no-vec          # cria .cognoia/ e indexa o código (modo leve)
+cognoia setup claudecode       # instala MCP, hooks e skill para o Claude Code
+cognoia hooks git install      # opcional: reindexa sozinho a cada commit/checkout
+```
+
+O `setup claudecode` cria três coisas no projeto:
+
+| Arquivo | Para quê |
+|---|---|
+| `.mcp.json` | registra o servidor MCP `cognoia` (as 7 tools) |
+| `.claude/settings.json` | hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` |
+| `.claude/skills/cognoia/SKILL.md` | o Memory Protocol: quando e como o Claude deve usar a memória |
+
+`.mcp.json` e `.claude/settings.json` contêm o caminho absoluto do projeto. Mantenha-os fora do Git, e rode o `setup` de novo se a pasta mudar de lugar.
+
+### 3. Iniciar
+
+Abra uma **nova sessão** do Claude Code na pasta do projeto (no VS Code: `Ctrl+Shift+P` → *Developer: Reload Window*). Na primeira vez, o Claude Code pergunta se você aprova o servidor MCP `cognoia` do `.mcp.json`. **Aprove.**
+
+Não é preciso iniciar nada manualmente: o Claude Code sobe o servidor MCP e chama os hooks sozinho.
+
+### 4. Como saber se está funcionando
+
+**No chat**, o Cognoia mostra uma linha quando entra em ação:
+
+```
+🧠 Cognoia ativo · branch main · 493 símbolos · 12 memórias · handoff da última sessão restaurado
+🧠 Cognoia: contexto do grafo injetado (~180 tokens)
+```
+
+- A primeira aparece **no início de cada sessão** e também depois de uma compactação de contexto.
+- A segunda aparece quando um prompt seu cita símbolos que o grafo reconhece com segurança.
+
+Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`, …) aparecem no chat como qualquer outra tool.
+
+**Verificações rápidas:**
+
+| Onde | Comando | Esperado |
+|---|---|---|
+| Claude Code | `/mcp` | `cognoia` **connected**, 7 tools |
+| Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
+| Terminal | `cognoia doctor --health` | tudo `ok` |
+| Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
+| Navegador | `cognoia view` | grafo, memórias e histórico |
+
+### 5. No dia a dia
+
+Você não precisa chamar nada. O Claude segue a skill:
+
+- **antes de explorar código**, consulta o grafo (`query_brain`, `inspect_context`, `trace_path`) em vez de sair lendo arquivos;
+- **ao resolver algo não óbvio** (decisão, bug, armadilha, regra de negócio), salva uma memória no formato What / Why / Where / Learned com `remember`;
+- **ao terminar um trabalho longo**, grava um handoff com `session_summary`, que a próxima sessão recebe automaticamente.
+
+Você também pode pedir diretamente, por exemplo: *"salve isso como memória"*, *"faça o handoff da sessão"*, *"o que o Cognoia sabe sobre auth?"*.
+
+### Ativar a busca vetorial (opcional)
+
+O modo leve (FTS5) já funciona bem. Para somar a busca semântica do BGE-M3, edite `.cognoia/config.toml`:
+
+```toml
+mode = "standard"
+use_vec = true
+```
+
+Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`).
+
+### Problemas comuns
+
+| Sintoma | Causa provável | Solução |
+|---|---|---|
+| `/mcp` mostra `cognoia` com falha | comando instalado de outra pasta, ou caminho antigo no `.mcp.json` | `uv tool install --force -e ".[mcp,viewer,vec]"` e `cognoia setup claudecode` |
+| Nenhuma linha 🧠 no início da sessão | hooks não instalados, ou sessão aberta antes do `setup` | `cognoia setup claudecode` e abra uma nova sessão |
+| `0 símbolos` | branch atual nunca indexada | `cognoia index` |
+| Aviso de schema ou FTS | atualização via `git pull` | `cognoia doctor --health --fix` |
+
+---
+
 ## Memory Protocol
 
-Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir sobre ela. Por isso o SynGraph define um formato canônico para o corpo de toda memória:
+Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir sobre ela. Por isso o Cognoia define um formato canônico para o corpo de toda memória:
 
 | Campo | Conteúdo |
 |---|---|
@@ -40,7 +136,7 @@ Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir so
 | **Where** | onde no código (arquivos, símbolos) |
 | **Learned** | a lição reutilizável |
 
-O contrato completo de uso (quando salvar, como nomear tópicos, quando fazer handoff) está em [skill/SKILL.md](skill/SKILL.md), instalado nos agentes por `syngraph setup`.
+O contrato completo de uso (quando salvar, como nomear tópicos, quando fazer handoff) está em [skill/SKILL.md](skill/SKILL.md), instalado nos agentes por `cognoia setup`.
 
 ### Tópicos (`topic_key`)
 
@@ -61,17 +157,17 @@ Quando duas memórias sobre o mesmo assunto coexistem sem relação explícita, 
 ## Início Rápido
 
 ```bash
-# Inicializa .syngraph/ e indexa o repositório atual
-syngraph init --no-vec
+# Inicializa .cognoia/ e indexa o repositório atual
+cognoia init --no-vec
 
 # Atualiza o grafo incrementalmente via git diff
-syngraph index --diff
+cognoia index --diff
 
 # Consulta símbolos e memórias
-syngraph query "refresh_token"
+cognoia query "refresh_token"
 
 # Registra uma memória no formato do Memory Protocol, ancorada a um símbolo e a um tópico
-syngraph remember --kind constraint --title "Validar tenant" \
+cognoia remember --kind constraint --title "Validar tenant" \
   --what "Validação de tenant adicionada antes do refresh" \
   --why "Tokens de outro tenant eram aceitos" \
   --where "src/auth.py::refresh_token" \
@@ -80,48 +176,48 @@ syngraph remember --kind constraint --title "Validar tenant" \
   --target "main:src/auth.py::refresh_token"
 
 # Lista memórias stale ou needs_review
-syngraph stale
+cognoia stale
 
 # Exporta/importa memórias para versionamento em equipe
-syngraph sync export                  # JSONL legível (.syngraph/memories.jsonl)
-syngraph sync export --format chunks  # chunks gzip append-only (.syngraph/chunks/), sem conflitos de merge
-syngraph sync import                  # importa JSONL e chunks, se existirem
+cognoia sync export                  # JSONL legível (.cognoia/memories.jsonl)
+cognoia sync export --format chunks  # chunks gzip append-only (.cognoia/chunks/), sem conflitos de merge
+cognoia sync import                  # importa JSONL e chunks, se existirem
 
 # Instala git hooks incrementais
-syngraph hooks git install
+cognoia hooks git install
 
 # Configura agentes (claudecode | codex | cursor | gemini | antigravity)
-syngraph setup claudecode
+cognoia setup claudecode
 
 # Abre o visualizador web local (Estrutura / Memórias / Histórico)
-syngraph view
-syngraph view --export grafo.html     # exporta HTML estático (ou .svg)
+cognoia view
+cognoia view --export grafo.html     # exporta HTML estático (ou .svg)
 ```
 
 ### Curadoria e handoff pela CLI
 
 ```bash
-syngraph memory topics                                # lista os tópicos existentes
-syngraph memory suggest-topic "modelo de auth" -k decision
-syngraph memory compare <id_a> <id_b>
-syngraph memory judge <vencedora> <perdedora> --verdict supersedes
-syngraph memory handoff --goal "Migrar auth" --done "..." --next "..." --file src/auth.py
-syngraph memory handoff                               # mostra o último handoff
+cognoia memory topics                                # lista os tópicos existentes
+cognoia memory suggest-topic "modelo de auth" -k decision
+cognoia memory compare <id_a> <id_b>
+cognoia memory judge <vencedora> <perdedora> --verdict supersedes
+cognoia memory handoff --goal "Migrar auth" --done "..." --next "..." --file src/auth.py
+cognoia memory handoff                               # mostra o último handoff
 ```
 
-### Diagnóstico (`syngraph doctor`)
+### Diagnóstico (`cognoia doctor`)
 
 ```bash
-syngraph doctor            # diagnóstico do grafo (ciclos, hubs) + saúde operacional
-syngraph doctor --health   # só a saúde operacional
-syngraph doctor --fix      # aplica reparos seguros
+cognoia doctor            # diagnóstico do grafo (ciclos, hubs) + saúde operacional
+cognoia doctor --health   # só a saúde operacional
+cognoia doctor --fix      # aplica reparos seguros
 ```
 
 A verificação de saúde cobre integridade do SQLite, migração do schema (útil depois de um `git pull`), divergência do índice FTS5, memórias e vínculos órfãos e tópicos com versões em conflito. `--fix` reconstrói o FTS e corrige âncoras vindas de outras branches.
 
 ### Servidor MCP (7 tools consolidadas)
 
-Iniciado automaticamente pelos agentes via `syngraph mcp`:
+Iniciado automaticamente pelos agentes via `cognoia mcp`:
 
 | Tool | Função |
 |---|---|

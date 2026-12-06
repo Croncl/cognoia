@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pygit2
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.storage.db import SynGraphDB
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.storage.db import CognoiaDB
 
 
 def _init_git_repo(repo_dir: Path) -> pygit2.Repository:
@@ -58,7 +58,7 @@ def test_incremental_commit_diff_and_deletion(tmp_path: Path) -> None:
     assert s3.files_deleted == 1
     assert s3.files_indexed == 0
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         assert db.find_nodes_by_name("gamma", branch="main") == []
         assert len(db.find_nodes_by_name("alpha", branch="main")) == 1
 
@@ -92,7 +92,7 @@ def test_relative_imports_and_scoped_calls_resolution(tmp_path: Path) -> None:
     summary = index_repository(tmp_path, full=True, enable_vec=False)
     branch = summary.branch
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         edges = {(e["src_id"], e["dst_id"], e["edge_type"], e["confidence"]) for e in db.get_all_edges(branch)}
 
         assert (

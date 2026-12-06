@@ -8,13 +8,13 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from syngraph.agents.claude_hooks import dispatch_hook_stdin
-from syngraph.agents.mcp_server import SynGraphToolService
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.cli import app
-from syngraph.config import memory_db_path
-from syngraph.memory_engine.lifecycle import latest_session_summary, store_memory
-from syngraph.memory_engine.protocol import (
+from cognoia.agents.claude_hooks import dispatch_hook_stdin
+from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.cli import app
+from cognoia.config import memory_db_path
+from cognoia.memory_engine.lifecycle import latest_session_summary, store_memory
+from cognoia.memory_engine.protocol import (
     build_protocol_body,
     compare_memories,
     judge_memories,
@@ -23,9 +23,9 @@ from syngraph.memory_engine.protocol import (
     protocol_gaps,
     suggest_topic_key,
 )
-from syngraph.storage.db import SynGraphDB
-from syngraph.storage.health import run_health_check
-from syngraph.storage.sync_jsonl import export_chunks, import_chunks
+from cognoia.storage.db import CognoiaDB
+from cognoia.storage.health import run_health_check
+from cognoia.storage.sync_jsonl import export_chunks, import_chunks
 
 
 def _repo(tmp_path: Path) -> str:
@@ -48,7 +48,7 @@ def test_protocol_body_roundtrip_and_gaps() -> None:
 
 def test_topic_key_groups_and_auto_supersedes(tmp_path: Path) -> None:
     branch = _repo(tmp_path)
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m1 = store_memory(db, kind="decision", title="Auth via JWT", body="v1", branch=branch, topic_key="architecture/auth-model")
         m2 = store_memory(db, kind="decision", title="Auth via sessions", body="v2", branch=branch, topic_key="Architecture/Auth Model")
         first, second = db.get_memory(m1), db.get_memory(m2)
@@ -67,7 +67,7 @@ def test_topic_key_groups_and_auto_supersedes(tmp_path: Path) -> None:
 def test_compare_and_judge(tmp_path: Path) -> None:
     branch = _repo(tmp_path)
     target = [{"target_id": f"{branch}:auth.py::refresh_token", "target_kind": "node", "relation": "ABOUT"}]
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         a = store_memory(db, kind="gotcha", title="refresh_token needs tenant", body="Validate tenant before refresh_token call", branch=branch, targets=target)
         b = store_memory(db, kind="gotcha", title="refresh_token tenant validation", body="Always validate tenant before refresh_token", branch=branch, targets=target)
         cmp = compare_memories(db, a, b)
@@ -88,12 +88,12 @@ def test_compare_and_judge(tmp_path: Path) -> None:
 
 def test_session_handoff_injected_at_session_start(tmp_path: Path) -> None:
     _repo(tmp_path)
-    svc = SynGraphToolService(tmp_path)
+    svc = CognoiaToolService(tmp_path)
     r1 = svc.session_summary(goal="Refactor auth", completed=["tenant check"], next_steps=["add tests"])
     r2 = svc.session_summary(goal="Finish auth tests", discoveries=["login calls refresh_token"], next_steps=["open PR"], files=["auth.py"])
     assert r2["version"] == 2 and r2["topic_key"].startswith("session/")
 
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         assert db.get_memory(r1["memory_id"]).status == "superseded"
         assert latest_session_summary(db, db.get_memory(r2["memory_id"]).branch).id == r2["memory_id"]
 
@@ -104,7 +104,7 @@ def test_session_handoff_injected_at_session_start(tmp_path: Path) -> None:
 
 def test_mcp_remember_protocol_and_memory_ops(tmp_path: Path) -> None:
     branch = _repo(tmp_path)
-    svc = SynGraphToolService(tmp_path)
+    svc = CognoiaToolService(tmp_path)
     assert "error" in svc.remember(kind="decision", title="empty")
     res = svc.remember(
         kind="bugfix",
@@ -128,7 +128,7 @@ def test_mcp_remember_protocol_and_memory_ops(tmp_path: Path) -> None:
 
 def test_doctor_detects_and_fixes(tmp_path: Path) -> None:
     branch = _repo(tmp_path)
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         mid = db.create_memory(
             kind="decision", title="Anchored elsewhere", body="x", branch=branch,
             targets=[{"target_id": "other-branch:auth.py::login", "target_kind": "node", "relation": "ABOUT"}],
@@ -145,7 +145,7 @@ def test_doctor_detects_and_fixes(tmp_path: Path) -> None:
     assert len(fixed["fixed"]) == 2
     again = {c["name"]: c["status"] for c in run_health_check(tmp_path)["checks"]}
     assert again["fts5:memory_drift"] == again["memory:orphan_anchors"] == "ok"
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         assert db.get_memory(mid).links[0]["target_id"] == f"{branch}:auth.py::login"
 
     res = CliRunner().invoke(app, ["doctor", "--json", "--path", str(tmp_path)])
@@ -166,7 +166,7 @@ def test_schema_migration_adds_topic_key(tmp_path: Path) -> None:
         "PRAGMA user_version = 1;"
     )
     conn.close()
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         old = db.get_memory("01OLD")
         assert old is not None and old.topic_key is None
         assert int(db.mem_conn.execute("PRAGMA user_version").fetchone()[0]) == 2
@@ -175,7 +175,7 @@ def test_schema_migration_adds_topic_key(tmp_path: Path) -> None:
 def test_chunk_sync_append_only_roundtrip(tmp_path: Path) -> None:
     branch = _repo(tmp_path)
     chunks = tmp_path / "chunks"
-    with SynGraphDB(tmp_path, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
         m1 = store_memory(db, kind="decision", title="A", body="a", branch=branch, topic_key="t/a")
         first = export_chunks(db, chunks)
         assert first["records"] == 1
@@ -186,7 +186,7 @@ def test_chunk_sync_append_only_roundtrip(tmp_path: Path) -> None:
 
     other = tmp_path / "clone"
     other.mkdir()
-    with SynGraphDB(other, enable_vec=False) as db2:
+    with CognoiaDB(other, enable_vec=False) as db2:
         counts = import_chunks(db2, chunks)
         assert counts["imported"] == 2
         assert db2.get_memory(m1).status == "superseded"

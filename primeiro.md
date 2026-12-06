@@ -1,8 +1,8 @@
 ---
 
-## ARCHITECTURE.md — SynGraph
+## ARCHITECTURE.md — Cognoia
 
-> Especificação arquitetural do **SynGraph**: grafo estrutural de código + memória episódica versionada + embeddings locais multi-representação, integrado nativamente ao Git e aos principais agentes de código (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
+> Especificação arquitetural do **Cognoia**: grafo estrutural de código + memória episódica versionada + embeddings locais multi-representação, integrado nativamente ao Git e aos principais agentes de código (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
 
 ---
 
@@ -24,19 +24,19 @@
 
 Pipeline modular Python com Tree-sitter AST determinístico (zero tokens de LLM para código) cobrindo ~40 linguagens. Grafo em NetworkX com detecção de comunidades via Leiden. Análise topológica: god nodes, shortest path, subsystems. Exportação para `graph.json`, `GRAPH_REPORT.md`, `graph.html`. Servidor MCP com tools de query e PR. Hooks `PreToolUse` (`Bash|Grep`, `Read|Glob`) e `SessionStart` no Claude Code como `hook-guard`.
 
-**Lacuna absorvida pelo SynGraph:** não possui memória episódica, não versiona decisões, não detecta staleness de memórias por diff de AST, não tem embeddings multi-representação locais.
+**Lacuna absorvida pelo Cognoia:** não possui memória episódica, não versiona decisões, não detecta staleness de memórias por diff de AST, não tem embeddings multi-representação locais.
 
 ### 2.2 AEndrix03/Graft — o que absorve
 
 Motor local-first em SQLite com FTS5 (BM25 lexical) + sqlite-vec (vetorial) e fusão via Reciprocal Rank Fusion. Confidence gating: classifica resultados em `STRONG`, `WEAK`, `MISS` para não poluir contexto com memórias fracas. Ciclo de vida de memórias: `recall`, `store`, `supersede` (versão anterior preservada, nunca destruída). Hooks `SessionStart`, `UserPromptSubmit` (auto-recall antes do raciocínio), `PreToolUse`.
 
-**Lacuna absorvida pelo SynGraph:** não possui compilador AST multi-linguagem completo, sem análise topológica, sem invalidação automática ancorada em diff de AST.
+**Lacuna absorvida pelo Cognoia:** não possui compilador AST multi-linguagem completo, sem análise topológica, sem invalidação automática ancorada em diff de AST.
 
 ---
 
 ## 3. Eliminação de Redundâncias
 
-| Redundância se usados separados | Solução SynGraph | Economia |
+| Redundância se usados separados | Solução Cognoia | Economia |
 |---|---|---|
 | Dois storages: `graph.json` + caches JSON (Graphify) e SQLite (Graft) | Dois SQLites especializados (`structure.db` + `memory.db`) com `ATTACH DATABASE` para queries cruzadas | Zero duplicação de nós; leitura pontual sem carregar JSON de megabytes em RAM |
 | Dois grafos desconexos: estrutural sem memória, memória sem AST | Grafo heterogêneo único: nós de código ligados a nós de memória por arestas `ABOUT`, `FIXED_IN`, `CONSTRAINS` | Uma query devolve impacto estrutural e armadilhas históricas juntas |
@@ -52,7 +52,7 @@ Motor local-first em SQLite com FTS5 (BM25 lexical) + sqlite-vec (vetorial) e fu
 
 Qualquer embedding via API (OpenAI, Cohere, Voyage) consome tokens do budget do agente e envia fragmentos do código para servidores externos. O BGE-M3 inverte isso: processa localmente, zero tokens externos, funciona offline.
 
-Além do custo zero, o BGE-M3 tem propriedades estruturalmente superiores para o caso de uso do SynGraph:
+Além do custo zero, o BGE-M3 tem propriedades estruturalmente superiores para o caso de uso do Cognoia:
 
 **Multi-representação simultânea em uma única passagem:**
 
@@ -84,7 +84,7 @@ Fallback:  FTS5-only via flag --no-vec (zero download, busca lexical pura)
 Opt-in:    ColBERT como re-ranker pontual via flag --rerank
 ```
 
-Download único de ~285MB (fp16 quantizado) no `syngraph init`. Para ambientes restritos, `--no-vec` ativa o modo FTS5-only.
+Download único de ~285MB (fp16 quantizado) no `cognoia init`. Para ambientes restritos, `--no-vec` ativa o modo FTS5-only.
 
 ---
 
@@ -92,19 +92,19 @@ Download único de ~285MB (fp16 quantizado) no `syngraph init`. Para ambientes r
 
 ### 5.1 `structure.db` — Cache Reconstruível
 
-Sempre no `.gitignore`. Recriado por `syngraph index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `communities`, `vec_dense` (embeddings de nós AST), `vec_sparse` (sparse de nós AST).
+Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `communities`, `vec_dense` (embeddings de nós AST), `vec_sparse` (sparse de nós AST).
 
-Se apagado, `syngraph index --full` recria em minutos a partir do código atual. Nenhuma perda de conhecimento.
+Se apagado, `cognoia index --full` recria em minutos a partir do código atual. Nenhuma perda de conhecimento.
 
 ### 5.2 `memory.db` — Conhecimento Acumulado
 
 Opcional no `.gitignore` — decisão explícita do time. Contém: `memories`, `memory_links`, `vec_dense` (embeddings de memórias), histórico de versões (`superseded`, `stale`).
 
-Para projetos individuais: pode ser commitado diretamente se pequeno (< 10MB), eliminando a necessidade de sync JSONL. Para times maiores: export incremental via `.syngraph/memories.jsonl` com diffs limpos e legíveis em PRs.
+Para projetos individuais: pode ser commitado diretamente se pequeno (< 10MB), eliminando a necessidade de sync JSONL. Para times maiores: export incremental via `.cognoia/memories.jsonl` com diffs limpos e legíveis em PRs.
 
 **Separação com queries cruzadas via ATTACH:**
 ```sql
-ATTACH DATABASE '.syngraph/memory.db' AS mem;
+ATTACH DATABASE '.cognoia/memory.db' AS mem;
 
 -- Query que cruza os dois bancos em uma operação
 SELECT m.title, m.body, m.status
@@ -263,7 +263,7 @@ CREATE INDEX IF NOT EXISTS idx_links_memory
 
 ### 7.1 Regras Fundamentais
 
-**Não reinventar o Git para código.** O `structure.db` espelha apenas o estado do `HEAD` da branch atual, indexado por `(branch, file_path, file_hash, commit_sha)`. O histórico de código vive no Git — não no SynGraph.
+**Não reinventar o Git para código.** O `structure.db` espelha apenas o estado do `HEAD` da branch atual, indexado por `(branch, file_path, file_hash, commit_sha)`. O histórico de código vive no Git — não no Cognoia.
 
 **Não perder o histórico de decisões.** O `memory.db` é append-only. Memórias nunca são destruídas em atualizações normais. Uma nova versão cria uma aresta `SUPERSEDES` apontando para a anterior.
 
@@ -279,7 +279,7 @@ Quando o Tree-sitter detecta mudança em um símbolo indexado:
 
 **`signature_hash` mudou** (nome, parâmetros, decoradores, tipo de retorno): memórias ancoradas nesse nó recebem `status = 'stale'` imediatamente. O agente é notificado no `SessionStart`.
 
-**`body_hash` mudou** (corpo da função, sem mudança de assinatura): memórias ancoradas recebem `status = 'needs_review'` — alerta mais suave que não bloqueia o agente mas aparece em `syngraph stale`.
+**`body_hash` mudou** (corpo da função, sem mudança de assinatura): memórias ancoradas recebem `status = 'needs_review'` — alerta mais suave que não bloqueia o agente mas aparece em `cognoia stale`.
 
 Memórias com `scope = 'global'` nunca recebem staleness automático — só invalidação manual.
 
@@ -406,7 +406,7 @@ Intercepta buscas exploratórias amplas: `Grep`/`Glob` genérico sem query prév
 ## 13. Estrutura de Diretórios
 
 ```text
-syngraph/
+cognoia/
 ├── pyproject.toml              # uv / pipx; extras: [vec, watch, docs, sql, office]
 ├── README.md
 ├── LICENSE                     # Apache-2.0
@@ -414,20 +414,20 @@ syngraph/
 ├── skill/
 │   └── SKILL.md                # Skill única: Claude Code, Codex, Cursor, Gemini CLI
 ├── src/
-│   └── syngraph/
+│   └── cognoia/
 │       ├── __init__.py
 │       ├── cli.py              # init, index, query, remember, stale, sync, view, setup, mcp
-│       ├── config.py           # .syngraph/config.toml, budgets de tokens, ignore rules
+│       ├── config.py           # .cognoia/config.toml, budgets de tokens, ignore rules
 │       ├── storage/
 │       │   ├── db.py           # Conexão SQLite (WAL, ATTACH), FTS5, sqlite-vec
 │       │   ├── structure.sql   # Schema do structure.db
 │       │   ├── memory.sql      # Schema do memory.db
-│       │   └── sync_jsonl.py   # Export/import incremental .syngraph/memories.jsonl
+│       │   └── sync_jsonl.py   # Export/import incremental .cognoia/memories.jsonl
 │       ├── git_bridge/
 │       │   ├── diff.py         # pygit2: diff incremental, branch atual, worktrees
 │       │   └── hooks.py        # post-commit, post-checkout, post-merge
 │       ├── ast_engine/
-│       │   ├── detect.py       # Descoberta de arquivos (.syngraphignore / .gitignore)
+│       │   ├── detect.py       # Descoberta de arquivos (.cognoiaignore / .gitignore)
 │       │   ├── extract.py      # Tree-sitter (~40 linguagens) + extrator .ipynb
 │       │   ├── graph_ops.py    # Shortest path, vizinhança, comunidades, god nodes
 │       │   └── staleness.py    # signature_hash vs body_hash; marca stale/needs_review
@@ -450,11 +450,11 @@ syngraph/
 
 ---
 
-## README.md — SynGraph
+## README.md — Cognoia
 
 **Grafo estrutural de código + Memória episódica versionada + Embeddings locais multi-representação para agentes de código.**
 
-O SynGraph une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
+O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
 
 **Mapa Estrutural** — parsing determinístico local via Tree-sitter (~40 linguagens, incluindo `.ipynb`), conectando funções, classes, imports, schemas SQL e documentação em um grafo consultável. Zero tokens de LLM para código.
 
@@ -464,7 +464,7 @@ O SynGraph une em uma única ferramenta local-first duas abordagens que reduzem 
 
 ### Por que não usar os dois projetos originais separados
 
-Usar Graphify + Graft separados resolve parte do problema mas cria redundância: dois bancos, dois parsers, dois servidores MCP, duas skills e hooks duplicados disputando o prompt do agente. O SynGraph consolida tudo em 2 SQLites especializados, 1 pipeline incremental ligado ao Git, 1 servidor MCP com 6 tools e 1 Skill.
+Usar Graphify + Graft separados resolve parte do problema mas cria redundância: dois bancos, dois parsers, dois servidores MCP, duas skills e hooks duplicados disputando o prompt do agente. O Cognoia consolida tudo em 2 SQLites especializados, 1 pipeline incremental ligado ao Git, 1 servidor MCP com 6 tools e 1 Skill.
 
 ---
 
@@ -501,7 +501,7 @@ O BGE-M3 é o padrão por três razões além do custo zero: multi-representaç�
 
 **Modo Padrão** (sem flags): Tree-sitter + FTS5 + BGE-M3 (dense + sparse). Download único de ~285MB na primeira execução. GPU usada automaticamente se disponível.
 
-**Modo Time** (`--mode team`): igual ao padrão com export automático de memórias para `.syngraph/memories.jsonl` via `post-commit`. Requer opt-in explícito — decisão de compartilhamento deve ser intencional.
+**Modo Time** (`--mode team`): igual ao padrão com export automático de memórias para `.cognoia/memories.jsonl` via `post-commit`. Requer opt-in explícito — decisão de compartilhamento deve ser intencional.
 
 ---
 
@@ -509,13 +509,13 @@ O BGE-M3 é o padrão por três razões além do custo zero: multi-representaç�
 
 ```bash
 # Base: Tree-sitter + SQLite + BGE-M3 + MCP + CLI
-uv tool install syngraph
+uv tool install cognoia
 
 # Com file watcher e suporte a docs/PDFs
-uv tool install "syngraph[vec,watch,docs]"
+uv tool install "cognoia[vec,watch,docs]"
 
 # Modo leve sem embeddings (apenas FTS5)
-uv tool install syngraph --no-vec
+uv tool install cognoia --no-vec
 ```
 
 ---
@@ -523,20 +523,20 @@ uv tool install syngraph --no-vec
 ### Início Rápido
 
 ```bash
-# Inicializa .syngraph/, indexa via Tree-sitter, baixa BGE-M3 (uma vez)
-syngraph init
+# Inicializa .cognoia/, indexa via Tree-sitter, baixa BGE-M3 (uma vez)
+cognoia init
 
 # Instala git hooks incrementais
-syngraph hooks git install
+cognoia hooks git install
 
 # Configura Claude Code (MCP + Skill + Hooks)
-syngraph setup claudecode
+cognoia setup claudecode
 
 # Outros agentes
-syngraph setup codex
-syngraph setup cursor
-syngraph setup gemini
-syngraph setup antigravity
+cognoia setup codex
+cognoia setup cursor
+cognoia setup gemini
+cognoia setup antigravity
 ```
 
 ---
@@ -545,15 +545,15 @@ syngraph setup antigravity
 
 | Comando | O que faz |
 |---|---|
-| `syngraph init` | Inicializa os dois bancos e indexa o repositório atual |
-| `syngraph index [--full\|--diff]` | Atualiza o grafo AST incrementalmente via git diff |
-| `syngraph query "<texto ou símbolo>"` | Busca híbrida no terminal |
-| `syngraph remember` | Registra manualmente decisão, correção ou restrição |
-| `syngraph stale` | Lista memórias `stale` e `needs_review` pendentes |
-| `syngraph sync export\|import` | Exporta/importa `.syngraph/memories.jsonl` |
-| `syngraph view` | Abre visualizador web local (Estrutura / Memórias / Histórico) |
-| `syngraph setup <agente>` | Configura integração para o agente especificado |
-| `syngraph mcp` | Inicia servidor MCP (usado automaticamente pelo agente) |
+| `cognoia init` | Inicializa os dois bancos e indexa o repositório atual |
+| `cognoia index [--full\|--diff]` | Atualiza o grafo AST incrementalmente via git diff |
+| `cognoia query "<texto ou símbolo>"` | Busca híbrida no terminal |
+| `cognoia remember` | Registra manualmente decisão, correção ou restrição |
+| `cognoia stale` | Lista memórias `stale` e `needs_review` pendentes |
+| `cognoia sync export\|import` | Exporta/importa `.cognoia/memories.jsonl` |
+| `cognoia view` | Abre visualizador web local (Estrutura / Memórias / Histórico) |
+| `cognoia setup <agente>` | Configura integração para o agente especificado |
+| `cognoia mcp` | Inicia servidor MCP (usado automaticamente pelo agente) |
 
 ---
 
@@ -561,7 +561,7 @@ syngraph setup antigravity
 
 | Feature | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
 |---|---|---|---|---|---|
-| Skill `/syngraph` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Skill `/cognoia` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MCP (6 tools) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `SessionStart` hook | ✓ | — | — | ✓ | — |
 | `UserPromptSubmit` hook | ✓ | — | — | — | — |
@@ -576,9 +576,9 @@ syngraph setup antigravity
 
 | Camada | Estratégia | Localização | Vai para o Git? |
 |---|---|---|---|
-| Grafo Estrutural (AST) | Espelho do HEAD por branch e file_hash | `.syngraph/structure.db` | Não — cache reconstruível |
-| Memórias e Decisões | Append-only com SUPERSEDES | `.syngraph/memory.db` | Opcional (< 10MB: commit direto; maior: via memories.jsonl) |
-| Configuração e Skill | Regras de ignore, orçamento de tokens | `.syngraph/config.toml` + `.claude/` | Sim — recomendado para o time |
+| Grafo Estrutural (AST) | Espelho do HEAD por branch e file_hash | `.cognoia/structure.db` | Não — cache reconstruível |
+| Memórias e Decisões | Append-only com SUPERSEDES | `.cognoia/memory.db` | Opcional (< 10MB: commit direto; maior: via memories.jsonl) |
+| Configuração e Skill | Regras de ignore, orçamento de tokens | `.cognoia/config.toml` + `.claude/` | Sim — recomendado para o time |
 
 ---
 

@@ -5,12 +5,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from syngraph.ast_engine.indexer import index_repository
-from syngraph.config import SynGraphConfig
-from syngraph.memory_engine.embeddings import EncodedBatch
-from syngraph.memory_engine.lifecycle import get_history, store_memory
-from syngraph.memory_engine.retriever import HybridRetriever
-from syngraph.storage.db import SynGraphDB
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.config import CognoiaConfig
+from cognoia.memory_engine.embeddings import EncodedBatch
+from cognoia.memory_engine.lifecycle import get_history, store_memory
+from cognoia.memory_engine.retriever import HybridRetriever
+from cognoia.storage.db import CognoiaDB
 
 
 class FakeMultiRepEmbedder:
@@ -81,11 +81,11 @@ def test_exact_symbol_and_rrf_with_sqlite_vec(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    cfg = SynGraphConfig(mode="standard", embedding_dim=8, use_vec=True)
+    cfg = CognoiaConfig(mode="standard", embedding_dim=8, use_vec=True)
     summary = index_repository(tmp_path, full=True, enable_vec=True, cfg=cfg)
     embedder = FakeMultiRepEmbedder(dim=8)
 
-    with SynGraphDB(tmp_path, config=cfg, enable_vec=True) as db:
+    with CognoiaDB(tmp_path, config=cfg, enable_vec=True) as db:
         assert db.vec_loaded is True
         # Populate code sparse + dense vectors
         for row in db.get_all_nodes(summary.branch):
@@ -139,10 +139,10 @@ def test_exact_symbol_and_rrf_with_sqlite_vec(tmp_path: Path) -> None:
 
 
 def test_colbert_tie_breaker_promotes_weak_result(tmp_path: Path) -> None:
-    cfg = SynGraphConfig(mode="standard", embedding_dim=8, use_vec=False)
+    cfg = CognoiaConfig(mode="standard", embedding_dim=8, use_vec=False)
     embedder = FakeMultiRepEmbedder(dim=8)
 
-    with SynGraphDB(tmp_path, config=cfg, enable_vec=False) as db:
+    with CognoiaDB(tmp_path, config=cfg, enable_vec=False) as db:
         db.create_memory(
             kind="gotcha",
             title="Redis timeout note",

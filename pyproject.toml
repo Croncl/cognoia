@@ -3,14 +3,14 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "syngraph"
+name = "cognoia"
 version = "0.1.0"
 description = "Structural code graph + versioned episodic memory + local multi-representation embeddings for coding agents."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [
-    { name = "SynGraph Contributors" },
+    { name = "Cognoia Contributors" },
 ]
 dependencies = [
     "pygit2>=1.15.0",
@@ -52,10 +52,10 @@ dev = [
 ]
 
 [project.scripts]
-syngraph = "syngraph.cli:app"
+cognoia = "cognoia.cli:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/syngraph"]
+packages = ["src/cognoia"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

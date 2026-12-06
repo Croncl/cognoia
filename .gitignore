@@ -9,15 +9,15 @@ build/
 .pytest_cache/
 .ruff_cache/
 
-# SynGraph local cache (structure.db is always rebuildable)
-.syngraph/structure.db
-.syngraph/structure.db-wal
-.syngraph/structure.db-shm
-.syngraph/memory.db-wal
-.syngraph/memory.db-shm
+# Cognoia local cache (structure.db is always rebuildable)
+.cognoia/structure.db
+.cognoia/structure.db-wal
+.cognoia/structure.db-shm
+.cognoia/memory.db-wal
+.cognoia/memory.db-shm
 
 # Local agent config (machine-specific paths)
 .mcp.json
 .claude/settings.json
 .claude/settings.local.json
-.syngraph/session_state.json
+.cognoia/session_state.json

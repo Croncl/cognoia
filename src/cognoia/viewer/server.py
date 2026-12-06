@@ -1,0 +1,295 @@
+"""Lightweight local HTTP server, interactive canvas graph UI, and SVG/HTML exporter."""
+
+from __future__ import annotations
+
+import html
+import json
+import math
+import webbrowser
+from dataclasses import asdict
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
+from cognoia.git_bridge.diff import get_git_context
+from cognoia.storage.db import CognoiaDB
+
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+def _json_for_script(value: Any) -> str:
+    """Serialize JSON safely for inlining inside a <script> tag."""
+    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _render_html(
+    embedded_data: dict[str, Any] | None = None,
+    embedded_diag: dict[str, Any] | None = None,
+) -> str:
+    """Assemble the single-page viewer (HTML + inlined CSS/JS, optionally with embedded data)."""
+    page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
+    js = (_STATIC_DIR / "viewer.js").read_text(encoding="utf-8")
+    if embedded_data is not None:
+        js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
+    if embedded_diag is not None:
+        js = js.replace("/*__DIAG__*/null", _json_for_script(embedded_diag), 1)
+    return page.replace("/*__CSS__*/", css, 1).replace("/*__JS__*/", js, 1)
+
+
+def build_viewer_payload(repo_root: Path) -> dict[str, Any]:
+    """Assemble JSON payload covering Structure, Memories, and History layers."""
+    root = repo_root.resolve()
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        nodes = [dict(r) for r in db.get_all_nodes(git_ctx.branch)]
+        edges = [dict(r) for r in db.get_all_edges(git_ctx.branch)]
+        memories = [asdict(m) for m in db.list_memories()]
+
+        memory_edges: list[dict[str, str]] = []
+        for m in memories:
+            for lnk in m["links"]:
+                memory_edges.append(
+                    {
+                        "src_id": m["id"],
+                        "dst_id": lnk["target_id"],
+                        "edge_type": lnk["relation"],
+                        "layer": "memories",
+                    }
+                )
+            if m["supersedes_id"]:
+                memory_edges.append(
+                    {
+                        "src_id": m["id"],
+                        "dst_id": m["supersedes_id"],
+                        "edge_type": "SUPERSEDES",
+                        "layer": "history",
+                    }
+                )
+
+        stats = db.stats(branch=git_ctx.branch)
+        telemetry = db.get_telemetry_summary()
+        return {
+            "branch": git_ctx.branch,
+            "stats": stats,
+            "telemetry": telemetry,
+            "nodes": nodes,
+            "edges": edges,
+            "memories": memories,
+            "memory_edges": memory_edges,
+        }
+
+
+def _svg_node_color(kind: str, status: str | None = None) -> str:
+    if status == "superseded":
+        return "#6b7280"
+    if status in ("stale", "needs_review"):
+        return "#fbbf24"
+    if status == "active":
+        return "#c084fc"
+    if kind in ("class", "interface", "enum"):
+        return "#818cf8"
+    if kind == "table":
+        return "#34d399"
+    if kind in ("doc_section", "notebook_cell"):
+        return "#2dd4bf"
+    if kind == "file":
+        return "#64748b"
+    return "#38bdf8"
+
+
+def render_graph_svg(repo_root: Path, *, include_files: bool = False) -> str:
+    """Render a standalone clustered SVG image of the Cognoia code and memory graph."""
+    payload = build_viewer_payload(repo_root)
+    width, height = 1400, 960
+    cx, cy = width / 2, height / 2
+
+    struct_nodes = [n for n in payload["nodes"] if include_files or n["kind"] != "file"]
+    if not struct_nodes and payload["nodes"]:
+        struct_nodes = payload["nodes"]
+
+    communities: dict[int, list[dict[str, Any]]] = {}
+    for n in struct_nodes:
+        cid = int(n.get("community_id") or 0)
+        communities.setdefault(cid, []).append(n)
+
+    pos: dict[str, tuple[float, float]] = {}
+    cids = sorted(communities.keys())
+    outer_r = min(width, height) * 0.34
+    for ci, cid in enumerate(cids):
+        ang_c = (2 * math.pi * ci) / max(1, len(cids))
+        gx = cx + (math.cos(ang_c) * outer_r if len(cids) > 1 else 0.0)
+        gy = cy + (math.sin(ang_c) * outer_r if len(cids) > 1 else 0.0)
+        members = communities[cid]
+        inner_r = min(140.0, 26.0 + len(members) * 4.5) if len(members) > 1 else 0.0
+        for mi, n in enumerate(members):
+            ang_m = (2 * math.pi * mi) / max(1, len(members))
+            pos[n["id"]] = (gx + math.cos(ang_m) * inner_r, gy + math.sin(ang_m) * inner_r)
+
+    active_mems = [m for m in payload["memories"] if m["status"] != "superseded"]
+    for mi, m in enumerate(active_mems):
+        ang_m = (2 * math.pi * mi) / max(1, len(active_mems))
+        pos[m["id"]] = (cx + math.cos(ang_m) * 90.0, cy + math.sin(ang_m) * 90.0)
+
+    parts: list[str] = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" style="background:#0f172a;font-family:system-ui,sans-serif;">'
+        ),
+        (
+            '<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" '
+            'markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" '
+            'fill="#64748b"/></marker></defs>'
+        ),
+        (
+            f'<text x="24" y="34" fill="#38bdf8" font-size="18" font-weight="bold">'
+            f'Cognoia — {html.escape(str(payload["branch"]))} '
+            f'(nodes={len(struct_nodes)}, memories={len(active_mems)})</text>'
+        ),
+    ]
+
+    for e in payload["edges"]:
+        p1 = pos.get(e["src_id"])
+        p2 = pos.get(e["dst_id"])
+        if p1 and p2:
+            parts.append(
+                f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" '
+                'stroke="#475569" stroke-opacity="0.45" stroke-width="1" marker-end="url(#arrow)"/>'
+            )
+
+    for e in payload["memory_edges"]:
+        p1 = pos.get(e["src_id"])
+        p2 = pos.get(e["dst_id"])
+        if p1 and p2:
+            parts.append(
+                f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" '
+                'stroke="#c084fc" stroke-opacity="0.6" stroke-width="1.3" stroke-dasharray="4 3"/>'
+            )
+
+    for n in struct_nodes:
+        px, py = pos[n["id"]]
+        deg = int(n.get("degree_score") or 1)
+        r = min(14.0, 4.5 + math.sqrt(deg) * 1.4)
+        col = _svg_node_color(str(n["kind"]))
+        label = html.escape(str(n["name"])[:24])
+        parts.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r:.1f}" fill="{col}" stroke="#0f172a" stroke-width="1.2"/>'
+        )
+        if deg >= 3 or len(struct_nodes) <= 80:
+            parts.append(
+                f'<text x="{px:.1f}" y="{py + r + 11:.1f}" fill="#cbd5e1" '
+                f'font-size="10" text-anchor="middle">{label}</text>'
+            )
+
+    for m in active_mems:
+        px, py = pos[m["id"]]
+        col = _svg_node_color("memory", str(m["status"]))
+        label = html.escape(str(m["title"])[:26])
+        parts.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="8" fill="{col}" stroke="#ffffff" stroke-width="1.2"/>'
+        )
+        parts.append(
+            f'<text x="{px:.1f}" y="{py + 19:.1f}" fill="#e9d5ff" '
+            f'font-size="10" text-anchor="middle">{label}</text>'
+        )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def export_graph_file(repo_root: Path, output_path: Path) -> Path:
+    """Export standalone `.svg` or self-contained `.html` graph visualization."""
+    root = repo_root.resolve()
+    out = output_path.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix.lower() == ".svg":
+        out.write_text(render_graph_svg(root), encoding="utf-8")
+        return out
+
+    payload = build_viewer_payload(root)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        diag = analyze_graph_diagnostics(db, git_ctx.branch)
+    out.write_text(_render_html(embedded_data=payload, embedded_diag=diag), encoding="utf-8")
+    return out
+
+
+def make_viewer_handler(repo_root: Path) -> type[BaseHTTPRequestHandler]:
+    """Create an HTTP request handler bound to `repo_root`."""
+    resolved = repo_root.resolve()
+
+    class ViewerHandler(BaseHTTPRequestHandler):
+        def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path == "/" or self.path.startswith("/?"):
+                body = _render_html().encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path == "/api/graph":
+                self._send_json(build_viewer_payload(resolved))
+                return
+
+            if self.path == "/api/graph.svg":
+                svg_bytes = render_graph_svg(resolved).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="cognoia-graph.svg"')
+                self.send_header("Content-Length", str(len(svg_bytes)))
+                self.end_headers()
+                self.wfile.write(svg_bytes)
+                return
+
+            if self.path == "/api/diagnostics":
+                git_ctx = get_git_context(resolved)
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    diag = analyze_graph_diagnostics(db, git_ctx.branch)
+                self._send_json(diag)
+                return
+
+            if self.path.startswith("/api/history/"):
+                mem_id = unquote(self.path.removeprefix("/api/history/"))
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    chain = [asdict(m) for m in db.get_memory_history(mem_id)]
+                self._send_json({"memory_id": mem_id, "versions": chain})
+                return
+
+            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    return ViewerHandler
+
+
+def serve_viewer(
+    repo_root: Path,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+) -> None:
+    """Start local Cognoia web viewer server."""
+    handler = make_viewer_handler(repo_root)
+    server = ThreadingHTTPServer((host, port), handler)
+    url = f"http://{host}:{port}/"
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
