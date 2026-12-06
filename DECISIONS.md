@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **60 testes passando** (dez/2026, após os ADRs 013–028).
+  - `uv run --offline pytest -q` → **61 testes passando** (dez/2026, após os ADRs 013–029).
 
 ---
 
@@ -244,6 +244,12 @@
   - Preferência explícita: deixar de injetar algo útil de vez em quando (o agente pode buscar) é melhor que injetar ruído em toda mensagem.
 - **Resultado:** 7,5 s → 0,3 s por mensagem neste repositório; conversa trivial não injeta nada; perguntas por assunto e símbolos citados continuam injetando os itens certos. Limitação aceita: pergunta em português sobre código em inglês sem identificador pode não injetar (sem vetores no recall).
 - **Verificação:** `test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits` em [tests/test_ranking.py](tests/test_ranking.py).
+
+### ADR-029 — Branch Nova Reaproveita Embeddings de Arquivos Idênticos
+- **Contexto:** com vetores ativos, a primeira indexação de uma branch nova recalculava todos os embeddings (~30 min de CPU no previdIA, 1.199 símbolos), embora uma branch recém-criada seja quase igual à de origem.
+- **Decisão** ([src/cognoia/ast_engine/indexer.py](src/cognoia/ast_engine/indexer.py), `CognoiaDB.copy_code_vectors`): para cada nó, se o mesmo arquivo (mesmo caminho e mesmo hash de conteúdo) já está indexado em outra branch, os vetores dense e sparse do nó correspondente são copiados; só os nós de arquivos diferentes passam pelo modelo. O isolamento por branch (ADR-015) se mantém: cada branch continua com suas próprias linhas, apenas copiadas. Vetores densos de dimensão diferente (configuração mudou) não são reaproveitados.
+- **Resultado:** uma branch criada a partir de outra já indexada fica pronta em segundos (proporcional ao que mudou); `cognoia index` mostra `vectors_reused=N`.
+- **Verificação:** [tests/test_branch_vector_reuse.py](tests/test_branch_vector_reuse.py) (conta os textos enviados ao modelo; falha com a reutilização desligada).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

@@ -34,6 +34,7 @@ class IndexSummary:
     memories_backfilled: int = 0
     branches_pruned: list[str] = field(default_factory=list)
     rebuilt_for_new_format: bool = False
+    vectors_reused: int = 0
 
 
 # Bump whenever extraction/discovery rules change in a way that existing indexes miss
@@ -335,11 +336,32 @@ def index_repository(
             if embedder is not None
             else (get_embedder(active_cfg) if (enable_vec if enable_vec is not None else active_cfg.vec_enabled) else None)
         )
+        reused_vectors = 0
         if active_embedder is not None and indexed_nodes:
-            texts = [f"{n.name} {n.signature or ''}\n{n.content_for_fts[:1500]}" for n in indexed_nodes]
-            encoded = active_embedder.encode_code(texts)
+            # A new branch is mostly identical to the one it came from: reuse the embeddings
+            # of nodes whose file has the same content in another indexed branch, and only
+            # encode what actually differs (first checkout of a branch: minutes -> seconds).
+            to_encode = []
+            current_files = db.get_files_map(branch)
+            donors = {b: db.get_files_map(b) for b in db.list_indexed_branches() if b != branch}
+            for node in indexed_nodes:
+                rest = node.id.split(":", 1)[1]
+                path = rest.split("::", 1)[0]
+                here = current_files.get(path)
+                copied = here is not None and any(
+                    files.get(path) is not None
+                    and files[path]["file_hash"] == here["file_hash"]
+                    and db.copy_code_vectors(f"{other}:{rest}", node.id, active_cfg.embedding_dim)
+                    for other, files in donors.items()
+                )
+                if copied:
+                    reused_vectors += 1
+                else:
+                    to_encode.append(node)
+            texts = [f"{n.name} {n.signature or ''}\n{n.content_for_fts[:1500]}" for n in to_encode]
+            encoded = active_embedder.encode_code(texts) if texts else None
             for node, dense_vec, sparse_vec in zip(
-                indexed_nodes, encoded.dense, encoded.sparse, strict=True
+                to_encode, encoded.dense if encoded else [], encoded.sparse if encoded else [], strict=True
             ):
                 if sparse_vec:
                     db.upsert_sparse_vector(node.id, "code", sparse_vec)
@@ -410,4 +432,5 @@ def index_repository(
             memories_backfilled=memories_backfilled,
             branches_pruned=pruned,
             rebuilt_for_new_format=format_changed,
+            vectors_reused=reused_vectors,
         )

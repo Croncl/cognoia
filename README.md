@@ -145,7 +145,7 @@ mode = "standard"
 use_vec = true
 ```
 
-Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`).
+Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`). A primeira indexação calcula os vetores de todo o código (na CPU, ~1,5 s por símbolo); depois, commits reprocessam só os arquivos alterados, e uma **branch nova reaproveita os vetores dos arquivos iguais** aos de uma branch já indexada, ficando pronta em segundos.
 
 ### Outros agentes
 

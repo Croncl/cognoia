@@ -977,6 +977,40 @@ class CognoiaDB:
             (entity_id, self._serialize_f32(embedding)),
         )
 
+    def copy_code_vectors(self, src_id: str, dst_id: str, dim: int) -> bool:
+        """Reuse another branch's embeddings for an identical node. True if fully copied.
+
+        Dense vectors of a different dimension (config changed since) are not reused.
+        """
+        sparse = self.struct_conn.execute(
+            "SELECT tokens FROM vec_sparse WHERE entity_type = 'code' AND entity_id = ?", (src_id,)
+        ).fetchone()
+        if sparse is None:
+            return False
+        dense = None
+        if self.vec_loaded:
+            dense = self.struct_conn.execute(
+                "SELECT embedding FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (src_id,)
+            ).fetchone()
+            if dense is None or len(dense[0]) != dim * 4:  # float32
+                return False
+        self.struct_conn.execute(
+            """
+            INSERT INTO vec_sparse(entity_id, entity_type, tokens) VALUES (?, 'code', ?)
+            ON CONFLICT(entity_id, entity_type) DO UPDATE SET tokens = excluded.tokens
+            """,
+            (dst_id, sparse[0]),
+        )
+        if dense is not None:
+            self.struct_conn.execute(
+                "DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (dst_id,)
+            )
+            self.struct_conn.execute(
+                "INSERT INTO vec_dense(entity_id, entity_type, embedding) VALUES (?, 'code', ?)",
+                (dst_id, dense[0]),
+            )
+        return True
+
     def search_code_dense(
         self,
         query_embedding: list[float],
