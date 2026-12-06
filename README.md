@@ -86,7 +86,7 @@ Opções: `--agent codex|cursor|gemini|antigravity` (outro agente) ou `--agent n
 
 **Para atualizar, rode `cognoia init` de novo.** Num projeto já ativado ele mantém o `config.toml` e as memórias, muda só as opções que você passar, atualiza o índice, renova a skill e os hooks dos agentes já configurados e os git hooks. Se a forma de indexar mudou na versão nova do Cognoia, o índice é reconstruído sozinho, inclusive pelo `cognoia index` e pelos git hooks.
 
-Para o Claude Code, são criadas quatro coisas no projeto:
+Para o Claude Code, são criadas cinco coisas no projeto:
 
 | Arquivo | Para quê |
 |---|---|
@@ -94,6 +94,7 @@ Para o Claude Code, são criadas quatro coisas no projeto:
 | `.claude/settings.json` | hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` |
 | `.claude/skills/cognoia/SKILL.md` | o Memory Protocol: quando e como o Claude deve usar a memória |
 | bloco no `CLAUDE.md` | a regra do projeto "use o grafo antes de grep/sed", que o Claude lê em toda sessão (o resto do seu `CLAUDE.md` não é tocado) |
+| `.claude/commands/cg.md` | o comando `/cg <pergunta>`, que faz o Claude responder pelo grafo (se você já tiver um `cg.md` seu, ele não é tocado) |
 
 `.mcp.json` e `.claude/settings.json` contêm o caminho absoluto do projeto. Mantenha-os fora do Git, e rode o `setup` de novo se a pasta mudar de lugar.
 
@@ -108,7 +109,7 @@ Não é preciso iniciar nada manualmente: o Claude Code sobe o servidor MCP e ch
 **No chat**, o Cognoia mostra uma linha quando entra em ação:
 
 ```
-🧠 Cognoia ativo · branch main · 493 símbolos · 12 memórias · handoff da última sessão restaurado
+🧠 Cognoia ativo · branch main · 493 símbolos · 12 memórias · dica: /cg <pergunta> responde pelo grafo (~6x menos leitura)
 🧠 Cognoia: contexto do grafo injetado (~180 tokens)
 ```
 
@@ -129,13 +130,24 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 
 ### 5. No dia a dia
 
-Você não precisa chamar nada. O Claude segue a skill:
+**Para perguntas sobre o código, use `/cg`:**
 
-- **antes de explorar código**, consulta o grafo (`query_brain`, `inspect_context`, `trace_path`) em vez de sair lendo arquivos. Se ele explorar com `grep`/`sed`/`cat` antes disso, recebe um aviso (no máximo 2 por sessão). Para recusar a primeira tentativa, use `guard_mode = "deny_once"` no `.cognoia/config.toml` (ou `"off"` para desligar);
-- **ao resolver algo não óbvio** (decisão, bug, armadilha, regra de negócio), salva uma memória no formato What / Why / Where / Learned com `remember`;
-- **ao terminar um trabalho longo**, grava um handoff com `session_summary`, que a próxima sessão recebe automaticamente.
+```
+/cg em que momento ele decide consultar o RAG ou outras fontes?
+```
 
-Você também pode pedir diretamente, por exemplo: *"salve isso como memória"*, *"faça o handoff da sessão"*, *"o que o Cognoia sabe sobre auth?"*.
+O `/cg` faz o Claude responder pelo grafo: localiza com `query_brain`, pega as linhas exatas com `inspect_context` e lê só esse trecho. Medido no projeto `previdIA_MBA`, na mesma pergunta e com a mesma resposta: **~3.900 caracteres lidos com `/cg` contra ~23.900 sem** (cerca de 6 vezes menos). Escrever "com cognoia" na mensagem tem o mesmo efeito.
+
+Por que um comando: nos testes reais, o Claude só usou o grafo quando o pedido veio na mensagem. Aviso do hook, recusa do primeiro `grep` e a regra no `CLAUDE.md` foram ignorados (ver DECISIONS, ADR-030 a ADR-032). A regra e o aviso continuam ativos, porque não custam nada, mas o caminho garantido é o `/cg`. O início de cada sessão lembra disso: `🧠 Cognoia ativo · ... · dica: /cg <pergunta> responde pelo grafo`.
+
+O resto acontece sozinho:
+
+- **recall automático:** a cada mensagem, o Cognoia injeta até 3 itens relevantes (símbolos citados ou trechos que compartilham palavras com a pergunta) com arquivo e linhas; mensagens sem conteúdo ("ok", "sim") não recebem nada;
+- **guarda:** se o Claude explorar com `grep`/`sed`/`cat` antes de consultar o grafo, recebe um aviso (no máximo 2 por sessão). Para recusar a primeira tentativa, use `guard_mode = "deny_once"` no `.cognoia/config.toml` (ou `"off"` para desligar);
+- **memórias:** ao resolver algo não óbvio (decisão, bug, armadilha, regra de negócio), o Claude salva uma memória no formato What / Why / Where / Learned com `remember`;
+- **handoff:** ao terminar um trabalho longo, ele grava um handoff com `session_summary`, que a próxima sessão recebe automaticamente.
+
+Você também pode pedir diretamente: *"salve isso como memória"*, *"faça o handoff da sessão"*, *"o que o Cognoia sabe sobre auth?"*.
 
 ### Ativar a busca vetorial (opcional)
 
@@ -180,6 +192,7 @@ O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o 
 | hooks em `.claude/settings.json` | `setup claudecode` | não (contém caminho absoluto) |
 | `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | opcional |
 | bloco `COGNOIA` no `CLAUDE.md` | `setup claudecode` | sim (é regra do projeto, sem caminhos da máquina) |
+| `.claude/commands/cg.md` | `setup claudecode` | sim (comando do projeto, sem caminhos da máquina) |
 | blocos `COGNOIA HOOK` em `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | não (ficam fora do Git) |
 
 O `setup` **soma** seus hooks e seu servidor MCP aos que o projeto já tiver; nada seu é apagado.

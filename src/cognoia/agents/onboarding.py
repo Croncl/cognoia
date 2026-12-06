@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cognoia.agents.setup import SKILL_PATH, setup_agent
+from cognoia.agents.setup import setup_agent
 
 # Marker file that tells us an agent was configured by `cognoia setup <agent>`.
 AGENT_MARKERS = {
@@ -40,13 +40,6 @@ class Step:
 
 def configured_agents(root: Path) -> list[str]:
     return [agent for agent, marker in AGENT_MARKERS.items() if (root / marker).exists()]
-
-
-def skill_outdated(root: Path, agent: str) -> bool:
-    marker = root / AGENT_MARKERS[agent]
-    if not marker.exists():
-        return False
-    return SKILL_PATH.read_text(encoding="utf-8") not in marker.read_text(encoding="utf-8")
 
 
 def configure_agents(root: Path, wanted: str | None) -> tuple[list[str], list[str]]:
@@ -145,6 +138,10 @@ def checklist(
         steps.append(Step(True, f"Agent setup up to date: {', '.join(agents)} (skill, MCP server, hooks)."))
     else:
         steps.append(Step(False, "No agent configured. Run: cognoia setup claudecode"))
+    if "claudecode" in agents and (root / ".claude" / "commands" / "cg.md").exists():
+        steps.append(
+            Step(True, "Command /cg ready: '/cg <question>' makes Claude answer through the graph.")
+        )
     if git_hooks:
         steps.append(Step(True, "Git hooks installed: the index updates by itself after commits and checkouts."))
     elif git_hooks is False:

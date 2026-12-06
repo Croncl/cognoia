@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **63 testes passando** (dez/2026, após os ADRs 013–031).
+  - `uv run --offline pytest -q` → **64 testes passando** (dez/2026, após os ADRs 013–032).
 
 ---
 
@@ -266,8 +266,16 @@
 ### ADR-031 — Regra no `CLAUDE.md`: Usar o Grafo Antes de Explorar
 - **Contexto (quarta rodada no previdIA):** a mesma pergunta ("em que momento ele decide consultar o RAG ou outras fontes?") feita duas vezes na mesma sessão: sem pedido, 4 comandos `grep`/`sed` e ~23.900 caracteres lidos; com "com cognoia" na mensagem, `query_brain` + `inspect_context` e ~3.900 caracteres, **com a mesma resposta** (~84% menos leitura). Em todas as sessões, o agente só usou o grafo quando o usuário pediu explicitamente; avisos e recusa do hook foram ignorados (ADR-030).
 - **Decisão** ([src/cognoia/agents/setup.py](src/cognoia/agents/setup.py)): `setup claudecode` (e portanto `init`) grava no `CLAUDE.md` um bloco marcado (`<!-- COGNOIA START/END -->`) com a regra: carregar as tools via `ToolSearch`, perguntar ao grafo, ler só as linhas devolvidas. O `CLAUDE.md` é lido como regra do projeto em toda sessão — a versão permanente do pedido "com cognoia". O bloco é atualizado no lugar quando muda (também vale para `AGENTS.md`), nunca duplica, e o `uninstall` o remove deixando o resto do arquivo como estava.
-- **A medir:** uma sessão nova no previdIA, com a pergunta sem "com cognoia".
+- **Medido (quinta rodada):** o `CLAUDE.md` foi carregado como instrução e ainda assim o agente fez 0 chamadas ao Cognoia, tanto com esforço `low` quanto `medium` (~25 mil caracteres lidos na pergunta do RAG). A regra fica (custo zero), mas não basta.
 - **Verificação:** `test_claude_md_block_is_added_refreshed_and_removed_cleanly` em [tests/test_uninstall.py](tests/test_uninstall.py).
+
+### ADR-032 — Comando `/cg`: o Pedido Explícito como Caminho Garantido
+- **Contexto:** em cinco rodadas reais no previdIA, o agente só usou o grafo quando o usuário escreveu "com cognoia" na mensagem. Aviso do hook (ADR-030), recusa do primeiro `grep` (ADR-030) e regra no `CLAUDE.md` (ADR-031) foram ignorados, inclusive com esforço `medium`. Com o pedido explícito: ~3.900 caracteres lidos contra ~23.900, com a mesma resposta.
+- **Decisão** ([src/cognoia/agents/setup.py](src/cognoia/agents/setup.py)):
+  - `setup claudecode` (e `init`) cria `.claude/commands/cg.md`: `/cg <pergunta>` envia a pergunta com o fluxo do grafo (carregar as tools, `query_brain`, `inspect_context`, ler só as linhas devolvidas, citar arquivo:linha). Um `cg.md` do usuário (sem a marca `cognoia-command: cg`) nunca é sobrescrito nem removido; o `uninstall` remove só o do Cognoia.
+  - A mensagem visível do início de sessão lembra o atalho (`dica: /cg <pergunta> responde pelo grafo`); o Status do `init` confirma que o comando está pronto; o bloco do `CLAUDE.md` diz ao agente que `/cg` pede o fluxo pelo grafo.
+  - Regra no `CLAUDE.md`, recall e guarda continuam ativos: custam pouco e ajudam quando funcionam.
+- **Verificação:** `test_cg_command_is_created_respects_user_command_and_is_removed` em [tests/test_uninstall.py](tests/test_uninstall.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

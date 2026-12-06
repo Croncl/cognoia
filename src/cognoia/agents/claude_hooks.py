@@ -127,7 +127,7 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
         db.record_telemetry("session_start", tokens_delivered=tok, baseline_tokens=tok, tokens_saved_est=0)
     notice = (
         f"🧠 Cognoia ativo · branch {git_ctx.branch} · {s['nodes']} símbolos · "
-        f"{s['memories_active']} memórias"
+        f"{s['memories_active']} memórias · dica: /cg <pergunta> responde pelo grafo (~6x menos leitura)"
     )
     if s["memories_stale"] > 0:
         notice += f" · ⚠ {s['memories_stale']} para revisar"

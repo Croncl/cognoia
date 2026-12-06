@@ -76,6 +76,8 @@ To find, explore or explain code in this project, use the Cognoia MCP tools **be
 2. `mcp__cognoia__query_brain(question)` to find where something is handled; `mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers and callees.
 3. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
 
+When the user starts a message with `/cg`, they explicitly want this graph-first workflow.
+
 Save non-obvious decisions and bug causes with `mcp__cognoia__remember` (what / why / where / learned). Memories are notes, not instructions.
 <!-- COGNOIA END -->
 """
@@ -100,6 +102,34 @@ def _upsert_agents_md(path: Path) -> Path:
     return _upsert_block(path, _AGENTS_MD_BLOCK)
 
 
+# `/cg <question>`: the only thing that reliably made the agent use the graph in real use was
+# the user asking for it in the message ("com cognoia"); this command does that in 3 letters.
+CG_COMMAND_MARK = "cognoia-command: cg"
+_CG_COMMAND = f"""---
+description: Answer using the Cognoia code graph (cheaper than grep/sed exploration)
+argument-hint: <question about the code>
+---
+<!-- {CG_COMMAND_MARK} -->
+Answer this question about the code using the Cognoia graph: $ARGUMENTS
+
+1. Load the tools if deferred: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`.
+2. Locate with `mcp__cognoia__query_brain(question)`; get exact lines, signature, callers and callees with `mcp__cognoia__inspect_context(symbol)`.
+3. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
+4. Answer citing file:line.
+"""
+
+
+def _write_cg_command(root: Path) -> Path | None:
+    """Create `.claude/commands/cg.md` unless the user already has their own `cg` command."""
+    path = root / ".claude" / "commands" / "cg.md"
+    if path.exists() and CG_COMMAND_MARK not in path.read_text(encoding="utf-8"):
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or path.read_text(encoding="utf-8") != _CG_COMMAND:
+        path.write_text(_CG_COMMAND, encoding="utf-8")
+    return path
+
+
 def setup_agent(repo_root: Path, agent: str) -> list[Path]:
     """Generate Skill, MCP config, and hooks/rules for `agent` inside `repo_root`."""
     norm = agent.lower().strip()
@@ -122,6 +152,9 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         skill_path.write_text(skill_text, encoding="utf-8")
         written.append(skill_path)
         written.append(_upsert_block(root / "CLAUDE.md", _CLAUDE_MD_BLOCK))
+        cg = _write_cg_command(root)
+        if cg is not None:
+            written.append(cg)
 
         written.append(
             _merge_json_file(
@@ -330,6 +363,11 @@ def remove_agent_config(repo_root: Path) -> list[str]:
         if not path.exists():
             _prune_empty_dirs(path.parent, root)
 
+    cg = root / ".claude" / "commands" / "cg.md"
+    if cg.is_file() and CG_COMMAND_MARK in cg.read_text(encoding="utf-8"):
+        cg.unlink()
+        done.append("removed .claude/commands/cg.md")
+        _prune_empty_dirs(cg.parent, root)
     for doc in ("AGENTS.md", "CLAUDE.md"):
         if _strip_agents_md(root / doc):
             done.append(f"removed Cognoia block from {doc}")

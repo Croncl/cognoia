@@ -133,3 +133,26 @@ def test_claude_md_block_is_added_refreshed_and_removed_cleanly(tmp_path: Path) 
 
     assert runner.invoke(app, ["uninstall", "--yes", "--keep-data", *p]).exit_code == 0
     assert claude_md.read_text(encoding="utf-8") == user_text
+
+
+def test_cg_command_is_created_respects_user_command_and_is_removed(tmp_path: Path) -> None:
+    from cognoia.agents.claude_hooks import handle_session_start
+
+    _make_repo(tmp_path)
+    p = ["--path", str(tmp_path)]
+    assert runner.invoke(app, ["init", "--no-vec", *p]).exit_code == 0
+    cg = tmp_path / ".claude" / "commands" / "cg.md"
+    text = cg.read_text(encoding="utf-8")
+    assert "$ARGUMENTS" in text and "mcp__cognoia__query_brain" in text
+    assert "/cg" in handle_session_start(tmp_path)["notice"]
+
+    assert runner.invoke(app, ["uninstall", "--yes", "--keep-data", *p]).exit_code == 0
+    assert not cg.exists()
+
+    # a user's own /cg command is never overwritten nor removed
+    cg.parent.mkdir(parents=True, exist_ok=True)
+    cg.write_text("my own command: $ARGUMENTS\n", encoding="utf-8")
+    assert runner.invoke(app, ["setup", "claudecode", *p]).exit_code == 0
+    assert cg.read_text(encoding="utf-8") == "my own command: $ARGUMENTS\n"
+    assert runner.invoke(app, ["uninstall", "--yes", "--keep-data", *p]).exit_code == 0
+    assert cg.read_text(encoding="utf-8") == "my own command: $ARGUMENTS\n"
