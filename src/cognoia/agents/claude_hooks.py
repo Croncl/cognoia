@@ -84,6 +84,11 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
 
     lines = [
         f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}",
+        (
+            "To explore or explain code, ask the graph before grep/sed/cat: mcp__cognoia__query_brain "
+            "(where/how something works) and mcp__cognoia__inspect_context (symbol lines, callers), "
+            "then read only those lines. Load them with ToolSearch if deferred."
+        ),
     ]
     if s["memories_stale"] > 0:
         lines.append(
@@ -232,6 +237,26 @@ def handle_prompt_submit(
         }
 
 
+GRAPH_FIRST_ADVICE = (
+    "Cognoia: before reading code with grep/sed/cat, ask the graph. "
+    "`mcp__cognoia__inspect_context(target)` returns a symbol's signature, exact line range, "
+    "callers/callees and anchored memories; `mcp__cognoia__query_brain(question)` finds where "
+    "something is handled (semantic search). Then read only the returned lines. "
+    "If these tools are not loaded yet: ToolSearch "
+    "`select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`."
+)
+_EXPLORE_CMD = re.compile(
+    r"(^|[;&|(]\s*|\s)(grep|rg|ag|ack|git\s+grep|find|fd)\s"
+    r"|\bsed\s+-n\s"
+    r"|\b(cat|head|tail|less|nl)\s+[^|;&]*\.(py|js|ts|tsx|jsx|java|go|rs|rb|php|cs|kt|c|cc|cpp|h|hpp|sql|ipynb)\b"
+)
+
+
+def looks_like_code_exploration(command: str) -> bool:
+    """Shell commands that search or dump source code (what the graph answers cheaper)."""
+    return bool(_EXPLORE_CMD.search(command))
+
+
 def handle_pre_tool_use(
     repo_root: Path,
     tool_name: str,
@@ -245,13 +270,21 @@ def handle_pre_tool_use(
     if tool_name in ("Glob", "Grep") and not graph_queried:
         with CognoiaDB(root, enable_vec=False) as db:
             db.record_telemetry("hook_guard", guard_redirect=1)
-        return {
-            "decision": "advise",
-            "reason": (
-                "Cognoia: run `query_brain` or `inspect_context` before broad Glob/Grep "
-                "exploration to locate symbols, line ranges, and historical rules first."
-            ),
-        }
+        return {"decision": "advise", "reason": GRAPH_FIRST_ADVICE}
+
+    # Agents often explore with grep/sed/cat through the shell instead of the Grep tool,
+    # which bypassed the guard entirely (seen in real use). Advise at most twice a session
+    # so a legitimate shell workflow is not nagged on every command.
+    if tool_name == "Bash" and not graph_queried and looks_like_code_exploration(
+        str(tool_input.get("command") or "")
+    ):
+        advised = int(state.get("bash_advised", 0))
+        if advised < 2:
+            state["bash_advised"] = advised + 1
+            _save_session_state(root, state)
+            with CognoiaDB(root, enable_vec=False) as db:
+                db.record_telemetry("hook_guard", guard_redirect=1)
+            return {"decision": "advise", "reason": GRAPH_FIRST_ADVICE}
 
     if tool_name == "Read":
         has_line_bounds = (

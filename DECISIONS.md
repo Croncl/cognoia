@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **61 testes passando** (dez/2026, após os ADRs 013–029).
+  - `uv run --offline pytest -q` → **62 testes passando** (dez/2026, após os ADRs 013–030).
 
 ---
 
@@ -250,6 +250,14 @@
 - **Decisão** ([src/cognoia/ast_engine/indexer.py](src/cognoia/ast_engine/indexer.py), `CognoiaDB.copy_code_vectors`): para cada nó, se o mesmo arquivo (mesmo caminho e mesmo hash de conteúdo) já está indexado em outra branch, os vetores dense e sparse do nó correspondente são copiados; só os nós de arquivos diferentes passam pelo modelo. O isolamento por branch (ADR-015) se mantém: cada branch continua com suas próprias linhas, apenas copiadas. Vetores densos de dimensão diferente (configuração mudou) não são reaproveitados.
 - **Resultado:** uma branch criada a partir de outra já indexada fica pronta em segundos (proporcional ao que mudou); `cognoia index` mostra `vectors_reused=N`.
 - **Verificação:** [tests/test_branch_vector_reuse.py](tests/test_branch_vector_reuse.py) (conta os textos enviados ao modelo; falha com a reutilização desligada).
+
+### ADR-030 — Guarda Também para Exploração pelo Terminal; Tools Citadas pelo Nome
+- **Contexto (revisão de uso real no previdIA):** em 3 perguntas, o recall apontou os arquivos certos, mas o agente fez 0 chamadas às tools do Cognoia e leu o código com `grep`/`sed -n` pelo terminal (blocos de 80–100 linhas). O guarda só reagia às ferramentas Grep/Glob; a skill não carregou sem o usuário pedir; e as tools MCP ficam adiadas no Claude Code (precisam de `ToolSearch`), o que o agente não sabia.
+- **Decisão** ([src/cognoia/agents/claude_hooks.py](src/cognoia/agents/claude_hooks.py)):
+  - `PreToolUse` em `Bash` reconhece exploração de código (`grep`, `rg`, `git grep`, `find`, `sed -n`, `cat/head/tail` de arquivos-fonte) e, se o grafo ainda não foi consultado na sessão, sugere `mcp__cognoia__inspect_context`/`query_brain` com o comando `ToolSearch` para carregá-las. No máximo 2 avisos por sessão (não importuna trabalho legítimo no terminal); só sugere, nunca bloqueia.
+  - O contexto de `SessionStart` cita as tools pelo nome completo (~40 tokens).
+  - A descrição da skill diz explicitamente para usá-la ao encontrar, explorar ou explicar código.
+- **Verificação:** `test_guard_advises_on_shell_code_exploration_at_most_twice` em [tests/test_ranking.py](tests/test_ranking.py), com os comandos reais da sessão do previdIA. O aviso disparou ao vivo nesta própria sessão de desenvolvimento.
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

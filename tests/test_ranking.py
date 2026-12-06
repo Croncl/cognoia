@@ -91,3 +91,45 @@ def test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits(tmp_path: Pat
     assert named["inject"] and "charge_invoice" in named["text"]
     topical = handle_prompt_submit(tmp_path, "where do we round the invoice total when charging?")
     assert topical["inject"] and "charge_invoice" in topical["text"] and "fit" not in topical["text"]
+
+
+def test_guard_advises_on_shell_code_exploration_at_most_twice(tmp_path: Path) -> None:
+    from cognoia.agents.claude_hooks import (
+        handle_pre_tool_use,
+        handle_session_start,
+        looks_like_code_exploration,
+    )
+    from cognoia.agents.mcp_server import CognoiaToolService
+
+    # commands an agent really ran on previdIA_MBA, and ordinary shell work
+    explore = [
+        'cd repo; grep -n "^def " src/previdia/chunking.py; sed -n 1,40p src/previdia/chunking.py',
+        "sed -n 621,641p src/previdia/chunking.py",
+        "ls src/previdia app; grep -n 'def ' src/previdia/ferramentas.py | head -50",
+        "cat app/servico.py",
+        "rg consultar_normas",
+    ]
+    ordinary = ["git status --short", "uv run pytest -q", "docker ps", "ls -la", "cat README.md", "pip check"]
+    assert all(looks_like_code_exploration(c) for c in explore)
+    assert not any(looks_like_code_exploration(c) for c in ordinary)
+
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    (tmp_path / "app.py").write_text("def compute(x):\n    return x\n", encoding="utf-8")
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    sig = pygit2.Signature("T", "t@example.com")
+    repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
+    assert runner.invoke(app, ["init", "--no-vec", "--agent", "none", "--path", str(tmp_path)]).exit_code == 0
+    start = handle_session_start(tmp_path)
+    assert "mcp__cognoia__inspect_context" in start["text"]
+
+    bash = lambda cmd: handle_pre_tool_use(tmp_path, "Bash", {"command": cmd})
+    assert bash("git status")["decision"] == "allow"
+    first, second, third = (bash("grep -rn compute app.py") for _ in range(3))
+    assert first["decision"] == second["decision"] == "advise" and third["decision"] == "allow"
+    assert "mcp__cognoia__inspect_context" in first["reason"] and "ToolSearch" in first["reason"]
+
+    handle_session_start(tmp_path)  # new session: counter resets
+    CognoiaToolService(tmp_path).query_brain("compute")  # graph consulted: no more advice
+    assert bash("grep -rn compute app.py")["decision"] == "allow"
