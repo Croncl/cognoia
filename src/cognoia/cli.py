@@ -47,6 +47,12 @@ from cognoia.memory_engine.protocol import (
     suggest_topic_key,
 )
 from cognoia.memory_engine.retriever import HybridRetriever
+from cognoia.memory_engine.safety import (
+    SecretDetectedError,
+    find_secrets,
+    load_trust,
+    split_by_trust,
+)
 from cognoia.storage.db import CognoiaDB
 from cognoia.storage.health import run_health_check
 from cognoia.storage.sync_jsonl import (
@@ -284,19 +290,23 @@ def remember(
     ]
 
     with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
-        mem_id = store_memory(
-            db,
-            kind=kind,
-            title=title,
-            body=body,
-            branch=git_ctx.branch,
-            commit_sha=git_ctx.head_sha,
-            scope=scope,
-            targets=links,
-            supersedes_id=supersedes,
-            embedder=embedder,
-            topic_key=topic,
-        )
+        try:
+            mem_id = store_memory(
+                db,
+                kind=kind,
+                title=title,
+                body=body,
+                branch=git_ctx.branch,
+                commit_sha=git_ctx.head_sha,
+                scope=scope,
+                targets=links,
+                supersedes_id=supersedes,
+                embedder=embedder,
+                topic_key=topic,
+            )
+        except SecretDetectedError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from None
         stored = db.get_memory(mem_id)
     console.print(
         f"[green]Stored memory[/green] id=[bold]{mem_id}[/bold] scope={scope} targets={len(links)}"
@@ -623,6 +633,7 @@ def sync_import(
         console.print(
             f"[green]Chunks:[/green] imported {c['imported']}, updated {c['updated']}, "
             f"skipped {c['skipped']}"
+            + (f", [red]blocked {c['blocked']} containing secrets[/red]" if c["blocked"] else "")
         )
     in_path = file or memories_jsonl_path(root)
     if file is None and not in_path.exists():
@@ -630,7 +641,12 @@ def sync_import(
     with CognoiaDB(root, enable_vec=False) as db:
         imported, skipped = import_memories(db, in_path)
     console.print(
-        f"[green]Imported {imported}[/green], skipped {skipped} existing memories from {in_path}"
+        f"[green]Imported {imported}[/green], skipped {skipped} existing or secret-bearing memories "
+        f"from {in_path}"
+    )
+    console.print(
+        "[yellow]Imported memories stay unverified (not injected into agents) until you "
+        "review them: cognoia memory review[/yellow]"
     )
 
 
@@ -801,14 +817,70 @@ def memory_handoff(
                 console.print(f"[bold]{last.title}[/bold] (v{last.version}, {last.created_at[:16]})")
                 console.print(last.body)
             return
-        mem_id = store_session_summary(
-            db,
-            branch=git_ctx.branch,
-            goal=goal,
-            discoveries=discovery,
-            completed=done,
-            next_steps=next_step,
-            files=file,
-            commit_sha=git_ctx.head_sha,
-        )
+        try:
+            mem_id = store_session_summary(
+                db,
+                branch=git_ctx.branch,
+                goal=goal,
+                discoveries=discovery,
+                completed=done,
+                next_steps=next_step,
+                files=file,
+                commit_sha=git_ctx.head_sha,
+            )
+        except SecretDetectedError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from None
     console.print(f"[green]Stored session handoff[/green] id={mem_id}")
+
+
+@memory_app.command("review")
+def memory_review(
+    path: RepoPathOption = Path("."),
+) -> None:
+    """List memories not verified on this machine (imported, pulled, or edited elsewhere)."""
+    root = _resolve_root(path)
+    with CognoiaDB(root, enable_vec=False) as db:
+        live = db.list_memories(statuses=["active", "stale", "needs_review"])
+        _, unverified = split_by_trust(db, live)
+    if not unverified:
+        console.print("[green]All memories are verified on this machine.[/green]")
+        return
+    console.print(
+        f"[yellow]{len(unverified)} unverified memories.[/yellow] They are not given to agents "
+        "until you approve them. Read each one: approve only what you would accept as a note "
+        "from a colleague, and never anything that tells the agent to run commands."
+    )
+    for m in unverified:
+        secrets = find_secrets(m.title, m.body)
+        console.rule(f"[bold]{m.id}[/bold] · {m.kind} · {m.branch} · {m.created_at[:16]}")
+        console.print(f"[bold]{m.title}[/bold]")
+        console.print(m.body, markup=False, highlight=False)
+        if secrets:
+            console.print(f"[red]Looks like it contains a secret: {', '.join(secrets)}[/red]")
+    console.print("\nApprove with: [bold]cognoia memory verify <id> [<id> ...][/bold] (or --all)")
+
+
+@memory_app.command("verify")
+def memory_verify(
+    ids: Annotated[list[str] | None, typer.Argument(help="Memory IDs to approve.")] = None,
+    all_: Annotated[bool, typer.Option("--all", help="Approve every unverified memory.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Approve memories so agents may receive them. Only a person should run this."""
+    root = _resolve_root(path)
+    with CognoiaDB(root, enable_vec=False) as db:
+        live = db.list_memories(statuses=["active", "stale", "needs_review"])
+        _, unverified = split_by_trust(db, live)
+        chosen = unverified if all_ else [m for m in unverified if m.id in set(ids or [])]
+        missing = set(ids or []) - {m.id for m in unverified}
+        blocked = [m for m in chosen if find_secrets(m.title, m.body)]
+        chosen = [m for m in chosen if m not in blocked]
+        store = load_trust(db)
+        store.trust(chosen)
+        store.save()
+    for m in blocked:
+        console.print(f"[red]Not approved {m.id}: it looks like it contains a secret.[/red]")
+    for mid in sorted(missing):
+        console.print(f"[dim]{mid}: not found among unverified memories.[/dim]")
+    console.print(f"[green]Verified {len(chosen)} memories.[/green]")

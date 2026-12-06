@@ -31,6 +31,7 @@ from cognoia.memory_engine.protocol import (
     suggest_topic_key,
 )
 from cognoia.memory_engine.retriever import HybridRetriever
+from cognoia.memory_engine.safety import WITHHELD, SecretDetectedError, load_trust
 from cognoia.storage.db import CognoiaDB
 from cognoia.storage.health import run_health_check
 
@@ -147,18 +148,21 @@ class CognoiaToolService:
             staleness_alerts: list[dict[str, Any]] = []
             seen_mems: set[str] = set()
             lookup_ids = [n["id"] for n in nodes] + [f"{git_ctx.branch}:{primary['file_path']}::<file>"]
+            trust = load_trust(db)
             for tid in dict.fromkeys(lookup_ids):
                 for m in db.get_memories_for_target(tid):
                     if m["id"] in seen_mems:
                         continue
                     seen_mems.add(m["id"])
+                    verified = trust.is_trusted(m)
                     entry = {
                         "id": m["id"],
                         "kind": m["kind"],
                         "title": m["title"],
-                        "body": m["body"],
+                        "body": m["body"] if verified else WITHHELD,
                         "status": m["status"],
                         "relation": m["relation"],
+                        "verified": verified,
                     }
                     if m["status"] == "active":
                         active_memories.append(entry)
@@ -216,6 +220,13 @@ class CognoiaToolService:
                 scope=scope,
                 limit=limit,
             )
+            trust = load_trust(db)
+            unverified_ids = {
+                h.entity_id
+                for h in res.hits
+                if h.entity_type == "memory"
+                and not ((m := db.get_memory(h.entity_id)) is not None and trust.is_trusted(m))
+            }
             result = {
                 "confidence": res.confidence,
                 "branch": git_ctx.branch,
@@ -224,7 +235,8 @@ class CognoiaToolService:
                         "entity_type": h.entity_type,
                         "entity_id": h.entity_id,
                         "title": h.title,
-                        "summary": h.summary,
+                        "summary": WITHHELD if h.entity_id in unverified_ids else h.summary,
+                        **({"verified": False} if h.entity_id in unverified_ids else {}),
                         "file_path": h.file_path,
                         "start_line": h.start_line,
                         "end_line": h.end_line,
@@ -398,19 +410,22 @@ class CognoiaToolService:
             if scope == "module":
                 files = db.get_files_map(git_ctx.branch)
                 known |= {t for t in (targets or []) if t in files}
-            mem_id = store_memory(
-                db,
-                kind=kind,
-                title=title,
-                body=body,
-                branch=git_ctx.branch,
-                commit_sha=git_ctx.head_sha,
-                scope=scope,
-                targets=links,
-                supersedes_id=supersedes_id,
-                embedder=self.embedder,
-                topic_key=topic_key,
-            )
+            try:
+                mem_id = store_memory(
+                    db,
+                    kind=kind,
+                    title=title,
+                    body=body,
+                    branch=git_ctx.branch,
+                    commit_sha=git_ctx.head_sha,
+                    scope=scope,
+                    targets=links,
+                    supersedes_id=supersedes_id,
+                    embedder=self.embedder,
+                    topic_key=topic_key,
+                )
+            except SecretDetectedError as exc:
+                return {"error": str(exc), "secret_types": exc.kinds}
             stored = db.get_memory(mem_id)
             result: dict[str, Any] = {
                 "memory_id": mem_id,
@@ -449,17 +464,20 @@ class CognoiaToolService:
         """Store the end-of-session handoff; it replaces the previous one for this branch."""
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
-            mem_id = store_session_summary(
-                db,
-                branch=git_ctx.branch,
-                goal=goal,
-                discoveries=discoveries,
-                completed=completed,
-                next_steps=next_steps,
-                files=files,
-                commit_sha=git_ctx.head_sha,
-                embedder=self.embedder,
-            )
+            try:
+                mem_id = store_session_summary(
+                    db,
+                    branch=git_ctx.branch,
+                    goal=goal,
+                    discoveries=discoveries,
+                    completed=completed,
+                    next_steps=next_steps,
+                    files=files,
+                    commit_sha=git_ctx.head_sha,
+                    embedder=self.embedder,
+                )
+            except SecretDetectedError as exc:
+                return {"error": str(exc), "secret_types": exc.kinds}
             stored = db.get_memory(mem_id)
         return {
             "memory_id": mem_id,
@@ -505,6 +523,7 @@ class CognoiaToolService:
                 }
             if action == "history":
                 chain = get_history(db, memory_id)
+                trust = load_trust(db)
                 return {
                     "action": "history",
                     "memory_id": memory_id,
@@ -514,7 +533,7 @@ class CognoiaToolService:
                             "version": m.version,
                             "status": m.status,
                             "title": m.title,
-                            "body": m.body,
+                            "body": m.body if trust.is_trusted(m) else WITHHELD,
                             "topic_key": m.topic_key,
                             "commit_sha": m.commit_sha,
                             "created_at": m.created_at,

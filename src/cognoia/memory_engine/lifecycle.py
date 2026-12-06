@@ -9,6 +9,7 @@ from cognoia.memory_engine.protocol import (
     normalize_topic_key,
     session_topic_key,
 )
+from cognoia.memory_engine.safety import ensure_no_secrets, trust_new_memory
 from cognoia.storage.db import CognoiaDB, MemoryRecord, utc_now_iso
 
 
@@ -31,6 +32,7 @@ def store_memory(
     A `topic_key` is normalized and, when a live memory already owns it, the new memory
     supersedes that one (see `CognoiaDB.create_memory`).
     """
+    ensure_no_secrets(title, body)
     if topic_key:
         topic_key = normalize_topic_key(topic_key) or None
     mem_id = db.create_memory(
@@ -48,6 +50,7 @@ def store_memory(
         vecs = embedder.encode_memories([f"{title}\n{body}"])
         if vecs:
             db.upsert_memory_dense(mem_id, vecs[0])
+    trust_new_memory(db, mem_id)
     return mem_id
 
 

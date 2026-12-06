@@ -802,6 +802,22 @@ class CognoiaDB:
         )
         self.mem_conn.commit()
 
+    def replace_memory_text(self, memory_id: str, title: str, body: str) -> None:
+        """Rewrite a memory's text in place (used only to redact leaked secrets)."""
+        self.mem_conn.execute(
+            "UPDATE memories SET title = ?, body = ? WHERE id = ?", (title, body, memory_id)
+        )
+        self.mem_conn.commit()
+        hit = self.struct_conn.execute(
+            "SELECT 1 FROM search_fts WHERE entity_type = 'memory' AND entity_id = ?", (memory_id,)
+        ).fetchone()
+        if hit:
+            self.struct_conn.execute(
+                "UPDATE search_fts SET title = ?, content = ? WHERE entity_type = 'memory' AND entity_id = ?",
+                (title, body, memory_id),
+            )
+            self.struct_conn.commit()
+
     def mark_memories_for_node(self, node_id: str, new_status: str) -> list[str]:
         """Update non-global active/needs_review memories anchored to `node_id`."""
         if new_status not in {"stale", "needs_review"}:

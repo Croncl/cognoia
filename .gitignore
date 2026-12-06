@@ -21,3 +21,6 @@ build/
 .claude/settings.json
 .claude/settings.local.json
 .cognoia/session_state.json
+
+# Cognoia local files (rebuildable cache, local trust store)
+.cognoia/trust.json

@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cognoia.memory_engine.safety import find_secrets
 from cognoia.storage.db import CognoiaDB
 
 _MUTABLE_FIELDS = ("status", "revalidated_at", "topic_key")
@@ -76,8 +77,13 @@ def _apply_record(db: CognoiaDB, rec: dict[str, Any]) -> str:
 def _import_records(db: CognoiaDB, records: list[dict[str, Any]]) -> dict[str, int]:
     # ULID order guarantees `supersedes_id` parents are inserted before children.
     records.sort(key=lambda r: r["id"])
-    counts = {"imported": 0, "updated": 0, "skipped": 0}
+    counts = {"imported": 0, "updated": 0, "skipped": 0, "blocked": 0}
     for rec in records:
+        # Imported memories come from outside: never let a secret in. They also stay
+        # unverified (not added to the local trust store) until a person approves them.
+        if find_secrets(rec.get("title"), rec.get("body")):
+            counts["blocked"] += 1
+            continue
         counts[_apply_record(db, rec)] += 1
     return counts
 
@@ -107,7 +113,7 @@ def import_memories(db: CognoiaDB, input_path: Path) -> tuple[int, int]:
         json.loads(line) for line in input_path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
     counts = _import_records(db, records)
-    return (counts["imported"] + counts["updated"], counts["skipped"])
+    return (counts["imported"] + counts["updated"], counts["skipped"] + counts["blocked"])
 
 
 # ---------------------------------------------------------------------------

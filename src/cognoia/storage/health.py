@@ -190,6 +190,53 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
                 )
             )
 
+        # 4c. Secrets: every version counts, superseded ones stay in the (shared) memory.db
+        from cognoia.memory_engine.safety import find_secrets, redact_secrets, split_by_trust
+
+        all_memories = db.list_memories()
+        leaking = [m for m in all_memories if find_secrets(m.title, m.body)]
+        if leaking and fix:
+            for m in leaking:
+                db.replace_memory_text(m.id, redact_secrets(m.title), redact_secrets(m.body))
+            checks.append(
+                _check(
+                    "memory:secrets",
+                    "warn",
+                    f"redacted secrets in {len(leaking)} memories; rotate those credentials "
+                    "(older copies of memory.db remain in Git history)",
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "memory:secrets",
+                    "error" if leaking else "ok",
+                    (
+                        f"{len(leaking)} memories look like they contain secrets: "
+                        + ", ".join(m.id for m in leaking[:5])
+                        if leaking
+                        else "no secrets found in any memory version"
+                    ),
+                    **({"fix": "cognoia doctor --health --fix (redacts), then rotate the secret"} if leaking else {}),
+                )
+            )
+
+        # 4d. Unverified memories (imported, pulled or edited outside this machine)
+        live = [m for m in all_memories if m.status in ("active", "stale", "needs_review")]
+        _, unverified = split_by_trust(db, live)
+        checks.append(
+            _check(
+                "memory:unverified",
+                "warn" if unverified else "ok",
+                (
+                    f"{len(unverified)} memories not verified on this machine (not given to agents)"
+                    if unverified
+                    else "all live memories verified on this machine"
+                ),
+                **({"fix": "cognoia memory review"} if unverified else {}),
+            )
+        )
+
         # 5. Memory anchors (orphans, other-branch anchors)
         node_ids = {r[0] for r in db.struct_conn.execute("SELECT id FROM code_nodes")}
         file_paths = {r[0] for r in db.struct_conn.execute("SELECT path FROM files WHERE branch = ?", (branch,))}

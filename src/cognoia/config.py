@@ -134,7 +134,14 @@ def load_ignore_spec(repo_root: Path, cfg: CognoiaConfig | None = None) -> paths
     return pathspec.PathSpec.from_lines("gitignore", lines)
 
 
-GITIGNORE_COMMENT = "# Cognoia rebuildable structural cache"
+GITIGNORE_COMMENT = "# Cognoia local files (rebuildable cache, local trust store)"
+_LEGACY_GITIGNORE_COMMENT = "# Cognoia rebuildable structural cache"
+GITIGNORE_ENTRIES = (
+    ".cognoia/structure.db",
+    ".cognoia/structure.db-wal",
+    ".cognoia/structure.db-shm",
+    ".cognoia/trust.json",
+)
 
 
 def remove_gitignore_entries(repo_root: Path) -> bool:
@@ -143,7 +150,12 @@ def remove_gitignore_entries(repo_root: Path) -> bool:
     if not gitignore.is_file():
         return False
     lines = gitignore.read_text(encoding="utf-8", errors="ignore").splitlines()
-    kept = [ln for ln in lines if not ln.strip().startswith(".cognoia/") and ln.strip() != GITIGNORE_COMMENT]
+    kept = [
+        ln
+        for ln in lines
+        if not ln.strip().startswith(".cognoia/")
+        and ln.strip() not in (GITIGNORE_COMMENT, _LEGACY_GITIGNORE_COMMENT)
+    ]
     if kept == lines:
         return False
     while kept and not kept[-1].strip():
@@ -156,28 +168,19 @@ def remove_gitignore_entries(repo_root: Path) -> bool:
 
 
 def ensure_gitignore_entries(repo_root: Path) -> None:
-    """Ensure `.cognoia/structure.db*` is ignored in `.gitignore`."""
+    """Ensure the local-only files under `.cognoia/` are ignored by Git.
+
+    Missing lines are appended individually, so projects initialized by older versions
+    also receive new entries (e.g. the local trust store).
+    """
     gitignore = repo_root / ".gitignore"
-    marker = ".cognoia/structure.db"
-    if gitignore.exists():
-        content = gitignore.read_text(encoding="utf-8", errors="ignore")
-        if marker in content:
-            return
-        prefix = "" if content.endswith("\n") or content == "" else "\n"
-        gitignore.write_text(
-            content
-            + prefix
-            + "\n# Cognoia rebuildable structural cache\n"
-            + ".cognoia/structure.db\n"
-            + ".cognoia/structure.db-wal\n"
-            + ".cognoia/structure.db-shm\n",
-            encoding="utf-8",
-        )
-    else:
-        gitignore.write_text(
-            "# Cognoia rebuildable structural cache\n"
-            ".cognoia/structure.db\n"
-            ".cognoia/structure.db-wal\n"
-            ".cognoia/structure.db-shm\n",
-            encoding="utf-8",
-        )
+    content = gitignore.read_text(encoding="utf-8", errors="ignore") if gitignore.exists() else ""
+    present = {ln.strip() for ln in content.splitlines()}
+    missing = [e for e in GITIGNORE_ENTRIES if e not in present]
+    if not missing:
+        return
+    has_comment = GITIGNORE_COMMENT in present or _LEGACY_GITIGNORE_COMMENT in present
+    block = ([] if has_comment else [GITIGNORE_COMMENT]) + missing
+    prefix = "" if not content or content.endswith("\n") else "\n"
+    sep = "\n" if content.strip() and not has_comment else ""
+    gitignore.write_text(content + prefix + sep + "\n".join(block) + "\n", encoding="utf-8")
