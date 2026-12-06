@@ -125,18 +125,15 @@ def checklist(
             Step(False, f"Add to .gitignore (they hold this machine's paths): {', '.join(leaking)}")
         )
     if "claudecode" in agents:
-        if mcp_approved(root):
-            steps.append(Step(True, "Claude Code MCP server 'cognoia' approved for this project."))
-        else:
-            steps.append(
-                Step(
-                    False,
-                    "Approve the MCP server once: open a NEW Claude Code session in this folder and accept "
-                    "'cognoia' (or run `claude` here). Check with /mcp.",
-                )
-            )
+        # The VS Code/VSCodium extension loads project MCP servers without a stored approval;
+        # the terminal CLI may ask once. Either way, only a new session picks up changes.
         steps.append(
-            Step(False, "If a Claude Code session was already open here, start a new one so it loads this version.")
+            Step(
+                False,
+                "Open a NEW Claude Code session in this folder (in VS Code/VSCodium: close and reopen, "
+                "or Developer: Reload Window) and check with /mcp that 'cognoia' is connected"
+                + ("." if mcp_approved(root) else "; if it asks to approve 'cognoia', accept."),
+            )
         )
     if unverified:
         steps.append(

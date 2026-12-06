@@ -222,7 +222,7 @@
   - `init` indexa, configura o agente (`--agent`, padrão `claudecode`; `none` pula) e instala os git hooks (`--no-git-hooks` pula).
   - Repetir o `init` atualiza: mantém config e memórias, renova skill/hooks de **todos os agentes já configurados** e os git hooks.
   - **Versão do formato do índice** (`INDEX_FORMAT_VERSION`, tabela `meta` do `structure.db`): um índice feito com outra versão é reconstruído sozinho por `init`, `index` e git hooks; grafos de outras branches feitos com a regra antiga são descartados (cache).
-  - Termina com um **Status**: ✓ pronto / ! ação do usuário com o comando exato — aprovação do MCP (lida de `.claude/settings.local.json` e `~/.claude.json`), abrir nova sessão, arquivos com caminho absoluto fora do `.gitignore` (`git check-ignore`), memórias não verificadas, como ligar a busca vetorial com estimativa de tempo.
+  - Termina com um **Status**: ✓ pronto / ! ação do usuário com o comando exato — abrir nova sessão e conferir com `/mcp` (no teste real, a extensão do VSCodium conectou o servidor do projeto só reabrindo o editor, sem aprovação gravada; o pedido de aprovação aparece apenas quando não há aprovação registrada em `.claude/settings.local.json`/`~/.claude.json`), arquivos com caminho absoluto fora do `.gitignore` (`git check-ignore`), memórias não verificadas, como ligar a busca vetorial com estimativa de tempo.
   - O que exige uma pessoa continua com a pessoa: aprovar o MCP e verificar memórias nunca são feitos automaticamente (ADR-020).
 - **Verificação:** [tests/test_init_onboarding.py](tests/test_init_onboarding.py).
 

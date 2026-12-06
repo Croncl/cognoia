@@ -76,8 +76,7 @@ Status
  ✓ Agent setup up to date: claudecode (skill, MCP server, hooks).
  ✓ Git hooks installed: the index updates by itself after commits and checkouts.
  ! Add to .gitignore (they hold this machine's paths): .mcp.json, .claude/settings.json
- ! Approve the MCP server once: open a NEW Claude Code session in this folder and accept 'cognoia' ...
- ! If a Claude Code session was already open here, start a new one so it loads this version.
+ ! Open a NEW Claude Code session in this folder (in VS Code/VSCodium: close and reopen ...) and check with /mcp ...
  ✓ Light mode (text search). For semantic search: cognoia init --mode standard ...
 ```
 
