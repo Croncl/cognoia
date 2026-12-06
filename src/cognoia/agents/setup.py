@@ -11,19 +11,9 @@ HOOK_COMMAND_PREFIX = "cognoia hook "
 AGENTS_MD_START = "<!-- COGNOIA START -->"
 AGENTS_MD_END = "<!-- COGNOIA END -->"
 
-_SKILL_FALLBACK = """---
-name: cognoia
-description: Use Cognoia structural code graph and versioned episodic memory before exploring files.
----
-
-1. Before Glob/Grep/Read: call `query_brain` or `inspect_context`.
-2. Read only the `start_line`/`end_line` slice returned by the graph.
-3. Load `memory_ops(action="history")` only on demand.
-4. Save knowledge with `remember` using the Memory Protocol: what / why / where / learned, plus a `topic_key` (`area/subject`; ask `memory_ops(action="suggest_topic")` when unsure).
-5. Resolve overlaps with `memory_ops(action="compare")` then `action="judge"`; resolve `stale` alerts with `action="confirm"`.
-6. Before finishing long work, call `session_summary(goal, discoveries, completed, next_steps, files)`.
-7. Call `graph_overview(mode="diagnostics")` for cycles/coupling and `mode="health"` when Cognoia itself looks wrong.
-"""
+# Canonical Memory Protocol skill, shipped inside the package so installs from
+# PyPI/Git get the full text (not only editable installs).
+SKILL_PATH = Path(__file__).with_name("SKILL.md")
 
 _AGENTS_MD_BLOCK = """
 <!-- COGNOIA START -->
@@ -40,10 +30,7 @@ _AGENTS_MD_BLOCK = """
 
 
 def _read_skill_text() -> str:
-    repo_skill = Path(__file__).resolve().parents[3] / "skill" / "SKILL.md"
-    if repo_skill.is_file():
-        return repo_skill.read_text(encoding="utf-8")
-    return _SKILL_FALLBACK
+    return SKILL_PATH.read_text(encoding="utf-8")
 
 
 def _merge_json_file(path: Path, updater: Any) -> Path:

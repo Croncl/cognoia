@@ -198,7 +198,7 @@ Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir so
 | **Where** | onde no código (arquivos, símbolos) |
 | **Learned** | a lição reutilizável |
 
-O contrato completo de uso (quando salvar, como nomear tópicos, quando fazer handoff) está em [skill/SKILL.md](skill/SKILL.md), instalado nos agentes por `cognoia setup`.
+O contrato completo de uso (quando salvar, como nomear tópicos, quando fazer handoff) está em [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md), instalado nos agentes por `cognoia setup`.
 
 ### Tópicos (`topic_key`)
 

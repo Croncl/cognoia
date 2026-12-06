@@ -100,3 +100,13 @@ def test_uninstall_on_clean_project_is_a_noop(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     assert "Nothing to remove" in res.output
     assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "app.py"]
+
+
+def test_setup_writes_the_full_packaged_skill(tmp_path: Path) -> None:
+    from cognoia.agents.setup import SKILL_PATH
+
+    _make_repo(tmp_path)
+    assert runner.invoke(app, ["setup", "claudecode", "--path", str(tmp_path)]).exit_code == 0
+    written = (tmp_path / ".claude" / "skills" / "cognoia" / "SKILL.md").read_text(encoding="utf-8")
+    assert written == SKILL_PATH.read_text(encoding="utf-8")
+    assert "Memory Protocol" in written and "session_summary" in written
