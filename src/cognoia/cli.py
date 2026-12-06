@@ -20,6 +20,7 @@ from cognoia.ast_engine.indexer import index_repository
 from cognoia.config import (
     CognoiaConfig,
     cognoia_dir,
+    config_path,
     ensure_gitignore_entries,
     load_config,
     memories_jsonl_path,
@@ -86,29 +87,61 @@ def init(
         bool, typer.Option("--no-vec", help="Use FTS5-only light mode without vector extensions.")
     ] = False,
     mode: Annotated[
-        str, typer.Option("--mode", help="Operating mode: standard | light | team.")
-    ] = "standard",
+        str | None,
+        typer.Option("--mode", help="Operating mode: standard | light | team (default: standard)."),
+    ] = None,
     dim: Annotated[
-        int, typer.Option("--dim", help="Dense embedding dimension (1024 default for BGE-M3).")
-    ] = 1024,
+        int | None,
+        typer.Option("--dim", help="Dense embedding dimension (default: 1024 for BGE-M3)."),
+    ] = None,
 ) -> None:
-    """Initialize `.cognoia/` databases, config, and index the repository."""
+    """Initialize `.cognoia/` databases, config, and index the repository.
+
+    On an already initialized project it keeps `.cognoia/config.toml` (changing only the
+    options you pass), keeps all memories, and just updates the index.
+    """
     root = _resolve_root(path)
-    effective_mode = "light" if no_vec else mode
-    cfg = CognoiaConfig(
-        mode=effective_mode,
-        embedding_dim=dim,
-        use_vec=not no_vec and effective_mode != "light",
-    )
+    already = config_path(root).exists()
+    cfg = load_config(root) if already else CognoiaConfig()
+    before = (cfg.mode, cfg.use_vec, cfg.embedding_dim)
+
+    if no_vec:
+        cfg.mode, cfg.use_vec = "light", False
+    elif mode is not None:
+        cfg.mode, cfg.use_vec = mode, mode != "light"
+    if dim is not None:
+        cfg.embedding_dim = dim
+
+    changed = [
+        f"{name}: {old} -> {new}"
+        for name, old, new in zip(
+            ("mode", "use_vec", "embedding_dim"),
+            before,
+            (cfg.mode, cfg.use_vec, cfg.embedding_dim),
+            strict=True,
+        )
+        if old != new
+    ]
     save_config(root, cfg)
     ensure_gitignore_entries(root)
 
-    summary = index_repository(root, full=True, enable_vec=cfg.vec_enabled, cfg=cfg)
-    console.print(
-        f"[green]Initialized Cognoia[/green] on branch [bold]{summary.branch}[/bold] "
-        f"(mode={cfg.mode}, files={summary.files_indexed}, "
-        f"nodes={summary.nodes_total}, edges={summary.edges_total})."
+    # A full rebuild is only needed on first run or when the vector setup changed.
+    full = not already or bool(changed)
+    summary = index_repository(root, full=full, enable_vec=cfg.vec_enabled, cfg=cfg)
+    stats = (
+        f"branch [bold]{summary.branch}[/bold] (mode={cfg.mode}, files={summary.files_indexed}, "
+        f"nodes={summary.nodes_total}, edges={summary.edges_total})"
     )
+    if not already:
+        console.print(f"[green]Initialized Cognoia[/green] on {stats}.")
+        return
+    console.print("[yellow]Cognoia is already initialized in this project.[/yellow]")
+    console.print(
+        "  Config kept"
+        + (f", changed: {'; '.join(changed)}" if changed else " unchanged")
+        + "; memories kept."
+    )
+    console.print(f"[green]Index updated[/green] ({'full rebuild' if full else 'incremental'}) on {stats}.")
 
 
 @app.command()

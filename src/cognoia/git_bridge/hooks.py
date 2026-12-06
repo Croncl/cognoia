@@ -30,11 +30,22 @@ def _hook_snippet(hook_name: str) -> str:
             "fi"
         )
     # Runs detached so git never waits on indexing (embedding can load a ~2 GB model).
+    # A lock directory keeps a single indexer per repo: a hook that finds it busy exits,
+    # and the running indexer loops until HEAD stops moving, so no commit is skipped.
+    # A lock older than 2 hours is treated as left over from a killed run.
     return (
         f"{START_MARKER}\n"
         "if command -v cognoia >/dev/null 2>&1; then\n"
         "(\n"
-        "  cognoia index --diff >/dev/null 2>&1 || true"
+        '  lock="$(git rev-parse --git-dir)/cognoia-index.lock"\n'
+        '  find "$lock" -maxdepth 0 -mmin +120 -exec rmdir {} \\; 2>/dev/null\n'
+        '  mkdir "$lock" 2>/dev/null || exit 0\n'
+        "  trap 'rmdir \"$lock\"' EXIT\n"
+        "  while :; do\n"
+        '    head="$(git rev-parse HEAD 2>/dev/null)"\n'
+        "    cognoia index --diff >/dev/null 2>&1 || true\n"
+        '    [ "$(git rev-parse HEAD 2>/dev/null)" = "$head" ] && break\n'
+        "  done"
         f"{extra}\n"
         ") >/dev/null 2>&1 &\n"
         "fi\n"

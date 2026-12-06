@@ -53,6 +53,8 @@ cognoia setup claudecode       # instala MCP, hooks e skill para o Claude Code
 cognoia hooks git install      # opcional: reindexa sozinho a cada commit/checkout
 ```
 
+Rodar esses comandos de novo é seguro. Num projeto já ativado, o `init` avisa que o Cognoia já existe, **mantém o `config.toml` e as memórias**, muda só as opções que você passar (por exemplo `--no-vec`) e atualiza o índice. O `setup` e o `hooks git install` não duplicam nada.
+
 O `setup claudecode` cria três coisas no projeto:
 
 | Arquivo | Para quê |
