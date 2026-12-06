@@ -78,6 +78,8 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
         if handoff is not None and not load_trust(db).is_trusted(handoff):
             handoff = None
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
+        delivered = [m.id for m in globals_active] if 0 < len(globals_active) < 5 else []
+        db.record_memory_events(delivered + ([handoff.id] if handoff else []), "surfaced", "session_start")
 
     lines = [
         f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}",
@@ -161,6 +163,9 @@ def handle_prompt_submit(
         if not hits:
             return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0}
 
+        db.record_memory_events(
+            [h.entity_id for h in hits[:3] if h.entity_type == "memory"], "surfaced", "prompt_recall"
+        )
         lines = ["[Cognoia Recall]"]
         for hit in hits[:3]:
             loc = f" ({hit.file_path}:{hit.start_line}-{hit.end_line})" if hit.file_path else ""

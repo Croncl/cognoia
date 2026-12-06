@@ -87,3 +87,12 @@ CREATE INDEX IF NOT EXISTS idx_nodes_name
 CREATE INDEX IF NOT EXISTS idx_edges_src ON code_edges(src_id);
 CREATE INDEX IF NOT EXISTS idx_edges_dst ON code_edges(dst_id);
 CREATE INDEX IF NOT EXISTS idx_telemetry_event_type ON telemetry_events(event_type);
+
+-- Uso de memórias pelo agente (local, fora do Git): base para medir importância no futuro
+CREATE TABLE IF NOT EXISTS memory_events (
+    memory_id   TEXT NOT NULL,
+    event       TEXT NOT NULL,   -- 'surfaced' | 'confirmed' | 'superseded' | 'judged_<verdict>' | 'verified'
+    source      TEXT NOT NULL,   -- 'session_start' | 'prompt_recall' | 'query_brain' | 'inspect_context' | 'memory_ops' | 'cli'
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_memory ON memory_events(memory_id, event);

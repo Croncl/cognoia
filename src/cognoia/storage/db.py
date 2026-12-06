@@ -1082,6 +1082,34 @@ class CognoiaDB:
         slice_text = "\n".join(lines[lo:hi])
         return max(1, (len(slice_text) + 3) // 4) if slice_text else 0
 
+    def record_memory_events(self, memory_ids: Any, event: str, source: str) -> None:
+        """Log that memories were surfaced to the agent or explicitly judged (local only)."""
+        ids = [m for m in dict.fromkeys(memory_ids) if m]
+        if not ids:
+            return
+        now = utc_now_iso()
+        self.struct_conn.executemany(
+            "INSERT INTO memory_events(memory_id, event, source, created_at) VALUES (?, ?, ?, ?)",
+            [(mid, event, source, now) for mid in ids],
+        )
+        self.struct_conn.commit()
+
+    def memory_usage(self) -> dict[str, dict[str, Any]]:
+        """Per memory: times surfaced, last surfaced, and counts of explicit feedback events."""
+        usage: dict[str, dict[str, Any]] = {}
+        for r in self.struct_conn.execute(
+            """
+            SELECT memory_id, event, COUNT(*) AS n, MAX(created_at) AS last_at
+            FROM memory_events GROUP BY memory_id, event
+            """
+        ):
+            u = usage.setdefault(r["memory_id"], {"surfaced": 0, "last_surfaced": None, "feedback": {}})
+            if r["event"] == "surfaced":
+                u["surfaced"], u["last_surfaced"] = r["n"], r["last_at"]
+            else:
+                u["feedback"][r["event"]] = r["n"]
+        return usage
+
     def record_telemetry(
         self,
         event_type: str,

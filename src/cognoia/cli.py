@@ -900,6 +900,40 @@ def memory_handoff(
     console.print(f"[green]Stored session handoff[/green] id={mem_id}")
 
 
+@memory_app.command("usage")
+def memory_usage(
+    as_json: Annotated[bool, typer.Option("--json", help="Print machine-readable usage.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """How often each live memory reached the agent, plus explicit feedback (local data)."""
+    root = _resolve_root(path)
+    with CognoiaDB(root, enable_vec=False) as db:
+        live = db.list_memories(statuses=["active", "stale", "needs_review"])
+        usage = db.memory_usage()
+    rows = []
+    for m in live:
+        u = usage.get(m.id, {"surfaced": 0, "last_surfaced": None, "feedback": {}})
+        rows.append({"id": m.id, "kind": m.kind, "title": m.title, "topic_key": m.topic_key, **u})
+    rows.sort(key=lambda r: (-r["surfaced"], r["title"]))
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    tbl = Table(title="Memory usage on this machine (since usage logging started)")
+    for col in ("Memory", "Kind", "Surfaced", "Last surfaced", "Feedback"):
+        tbl.add_column(col)
+    for r in rows:
+        fb = ", ".join(f"{k} {v}" for k, v in sorted(r["feedback"].items())) or "-"
+        last = (r["last_surfaced"] or "never")[:16].replace("T", " ")
+        tbl.add_row(r["title"][:60], r["kind"], str(r["surfaced"]), last, fb)
+    console.print(tbl)
+    never = sum(1 for r in rows if not r["surfaced"])
+    if never:
+        console.print(
+            f"[dim]{never} memories never reached the agent yet. Usage data will guide a future "
+            "importance/archiving step; nothing is archived automatically.[/dim]"
+        )
+
+
 @memory_app.command("review")
 def memory_review(
     path: RepoPathOption = Path("."),
@@ -945,6 +979,7 @@ def memory_verify(
         store = load_trust(db)
         store.trust(chosen)
         store.save()
+        db.record_memory_events([m.id for m in chosen], "verified", "cli")
     for m in blocked:
         console.print(f"[red]Not approved {m.id}: it looks like it contains a secret.[/red]")
     for mid in sorted(missing):

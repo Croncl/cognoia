@@ -169,6 +169,11 @@ class CognoiaToolService:
                     else:
                         staleness_alerts.append(entry)
 
+            db.record_memory_events(
+                [e["id"] for e in active_memories + staleness_alerts if e["verified"]],
+                "surfaced",
+                "inspect_context",
+            )
             result = {
                 "found": True,
                 "branch": git_ctx.branch,
@@ -227,6 +232,11 @@ class CognoiaToolService:
                 if h.entity_type == "memory"
                 and not ((m := db.get_memory(h.entity_id)) is not None and trust.is_trusted(m))
             }
+            db.record_memory_events(
+                [h.entity_id for h in res.hits if h.entity_type == "memory" and h.entity_id not in unverified_ids],
+                "surfaced",
+                "query_brain",
+            )
             result = {
                 "confidence": res.confidence,
                 "branch": git_ctx.branch,
@@ -514,6 +524,12 @@ class CognoiaToolService:
                 return {"error": f"action `{action}` needs `other_id`."}
             if action == "compare":
                 return {"action": "compare", **compare_memories(db, memory_id, other_id or "")}
+            if action in ("confirm", "supersede") and memory_id:
+                event = "confirmed" if action == "confirm" else "superseded"
+                db.record_memory_events([memory_id], event, "memory_ops")
+            if action == "judge" and verdict and memory_id:
+                db.record_memory_events([other_id or ""], f"judged_{verdict}", "memory_ops")
+                db.record_memory_events([memory_id], "judge_winner", "memory_ops")
             if action == "judge":
                 if not verdict:
                     return {"error": "judge needs `verdict`: supersedes|duplicate|related|unrelated."}
