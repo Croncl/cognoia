@@ -33,12 +33,23 @@ Extras opcionais definidos em `pyproject.toml`: `vec`, `watch`, `docs`, `sql`, `
 
 ### 1. Instalar o comando `cognoia` (uma vez por máquina)
 
-O Claude Code executa o comando `cognoia` do PATH, então ele precisa estar instalado globalmente:
+O Claude Code executa o comando `cognoia` do PATH, então ele precisa estar instalado globalmente.
+
+**Para usar** (direto do GitHub, sem clonar):
+
+```bash
+uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
+# com busca vetorial (BGE-M3): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
+cognoia --help                                  # confirma que está no PATH
+```
+
+Para atualizar depois: `uv tool upgrade cognoia`.
+
+**Para desenvolver** (a partir de um clone):
 
 ```bash
 cd /caminho/do/cognoia
-uv tool install --force -e ".[mcp,viewer,vec]"   # sem busca vetorial: ".[mcp,viewer]"
-cognoia --help                                  # confirma que está no PATH
+uv tool install --force -e ".[mcp,viewer,vec]"
 ```
 
 O `-e` (editável) faz o comando usar o código desta pasta, então alterações no código valem na hora. **Se você mover ou renomear a pasta, rode o `uv tool install` de novo.**
