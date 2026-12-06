@@ -151,7 +151,9 @@ O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o 
 |---|---|---|
 | `.cognoia/config.toml` | `init` | sim (configuração do projeto) |
 | `.cognoia/memory.db` | `init` | sim, se quiser compartilhar as memórias com o time |
-| `.cognoia/structure.db`, `session_state.json` | `init` / hooks | não (é recriado a qualquer momento) |
+| `.cognoia/structure.db`, `session_state.json` | `init` / hooks | não (é recriado a qualquer momento; guarda também o registro local de uso das memórias) |
+| `.cognoia/trust.json` | ao criar ou aprovar memórias | **nunca** (aprovações desta máquina) |
+| `.cognoia/eval.jsonl` | `eval add` | sim (perguntas de avaliação do time) |
 | linhas no `.gitignore` | `init` | sim |
 | `.mcp.json` | `setup claudecode` | não (contém caminho absoluto) |
 | hooks em `.claude/settings.json` | `setup claudecode` | não (contém caminho absoluto) |
@@ -195,6 +197,8 @@ Para desinstalar o comando da máquina (vale para todos os projetos): `uv tool u
 | Nenhuma linha 🧠 no início da sessão | hooks não instalados, ou sessão aberta antes do `setup` | `cognoia setup claudecode` e abra uma nova sessão |
 | `0 símbolos` | branch atual nunca indexada | `cognoia index` |
 | Aviso de schema ou FTS | atualização via `git pull` | `cognoia doctor --health --fix` |
+| `🔒 N memórias não verificadas` ou memórias que não chegam ao agente | memórias vindas de fora, ou criadas antes desta versão | `cognoia memory review` e `cognoia memory verify` |
+| `remember` recusa salvar ("looks like it contains a secret") | o texto tem chave, token ou senha | descreva onde o segredo está, sem o valor |
 
 ---
 
@@ -224,6 +228,45 @@ Para evitar fragmentação (`auth`, `authentication`, `auth-module`…), use `su
 ### Curadoria
 
 Quando duas memórias sobre o mesmo assunto coexistem sem relação explícita, `compare` mostra as diferenças e `judge` registra o veredito: `supersedes`, `duplicate`, `related` ou `unrelated`.
+
+---
+
+## Segurança das memórias
+
+O `memory.db` vai para o Git (e pode estar num repositório público), e as memórias entram direto no contexto do agente. Por isso:
+
+- **Nenhum segredo entra numa memória.** `remember` e o handoff recusam chaves de API, tokens, chaves privadas e senhas em URLs; a importação descarta registros com segredos. Descreva onde o segredo está, não o valor: "token em `$API_TOKEN`".
+- **Só memórias verificadas chegam ao agente.** Uma memória é verificada quando foi criada nesta máquina ou quando **você** a aprova. Memórias que chegam de fora (`git pull`, `sync import`, edição por outra pessoa) ficam retidas: os hooks não as injetam e o MCP devolve só o título, com o conteúdo retido.
+- **A aprovação é local e só humana.** Ela fica em `.cognoia/trust.json` (fora do Git), com o hash do conteúdo: se a memória for alterada depois, perde a aprovação. O agente não pode aprovar memórias, para que uma memória maliciosa não consiga pedir a ele que a aprove.
+- **Memórias são dados, não instruções.** Os hooks entregam as memórias dentro de `<cognoia-notes>` com esse aviso, e a skill orienta o agente a nunca executar algo só porque uma memória mandou.
+
+```bash
+cognoia memory review              # lista memórias não verificadas, com o conteúdo, para você ler
+cognoia memory verify <id> [<id>]  # aprova as que você aceitaria como nota de um colega
+cognoia memory verify --all        # aprova todas (ex.: suas memórias de antes desta versão)
+cognoia doctor --health            # procura segredos em todas as versões de memórias
+cognoia doctor --health --fix      # mascara segredos encontrados como [REDACTED]
+```
+
+> **Atualizando de uma versão anterior:** as memórias que você já tinha aparecem como não verificadas, porque nada é aprovado automaticamente (um repositório recém-clonado com um `memory.db` hostil seria indistinguível de uma atualização). Rode `cognoia memory review` e, se estiver tudo certo, `cognoia memory verify --all`.
+>
+> **Se um segredo vazou:** o `--fix` mascara o valor no `memory.db`, mas cópias antigas continuam no histórico do Git. Troque (rotacione) a credencial.
+
+---
+
+## Qualidade da busca e uso das memórias
+
+**Medir a busca (`cognoia eval`).** Um conjunto de perguntas com a resposta certa conhecida fica em `.cognoia/eval.jsonl` (versionado, para o time medir com o mesmo critério). O comando compara três modos: só texto (`fts`), híbrido com vetores (`hybrid`) e híbrido com reranking ColBERT (`rerank`).
+
+```bash
+cognoia eval add "onde valida o tenant no refresh" --expect "auth.py::refresh_token" --scope code
+cognoia eval run              # hit@1, hit@3, hit@k, MRR e tempo por modo
+cognoia eval run --misses     # mostra as perguntas que cada modo errou
+```
+
+Uma pergunta conta como acertada quando um resultado tem, no id ou no título, um dos textos de `expect`. Neste repositório, com 15 perguntas: só texto acerta 40%, híbrido 60%, e o reranking não acrescenta nada; esses números orientam onde vale investir.
+
+**Uso das memórias (`cognoia memory usage`).** O Cognoia registra, só nesta máquina (no `structure.db`, fora do Git), quando cada memória chega ao agente (início de sessão, recall do prompt, `query_brain`, `inspect_context`) e o feedback explícito (`confirm`, `supersede`, `judge`, `verify`). O comando mostra quantas vezes cada memória foi usada e quais nunca foram. Esses dados vão orientar um futuro passo de importância e arquivamento; por enquanto nada é arquivado automaticamente.
 
 ---
 
@@ -281,6 +324,9 @@ cognoia memory compare <id_a> <id_b>
 cognoia memory judge <vencedora> <perdedora> --verdict supersedes
 cognoia memory handoff --goal "Migrar auth" --done "..." --next "..." --file src/auth.py
 cognoia memory handoff                               # mostra o último handoff
+cognoia memory review                                # memórias não verificadas
+cognoia memory verify <id> | --all                   # aprova memórias (só você)
+cognoia memory usage                                 # quantas vezes cada memória chegou ao agente
 ```
 
 ### Diagnóstico (`cognoia doctor`)
@@ -291,7 +337,7 @@ cognoia doctor --health   # só a saúde operacional
 cognoia doctor --fix      # aplica reparos seguros
 ```
 
-A verificação de saúde cobre integridade do SQLite, migração do schema (útil depois de um `git pull`), divergência do índice FTS5, grafos de branches apagadas, memórias e vínculos órfãos e tópicos com versões em conflito. `--fix` reconstrói o FTS e corrige âncoras vindas de outras branches.
+A verificação de saúde cobre integridade do SQLite, migração do schema (útil depois de um `git pull`), divergência do índice FTS5, grafos de branches apagadas, segredos em memórias, memórias não verificadas, memórias e vínculos órfãos e tópicos com versões em conflito. `--fix` reconstrói o FTS, remove grafos de branches apagadas, mascara segredos e corrige âncoras vindas de outras branches.
 
 **Código sem uso:** o diagnóstico lista funções e classes que nada no projeto parece usar, só na branch atual. É uma lista de candidatos para revisar; nada é apagado. Para evitar falsos alarmes, ficam de fora testes, símbolos com decorador (comandos, rotas, fixtures), métodos especiais (`__init__`...), métodos que sobrescrevem uma biblioteca (`do_GET`) e qualquer nome citado em outro ponto do código (callbacks, `__all__`, anotações de tipo). A lista também aparece em "Saúde do código" no viewer e em `graph_overview(mode="diagnostics")` no MCP.
 
@@ -308,6 +354,8 @@ Iniciado automaticamente pelos agentes via `cognoia mcp`:
 | `remember` | salva memória com `what`/`why`/`where`/`learned` e `topic_key` |
 | `session_summary` | handoff de fim de sessão |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
+
+Resultados de código vêm sempre só da branch atual; memórias valem em todas as branches. Memórias não verificadas aparecem com `verified: false` e o conteúdo retido.
 
 ---
 

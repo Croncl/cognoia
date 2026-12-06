@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -v` → **12/12 testes passando** em 2.01s.
+  - `uv run --offline pytest -q` → **48 testes passando** (dez/2026, após os ADRs 013–023).
 
 ---
 
@@ -145,11 +145,82 @@
   - **Zero overhead nos agentes:** nenhuma informação de telemetria é retornada nos payloads MCP; a visualização é exclusivamente local para humanos via `cognoia stats [--json]` ([src/cognoia/cli.py](src/cognoia/cli.py)) e `/api/graph` no viewer ([src/cognoia/viewer/server.py](src/cognoia/viewer/server.py)).
 - **Verificação:** coberto por [tests/test_telemetry.py](tests/test_telemetry.py).
 
+### ADR-013 — Memory Protocol, Tópicos, Handoff de Sessão, Curadoria e Doctor Operacional (conceitos do Engram)
+- **Contexto:** Memórias sem formato viravam diário ("tentei refatorar auth"); sessões longas perdiam o fio após timeout ou compactação; assuntos recorrentes geravam memórias contraditórias; problemas no SQLite eram silenciosos.
+- **Decisão:**
+  - Corpo canônico **What / Why / Where / Learned** ([src/cognoia/memory_engine/protocol.py](src/cognoia/memory_engine/protocol.py)); `remember` aceita os quatro campos e avisa lacunas.
+  - **`topic_key`** (`area/assunto`) agrupa um assunto: salvar com a mesma chave substitui a versão anterior (`topic_key` agrupa, `supersedes_id` versiona). `suggest_topic` evita fragmentação; `compare`/`judge` resolvem sobreposições (`supersedes`, `duplicate`, `related`, `unrelated`).
+  - **`session_summary`** grava o handoff (objetivo, descobertas, concluído, próximos passos, arquivos); o hook `SessionStart` o reinjeta, inclusive após compactação (`source = "compact"`).
+  - **`cognoia doctor --health [--fix]`** ([src/cognoia/storage/health.py](src/cognoia/storage/health.py)): integridade, schema, divergência do FTS5, órfãos, conflitos de tópico.
+  - Sync em **chunks gzip append-only** (`sync export --format chunks`) para equipes sem conflito de merge. MCP passa a ter 7 tools (substitui as 6 do ADR-008).
+- **Verificação:** [tests/test_memory_protocol.py](tests/test_memory_protocol.py).
+
+### ADR-014 — Renomeio SynGraph → Cognoia e Skill Empacotada
+- **Decisão:** pacote, CLI, pasta de dados (`.cognoia/`), servidor MCP, hooks e skill renomeados de uma vez; `.syngraph/` legado continua sendo lido como fallback ([src/cognoia/config.py](src/cognoia/config.py)). A skill do Memory Protocol passa a viver **dentro do pacote** ([src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md)): antes ela era lida relativa ao repositório e instalações fora de modo editável recebiam uma versão reserva de 12 linhas.
+- **Consequência:** mover a pasta exige refazer `.venv`, `uv tool install -e` e `cognoia setup` (caminhos absolutos).
+- **Verificação:** `test_setup_writes_the_full_packaged_skill` em [tests/test_uninstall.py](tests/test_uninstall.py); instalação a partir do GitHub em ambiente limpo.
+
+### ADR-015 — Isolamento por Branch e Limpeza de Branches Apagadas
+- **Contexto:** a busca híbrida (FTS5, sparse, dense) devolvia nós de qualquer branch; na `master` surgiam nós `main:` de arquivos apagados, que levariam o agente a editar com base em código fora do disco.
+- **Decisão:** todo resultado de código é restrito à branch atual (prefixo `branch:` do id, pools de candidatos ampliados para compensar o filtro); memórias continuam valendo em todas as branches. `cognoia index` remove o grafo de branches inexistentes **localmente e em todos os remotos** (só `structure.db`); `doctor` reporta `index:stale_branches`. Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md) §5.1.
+- **Verificação:** [tests/test_branch_isolation.py](tests/test_branch_isolation.py), confirmado falhando quando o filtro é removido.
+
+### ADR-016 — Comandos Idempotentes, Remoção Limpa e Git Hooks sem Bloqueio
+- **Decisão:**
+  - `init` em projeto já inicializado mantém `config.toml` e memórias, aplica só flags explícitas e indexa de forma incremental (reconstrução completa só se a configuração de vetores mudar).
+  - `setup` **soma** seus hooks/MCP aos do usuário (antes substituía eventos inteiros do `.claude/settings.json`).
+  - `cognoia uninstall` faz backup das memórias e remove apenas o que o Cognoia criou, para os 5 agentes.
+  - Git hooks indexam **em segundo plano** com lock único por repositório (`.git/cognoia-index.lock`, mkdir portátil, laço até o HEAD estabilizar, lock abandonado expira em 2 h). Indexações concorrentes disputando o SQLite explicavam um `index --full` de 5 h com 1h46 de CPU.
+- **Verificação:** [tests/test_uninstall.py](tests/test_uninstall.py), [tests/test_reinit_and_hook_lock.py](tests/test_reinit_and_hook_lock.py) (executa o script real do hook).
+
+### ADR-017 — Checkpoint do WAL do `memory.db` após Escritas
+- **Contexto:** o `memory.db` é versionado, mas memórias novas ficavam no `memory.db-wal` (ignorado pelo Git): com o servidor MCP e os hooks mantendo conexões, o SQLite nunca fazia o checkpoint automático, e os commits levavam memórias desatualizadas.
+- **Decisão:** `CognoiaDB.close()` executa `PRAGMA wal_checkpoint(PASSIVE)` quando houve escrita em memórias ([src/cognoia/storage/db.py](src/cognoia/storage/db.py)); não bloqueia leitores.
+- **Verificação:** [tests/test_memory_db_checkpoint.py](tests/test_memory_db_checkpoint.py), falha sem a correção.
+
+### ADR-018 — Viewer Encerra ao Fechar a Aba (heartbeat)
+- **Decisão:** cada aba envia `/api/ping` a cada 3 s e `/api/bye` (`sendBeacon`) ao fechar; o servidor encerra 30 s após a última aba sumir (recarregar não derruba), 90 s se a aba morrer sem aviso (abas ocultas são limitadas a ~1 ping/min pelo navegador), 10 min se nenhuma aba abrir. `--keep-alive` desativa. Python padrão + JS, sem dependência de sistema operacional.
+- **Verificação:** [tests/test_viewer_autostop.py](tests/test_viewer_autostop.py) e teste manual com Chromium real (encerrou 31 s após fechar; reabrir em 10 s manteve o servidor).
+
+### ADR-019 — Funções e Classes sem Uso (candidatos conservadores)
+- **Contexto:** um protótipo baseado só em grau de entrada zero apontou 95 candidatos neste repositório, quase todos falsos (testes, comandos com decorador, dunders, callbacks, JS, overrides de biblioteca).
+- **Decisão:** `find_unused_symbols` ([src/cognoia/ast_engine/graph_ops.py](src/cognoia/ast_engine/graph_ops.py)) exclui testes, símbolos decorados, dunders, métodos de classes que herdam de base externa e qualquer nome citado no código fora da própria definição. Só analisa a branch atual (lê os arquivos do disco). Lista de candidatos no `doctor`, viewer e `graph_overview(mode="diagnostics")`; nada é apagado. Na dúvida, considera usado.
+- **Verificação:** [tests/test_unused_symbols.py](tests/test_unused_symbols.py) (3 mortos entre 7 vivos enganosos → exatamente os 3).
+
+### ADR-020 — Segurança das Memórias: Segredos, Confiança Local e Memórias como Dados
+- **Contexto:** o `memory.db` é versionado (este repositório é público) e as memórias entram direto no contexto do agente: um segredo salvo vaza, e uma memória maliciosa vinda de PR/import funcionaria como instrução (prompt injection).
+- **Decisão** ([src/cognoia/memory_engine/safety.py](src/cognoia/memory_engine/safety.py)):
+  - **Segredos:** padrões para chaves privadas, AWS, GitHub, Slack, `sk-…`, Google, JWT, senha em URL e atribuição de credencial com valor de alta entropia. `remember`/handoff recusam; importação descarta; `doctor` varre **todas as versões** (substituídas continuam no arquivo) e `--fix` mascara como `[REDACTED]`. Textos comuns de código (`refresh_token(user)`, `os.environ[...]`, `$API_TOKEN`) não disparam.
+  - **Confiança local, nunca no arquivo compartilhado:** `.cognoia/trust.json` (gitignored) guarda id → hash do conteúdo das memórias criadas nesta máquina ou aprovadas por uma pessoa (`cognoia memory verify`). Guardar a marca no `memory.db` permitiria a quem o altera marcar a própria memória. Edição posterior invalida a aprovação. **Nada é aprovado automaticamente**, nem na primeira execução: um clone recém-feito com `memory.db` hostil é indistinguível de uma atualização (usuários existentes rodam `verify --all` uma vez).
+  - **Só humanos aprovam:** o agente não tem como aprovar memórias (senão uma memória poderia pedir a própria aprovação).
+  - **Retenção:** hooks não injetam memórias não verificadas e avisam a contagem; o MCP devolve título + `verified: false` e retém o conteúdo.
+  - **Memórias como dados:** injeções dos hooks vão dentro de `<cognoia-notes>` com aviso explícito (tag de fechamento neutralizada no conteúdo); a skill proíbe agir só porque uma memória mandou.
+- **Verificação:** [tests/test_memory_safety.py](tests/test_memory_safety.py) (7 testes; falham quando a verificação de confiança é desligada).
+
+### ADR-021 — Medição da Recuperação (`cognoia eval`)
+- **Contexto:** sem medir, não há como saber se vetores, reranking ou futuras mudanças ajudam.
+- **Decisão:** conjunto de perguntas com respostas conhecidas em `.cognoia/eval.jsonl` (**versionado**: o time mede com o mesmo critério); acerto quando um resultado contém, no id ou título, um texto de `expect` (robusto a branch e linhas). Métricas hit@1/3/k, MRR e latência para `fts`, `hybrid` e `rerank`; modos vetoriais são pulados, nunca simulados, sem embedder ([src/cognoia/memory_engine/evaluation.py](src/cognoia/memory_engine/evaluation.py)).
+- **Primeiro resultado (15 perguntas, este repositório, CPU):** `fts` 40% hit@6 · `hybrid` 60% · `rerank` 60% (sem ganho). Quase todos os erros do `fts` são perguntas em português sobre código em inglês; 6 perguntas ainda falham em todos os modos — próximo alvo de melhoria. Reranking adicional não se justifica hoje.
+- **Verificação:** [tests/test_evaluation.py](tests/test_evaluation.py).
+
+### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
+- **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.
+- **Não feito, de propósito:** inferir se o agente "ignorou" ou "contradisse" uma memória — sinal ruidoso; os sinais explícitos bastam. Apagar `structure.db` zera o histórico de uso (aceito: é dado auxiliar).
+- **Verificação:** [tests/test_memory_usage.py](tests/test_memory_usage.py).
+
+### ADR-023 — Importância e Esquecimento: Adiado com Critérios
+- **Decisão:** não pontuar nem arquivar memórias por enquanto. Com ~7 memórias ativas o ganho em tokens é desprezível, e arquivar o que é pouco recuperado pode esconder justamente restrições críticas que aparecem raramente (ex.: regra de segurança).
+- **Retomar quando:** houver centenas de memórias ativas **e** algumas semanas de dados do ADR-022, **e** o `cognoia eval` mostrar perda de precisão por excesso de candidatos.
+- **Quando implementado:** pontuar por uso (ADR-022), recência e feedback explícito; **arquivar, nunca apagar**; manter `constraint` e memórias `global` fora do arquivamento; medir antes/depois com `cognoia eval`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).
-2. **Integração MCP & Hooks ao vivo:** rodar `cognoia setup claudecode` (ou `gemini`/`cursor`) em um projeto de teste e verificar logs de `SessionStart`, `UserPromptSubmit`, `PreToolUse` e chamadas reais às 6 tools via `cognoia mcp` (incluindo `graph_overview(mode="diagnostics")`).
+2. **Integração MCP & Hooks ao vivo:** rodar `cognoia setup claudecode` (ou `gemini`/`cursor`) em um projeto de teste e verificar logs de `SessionStart`, `UserPromptSubmit`, `PreToolUse` e chamadas reais às 7 tools via `cognoia mcp` (incluindo `graph_overview(mode="diagnostics")`). *Feito no Claude Code (Linux, dez/2026).*
 3. **Visualizador no navegador:** executar `cognoia view` em um repositório indexado com memórias versionadas e inspecionar visualmente os filtros Estrutura / Memórias / Histórico e o painel de Diagnostics.
 4. **Git hooks reais:** executar `cognoia hooks git install`, realizar commits/checkouts e confirmar atualização incremental automática de `structure.db` e detecção de `stale` / `needs_review`.
+5. **Windows e macOS:** rodar a suíte e os git hooks (script bash executado pelo Git for Windows) fora do Linux; atenção a caminhos com espaços ou acentos.
+6. **Fluxo de equipe com memórias:** clonar o repositório em outra máquina, confirmar que as memórias chegam como não verificadas, revisar com `cognoia memory review` e aprovar com `verify`.
+7. **Conjunto de avaliação:** ampliar `.cognoia/eval.jsonl` com perguntas reais do dia a dia e acompanhar `cognoia eval run` a cada mudança na busca.

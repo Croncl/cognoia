@@ -35,7 +35,7 @@ A especificação inicial completa (`primeiro.md`) foi removida por estar supera
 | Dois storages (`graph.json` + SQLite) | Dois SQLites especializados (`structure.db` + `memory.db`) com `ATTACH DATABASE` para queries cruzadas | Zero duplicação de nós; leitura pontual sem carregar JSON em RAM |
 | Dois grafos desconexos | Grafo heterogêneo único: nós de código ligados a nós de memória por `ABOUT`, `FIXED_IN`, `CONSTRAINS`, `OBSERVED_IN` | Uma query devolve impacto estrutural e armadilhas históricas juntas |
 | Dois conjuntos de hooks duplicados | Dispatcher único com orçamento de tokens por turno e gating rígido | Elimina injeção duplicada; latência pré-ação reduzida |
-| ~15 tools MCP competindo no prompt | 6 tools consolidadas com schemas simples gerados por `fastmcp` | Centenas de tokens de definição de schema economizados por turno |
+| ~15 tools MCP competindo no prompt | 7 tools consolidadas com schemas simples gerados por `fastmcp` | Centenas de tokens de definição de schema economizados por turno |
 | Dois visualizadores | Um viewer local com filtro por camada: Estrutura, Memórias, Histórico | Interface única de inspeção e auditoria |
 
 ---
@@ -113,12 +113,38 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 
 ## 7. Ferramentas MCP e Política de Hooks
 
-6 tools consolidadas via `fastmcp`:
+7 tools consolidadas via `fastmcp`:
 1. `inspect_context(target, depth=1)`
 2. `query_brain(question, scope="all", limit=6)`
 3. `trace_path(src, dst)`
-4. `graph_overview(mode)`
-5. `remember(kind, title, body, targets=[], scope="symbol", supersedes_id=None)`
-6. `memory_ops(action, memory_id, reason=None)`
+4. `graph_overview(mode)` — `stats` | `hubs` | `clusters` | `diagnostics` (inclui código sem uso) | `health`
+5. `remember(kind, title, what, why, where, learned, targets, topic_key, scope, supersedes_id, body)`
+6. `session_summary(goal, discoveries, completed, next_steps, files)`
+7. `memory_ops(action, ...)` — `history` | `confirm` | `supersede` | `topics` | `suggest_topic` | `compare` | `judge`
 
-Hooks unificados: `SessionStart` (~200 tokens), `UserPromptSubmit` (<30ms FTS5+sparse, até ~300 tokens em `STRONG`), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`).
+Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (<30ms FTS5+sparse, até ~300 tokens em `STRONG`), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`).
+
+---
+
+## 8. Segurança das Memórias
+
+O `memory.db` é versionado e pode ser público; as memórias entram direto no contexto do agente. Três defesas ([src/cognoia/memory_engine/safety.py](src/cognoia/memory_engine/safety.py), ADR-020):
+
+1. **Sem segredos:** gravação e importação recusam chaves, tokens, chaves privadas e credenciais; `doctor` varre todas as versões e `--fix` mascara.
+2. **Confiança local e humana:** só memórias criadas nesta máquina ou aprovadas por uma pessoa (`cognoia memory verify`) chegam ao agente. A aprovação vive em `.cognoia/trust.json` (fora do Git) com hash do conteúdo, nunca no arquivo compartilhado, e o agente não consegue aprovar. Nada é aprovado automaticamente.
+3. **Memórias como dados:** hooks injetam dentro de `<cognoia-notes>` com aviso explícito; MCP retém o conteúdo de memórias não verificadas (`verified: false`); a skill proíbe agir só porque uma memória mandou.
+
+---
+
+## 9. Onde Fica Cada Dado
+
+| Arquivo | Conteúdo | No Git? | Se apagar |
+|---|---|---|---|
+| `.cognoia/memory.db` | memórias e versões (conhecimento) | sim (com checkpoint do WAL após escritas, ADR-017) | perde as memórias |
+| `.cognoia/config.toml` | configuração do projeto | sim | volta aos padrões |
+| `.cognoia/eval.jsonl` | perguntas de avaliação da busca | sim | perde o conjunto de avaliação |
+| `.cognoia/structure.db` | grafo por branch, busca, vetores, telemetria e registro de uso das memórias | não | reconstruído por `cognoia index --full` (uso e telemetria zeram) |
+| `.cognoia/trust.json` | aprovações de memórias desta máquina | **nunca** | todas as memórias ficam não verificadas até nova revisão |
+| `.cognoia/session_state.json` | estado da sessão atual dos hooks | não | recriado |
+
+Medição e uso: `cognoia eval run` compara `fts`, `hybrid` e `rerank` sobre `eval.jsonl` (ADR-021); `cognoia memory usage` lê o registro local de uso (ADR-022), base de um futuro passo de importância e arquivamento, adiado com critérios (ADR-023).
