@@ -1,0 +1,256 @@
+"""4-stage hybrid retriever: Exact symbol -> FTS5 + Sparse + Dense RRF -> Gating -> ColBERT."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from syngraph.memory_engine.embeddings import EmbedderProtocol
+from syngraph.storage.db import SynGraphDB
+
+ConfidenceLevel = Literal["STRONG", "WEAK", "MISS"]
+RRF_K = 60
+
+
+@dataclass
+class SearchHit:
+    entity_type: str  # 'code' | 'memory'
+    entity_id: str
+    title: str
+    summary: str
+    score: float
+    match_reason: str
+    file_path: str | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    status: str | None = None
+
+
+@dataclass
+class RetrievalResult:
+    confidence: ConfidenceLevel
+    hits: list[SearchHit] = field(default_factory=list)
+    query_profile: str = "full"  # 'full' | 'fast_prompt'
+    reranked: bool = False
+
+
+class HybridRetriever:
+    """Combines exact symbol resolution, FTS5 BM25, BGE-M3 sparse, and sqlite-vec dense."""
+
+    def __init__(
+        self,
+        db: SynGraphDB,
+        embedder: EmbedderProtocol | None = None,
+        *,
+        strong_threshold: float = 0.025,
+        weak_threshold: float = 0.012,
+        colbert_promote_threshold: float = 0.65,
+    ) -> None:
+        self.db = db
+        self.embedder = embedder
+        self.strong_threshold = strong_threshold
+        self.weak_threshold = weak_threshold
+        self.colbert_promote_threshold = colbert_promote_threshold
+
+    def _build_hit(
+        self,
+        entity_type: str,
+        entity_id: str,
+        score: float,
+        reason: str,
+    ) -> SearchHit | None:
+        if entity_type == "code":
+            node = self.db.get_node(entity_id)
+            if node is None:
+                return None
+            return SearchHit(
+                entity_type="code",
+                entity_id=entity_id,
+                title=node["name"],
+                summary=node["signature"] or node["file_path"],
+                score=score,
+                match_reason=reason,
+                file_path=node["file_path"],
+                start_line=node["start_line"],
+                end_line=node["end_line"],
+            )
+
+        mem = self.db.get_memory(entity_id)
+        if mem is None or mem.status == "superseded":
+            return None
+        return SearchHit(
+            entity_type="memory",
+            entity_id=entity_id,
+            title=mem.title,
+            summary=mem.body[:240],
+            score=score,
+            match_reason=reason,
+            status=mem.status,
+        )
+
+    def search(
+        self,
+        query: str,
+        *,
+        branch: str | None = None,
+        scope: str = "all",  # 'all' | 'code' | 'memory'
+        limit: int = 6,
+        rerank: bool = False,
+        fast_prompt: bool = False,
+    ) -> RetrievalResult:
+        """Execute the 4-stage hybrid search pipeline."""
+        clean_query = query.strip()
+        profile = "fast_prompt" if fast_prompt else "full"
+        if not clean_query:
+            return RetrievalResult(confidence="MISS", hits=[], query_profile=profile)
+
+        # Stage 1: Exact Symbol Resolution
+        if scope in ("all", "code"):
+            exact_rows = self.db.find_nodes_by_name(clean_query, branch=branch)
+            if exact_rows:
+                hits = [
+                    SearchHit(
+                        entity_type="code",
+                        entity_id=row["id"],
+                        title=row["name"],
+                        summary=row["signature"] or row["file_path"],
+                        score=1.0,
+                        match_reason="exact_symbol",
+                        file_path=row["file_path"],
+                        start_line=row["start_line"],
+                        end_line=row["end_line"],
+                    )
+                    for row in exact_rows[:limit]
+                ]
+                return RetrievalResult(
+                    confidence="STRONG",
+                    hits=hits,
+                    query_profile=profile,
+                )
+
+        # Stage 2: Parallel Retrieval + RRF Fusion
+        rrf_scores: dict[tuple[str, str], float] = {}
+        reasons: dict[tuple[str, str], list[str]] = {}
+
+        def _add_rank(entity_type: str, entity_id: str, rank: int, channel: str, weight: float = 1.0) -> None:
+            key = (entity_type, entity_id)
+            rrf_scores[key] = rrf_scores.get(key, 0.0) + weight * (1.0 / (RRF_K + rank))
+            reasons.setdefault(key, []).append(channel)
+
+        # Channel 2a: FTS5 BM25
+        entity_filter = None if scope == "all" else scope
+        fts_rows = self.db.search_fts(clean_query, entity_type=entity_filter, limit=max(12, limit * 2))
+        for idx, row in enumerate(fts_rows, start=1):
+            _add_rank(row["entity_type"], row["entity_id"], idx, "fts5")
+
+        # Channel 2b & 2c: BGE-M3 Sparse + Dense (when embedder available)
+        if self.embedder is not None:
+            include_dense = not fast_prompt and self.db.vec_loaded
+            q_dense, q_sparse = self.embedder.encode_query(
+                clean_query,
+                include_dense=include_dense,
+                include_sparse=True,
+            )
+
+            if q_sparse and scope in ("all", "code"):
+                sparse_hits = self.db.search_sparse(
+                    q_sparse, entity_type="code", limit=max(12, limit * 2)
+                )
+                for idx, (eid, etype, _dot) in enumerate(sparse_hits, start=1):
+                    _add_rank(etype, eid, idx, "sparse")
+
+            if include_dense and q_dense is not None:
+                if scope in ("all", "code"):
+                    for idx, (eid, _sim) in enumerate(
+                        self.db.search_code_dense(q_dense, limit=max(12, limit * 2)), start=1
+                    ):
+                        _add_rank("code", eid, idx, "dense")
+                if scope in ("all", "memory"):
+                    for idx, (mid, _sim) in enumerate(
+                        self.db.search_memory_dense(q_dense, limit=max(12, limit * 2)), start=1
+                    ):
+                        _add_rank("memory", mid, idx, "dense")
+
+        if not rrf_scores:
+            return RetrievalResult(confidence="MISS", hits=[], query_profile=profile)
+
+        ranked = sorted(rrf_scores.items(), key=lambda kv: kv[1], reverse=True)
+        hits: list[SearchHit] = []
+        for (etype, eid), score in ranked[:limit]:
+            hit = self._build_hit(etype, eid, score, "+".join(reasons[(etype, eid)]))
+            if hit is not None:
+                hits.append(hit)
+
+        if not hits:
+            return RetrievalResult(confidence="MISS", hits=[], query_profile=profile)
+
+        # Stage 3: Confidence Gating
+        top_score = hits[0].score
+        if top_score >= self.strong_threshold:
+            confidence: ConfidenceLevel = "STRONG"
+        elif top_score >= self.weak_threshold:
+            confidence = "WEAK"
+        else:
+            confidence = "MISS"
+
+        # Stage 4: ColBERT Late-Interaction Re-ranking on ambiguous WEAK pairs
+        reranked = False
+        if (
+            rerank
+            and not fast_prompt
+            and confidence == "WEAK"
+            and self.embedder is not None
+            and len(hits) >= 2
+            and (hits[0].score - hits[1].score) <= 0.006
+        ):
+            top_candidates = hits[:4]
+            docs = [f"{h.title}\n{h.summary}" for h in top_candidates]
+            cb_scores = self.embedder.rerank_colbert(clean_query, docs)
+            if len(cb_scores) == len(top_candidates):
+                paired = sorted(
+                    zip(top_candidates, cb_scores, strict=True),
+                    key=lambda item: item[1],
+                    reverse=True,
+                )
+                hits = [
+                    SearchHit(
+                        entity_type=h.entity_type,
+                        entity_id=h.entity_id,
+                        title=h.title,
+                        summary=h.summary,
+                        score=cb,
+                        match_reason=f"{h.match_reason}+colbert",
+                        file_path=h.file_path,
+                        start_line=h.start_line,
+                        end_line=h.end_line,
+                        status=h.status,
+                    )
+                    for h, cb in paired
+                ] + hits[4:]
+                reranked = True
+                if hits[0].score >= self.colbert_promote_threshold:
+                    confidence = "STRONG"
+
+        return RetrievalResult(
+            confidence=confidence,
+            hits=hits,
+            query_profile=profile,
+            reranked=reranked,
+        )
+
+    def fast_prompt_recall(
+        self,
+        query: str,
+        *,
+        branch: str | None = None,
+        limit: int = 3,
+    ) -> RetrievalResult:
+        """Low-latency recall profile for `UserPromptSubmit` hooks (FTS5 + sparse only)."""
+        return self.search(
+            query,
+            branch=branch,
+            scope="all",
+            limit=limit,
+            rerank=False,
+            fast_prompt=True,
+        )

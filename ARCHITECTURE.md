@@ -1,0 +1,102 @@
+# ARCHITECTURE.md — SynGraph
+
+> Especificação arquitetural do **SynGraph**: grafo estrutural de código + memória episódica versionada + embeddings locais multi-representação, integrado nativamente ao Git e aos principais agentes de código (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
+
+---
+
+## 1. Filosofia e Princípios
+
+**Zero tokens externos para indexação.** Todo processamento de código — parsing AST, geração de embeddings, busca, staleness detection — acontece localmente. Nenhum fragmento de código é enviado para APIs externas durante indexação. Tokens de agentes são consumidos apenas na injeção de contexto, e somente em matches de alta confiança.
+
+**O grafo é a memória de trabalho, não o contexto.** O agente não precisa carregar arquivos inteiros — ele consulta o grafo e recebe apenas o que precisa: assinatura de um símbolo, seus vizinhos diretos e as decisões históricas ancoradas nele. O contexto cresce cirurgicamente, não exponencialmente.
+
+**Memória ancorada no código real.** Decisões e correções ficam ligadas a nós AST específicos. Quando o código muda, a âncora detecta automaticamente e marca a memória para revisão. Sem memória "podre" silenciosa.
+
+**Dois bancos, responsabilidades distintas.** O grafo estrutural é cache reconstruível (`structure.db`). As memórias são conhecimento acumulado (`memory.db`). Nunca ficam no mesmo arquivo binário.
+
+---
+
+## 2. Eliminação de Redundâncias
+
+| Redundância se usados separados | Solução SynGraph | Economia |
+|---|---|---|
+| Dois storages (`graph.json` + SQLite) | Dois SQLites especializados (`structure.db` + `memory.db`) com `ATTACH DATABASE` para queries cruzadas | Zero duplicação de nós; leitura pontual sem carregar JSON em RAM |
+| Dois grafos desconexos | Grafo heterogêneo único: nós de código ligados a nós de memória por `ABOUT`, `FIXED_IN`, `CONSTRAINS`, `OBSERVED_IN` | Uma query devolve impacto estrutural e armadilhas históricas juntas |
+| Dois conjuntos de hooks duplicados | Dispatcher único com orçamento de tokens por turno e gating rígido | Elimina injeção duplicada; latência pré-ação reduzida |
+| ~15 tools MCP competindo no prompt | 6 tools consolidadas com schemas simples gerados por `fastmcp` | Centenas de tokens de definição de schema economizados por turno |
+| Dois visualizadores | Um viewer local com filtro por camada: Estrutura, Memórias, Histórico | Interface única de inspeção e auditoria |
+
+---
+
+## 3. Modelo de Embeddings — BGE-M3 e Fallback FTS5
+
+### 3.1 Multi-representação Local
+
+- **Dense embeddings** (padrão `1024-dim` nativo do `BAAI/bge-m3`, configurável em `.syngraph/config.toml` para dimensões menores como `768`): busca semântica por similaridade de conceito.
+- **Sparse embeddings** (léxico neural): captura termos exatos como nomes de função (`refresh_token`, `handle_packet`).
+- **ColBERT late interaction** (opt-in `--rerank`): re-ranking de alta precisão sob demanda em empates `WEAK`, nunca na indexação.
+- **Multi-lingual nativo e contexto de 8192 tokens:** cobre PT-BR, inglês e código misto sem truncar funções longas.
+- **CPU e GPU automáticos:** `CUDA` → `MPS` → `CPU`.
+
+### 3.2 Hierarquia de Backends
+
+```text
+Padrão:    BGE-M3 local (dense + sparse) + FTS5
+Fallback:  FTS5-only via flag --no-vec (zero download, busca lexical pura)
+Opt-in:    ColBERT como re-ranker pontual via flag --rerank
+```
+
+---
+
+## 4. Arquitetura de Storage — Dois SQLites com `ATTACH`
+
+### 4.1 `.syngraph/structure.db` — Cache Reconstruível
+Sempre no `.gitignore`. Recriado por `syngraph index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`.
+
+### 4.2 `.syngraph/memory.db` — Conhecimento Acumulado
+Opcional no `.gitignore` (commit direto para projetos pequenos ou export incremental via `.syngraph/memories.jsonl`). Contém: `memories`, `memory_links`, `vec_memory_dense` (opcional).
+
+```sql
+ATTACH DATABASE '.syngraph/memory.db' AS mem;
+
+SELECT m.title, m.body, m.status
+FROM mem.memories m
+JOIN mem.memory_links ml ON ml.memory_id = m.id
+JOIN code_nodes cn ON cn.id = ml.target_id
+WHERE cn.name = 'refresh_token'
+  AND m.status = 'active';
+```
+
+---
+
+## 5. Integração com Git e Staleness em Dois Níveis
+
+- **`pygit2`** como bridge nativo para `libgit2`: diff incremental entre `last_commit_sha` e `HEAD`, suporte a branches e worktrees sem parsing frágil de stdout.
+- **Staleness nível 1 (`signature_hash` mudou):** nome, parâmetros, decoradores ou retorno alterados → memórias ancoradas recebem `status = 'stale'` imediatamente.
+- **Staleness nível 2 (`body_hash` mudou, assinatura igual):** corpo da função alterado → memórias ancoradas recebem `status = 'needs_review'`.
+- Memórias com `scope = 'global'` nunca sofrem staleness automático.
+
+---
+
+## 6. Busca Híbrida e Escopos de Memória
+
+- **Estágio 1:** match exato em `code_nodes.name` → `STRONG` imediato.
+- **Estágio 2:** busca paralela FTS5 BM25 + BGE-M3 sparse + BGE-M3 dense (`sqlite-vec`), fundida com Reciprocal Rank Fusion (RRF).
+- **Estágio 3:** confidence gating (`STRONG`, `WEAK`, `MISS`).
+- **Estágio 4:** re-ranking ColBERT sob demanda para desempate `WEAK`.
+
+Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `global` (sem âncora).
+
+---
+
+## 7. Ferramentas MCP e Política de Hooks
+
+6 tools consolidadas via `fastmcp`:
+1. `inspect_context(target, depth=1)`
+2. `query_brain(question, scope="all", limit=6)`
+3. `trace_path(src, dst)`
+4. `graph_overview(mode)`
+5. `remember(kind, title, body, targets=[], scope="symbol", supersedes_id=None)`
+6. `memory_ops(action, memory_id, reason=None)`
+
+Hooks unificados: `SessionStart` (~200 tokens), `UserPromptSubmit` (<30ms FTS5+sparse, até ~300 tokens em `STRONG`), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`).

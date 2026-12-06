@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# SynGraph local cache (structure.db is always rebuildable)
+.syngraph/structure.db
+.syngraph/structure.db-wal
+.syngraph/structure.db-shm
+.syngraph/memory.db-wal
+.syngraph/memory.db-shm

@@ -1,0 +1,76 @@
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+-- Estado de indexação por branch/worktree
+CREATE TABLE IF NOT EXISTS index_state (
+    branch           TEXT PRIMARY KEY,
+    last_commit_sha  TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+
+-- Arquivos rastreados (cache incremental por hash)
+CREATE TABLE IF NOT EXISTS files (
+    id          INTEGER PRIMARY KEY,
+    branch      TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    file_hash   TEXT NOT NULL,
+    kind        TEXT NOT NULL,  -- 'code' | 'doc' | 'schema' | 'config' | 'notebook'
+    language    TEXT,
+    updated_at  TEXT NOT NULL,
+    UNIQUE(branch, path)
+);
+
+-- Nós do grafo estrutural
+CREATE TABLE IF NOT EXISTS code_nodes (
+    id              TEXT PRIMARY KEY,  -- 'branch:path::symbol'
+    branch          TEXT NOT NULL,
+    file_id         INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,     -- 'file' | 'class' | 'function' | 'method' | 'interface' | 'enum' | 'constant' | 'table' | 'doc_section' | 'notebook_cell'
+    name            TEXT NOT NULL,
+    signature       TEXT,
+    start_line      INTEGER,
+    end_line        INTEGER,
+    community_id    INTEGER,
+    degree_score    INTEGER DEFAULT 0,
+    signature_hash  TEXT,   -- hash da assinatura pública: stale imediato se mudar
+    body_hash       TEXT    -- hash do corpo completo: needs_review se mudar
+);
+
+-- Arestas estruturais
+CREATE TABLE IF NOT EXISTS code_edges (
+    src_id      TEXT NOT NULL REFERENCES code_nodes(id) ON DELETE CASCADE,
+    dst_id      TEXT NOT NULL REFERENCES code_nodes(id) ON DELETE CASCADE,
+    edge_type   TEXT NOT NULL,       -- 'CALLS' | 'IMPORTS' | 'INHERITS' | 'IMPLEMENTS' | 'DOCUMENTS' | 'QUERIES' | 'CELL_USES'
+    confidence  TEXT NOT NULL DEFAULT 'EXTRACTED',  -- 'EXTRACTED' | 'INFERRED'
+    source      TEXT NOT NULL DEFAULT 'ast',         -- 'ast' | 'import_resolver' | 'manual' | 'llm_inferred'
+    PRIMARY KEY (src_id, dst_id, edge_type)
+);
+
+-- Busca lexical rápida (zero custo de modelo)
+CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+    entity_type,   -- 'code' | 'memory'
+    entity_id UNINDEXED,
+    title,
+    content,
+    tokenize = 'unicode61'
+);
+
+-- Embeddings sparse (BGE-M3 sparse output, formato compacto)
+CREATE TABLE IF NOT EXISTS vec_sparse (
+    entity_id    TEXT NOT NULL,
+    entity_type  TEXT NOT NULL,
+    tokens       TEXT NOT NULL,  -- JSON: {"token": weight, ...}
+    PRIMARY KEY (entity_id, entity_type)
+);
+
+-- Índices críticos para performance
+CREATE INDEX IF NOT EXISTS idx_files_branch_path
+    ON files(branch, path);
+CREATE INDEX IF NOT EXISTS idx_nodes_branch_file
+    ON code_nodes(branch, file_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_community
+    ON code_nodes(community_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_name
+    ON code_nodes(name, branch);
+CREATE INDEX IF NOT EXISTS idx_edges_src ON code_edges(src_id);
+CREATE INDEX IF NOT EXISTS idx_edges_dst ON code_edges(dst_id);
