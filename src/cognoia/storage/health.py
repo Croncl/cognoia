@@ -167,6 +167,29 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
         else:
             checks.append(_check("index:freshness", "ok", f"up to date ({state['updated_at']})"))
 
+        # 4b. Graphs of branches that were deleted (they leak into nothing, but waste space)
+        from cognoia.ast_engine.indexer import find_stale_branches, prune_stale_branches
+
+        stale_branches = find_stale_branches(db, root, branch)
+        if stale_branches and fix:
+            prune_stale_branches(db, root, branch)
+            checks.append(
+                _check("index:stale_branches", "ok", f"removed graph of deleted branches: {', '.join(stale_branches)}")
+            )
+        else:
+            checks.append(
+                _check(
+                    "index:stale_branches",
+                    "warn" if stale_branches else "ok",
+                    (
+                        f"graph kept for deleted branches: {', '.join(stale_branches)}"
+                        if stale_branches
+                        else "no graph left from deleted branches"
+                    ),
+                    **({"fix": "cognoia doctor --health --fix"} if stale_branches else {}),
+                )
+            )
+
         # 5. Memory anchors (orphans, other-branch anchors)
         node_ids = {r[0] for r in db.struct_conn.execute("SELECT id FROM code_nodes")}
         file_paths = {r[0] for r in db.struct_conn.execute("SELECT path FROM files WHERE branch = ?", (branch,))}

@@ -88,6 +88,16 @@ WHERE cn.name = 'refresh_token'
 - **Staleness nível 2 (`body_hash` mudou, assinatura igual):** corpo da função alterado → memórias ancoradas recebem `status = 'needs_review'`.
 - Memórias com `scope = 'global'` nunca sofrem staleness automático.
 
+### 5.1 Isolamento por branch (regra obrigatória)
+
+Cada branch tem **o seu próprio grafo**: todo nó de código tem id `branch:caminho::símbolo`, e `files`, `index_state` e as tabelas de busca são separados por branch.
+
+- **Toda leitura de código filtra pela branch atual:** busca exata, FTS5, sparse e dense do retriever, recall do `UserPromptSubmit`, `inspect_context`, `trace_path`, `graph_overview`, viewer e diagnósticos. Um resultado de outra branch apontaria para código que não está no disco e levaria o agente a editar com base nele.
+- **Memórias não são filtradas por branch:** são conhecimento. Uma decisão registrada na `main` continua valendo numa branch de feature criada a partir dela.
+- **Grafo de branch apagada é removido** no próximo `cognoia index` (e reportado por `cognoia doctor --health` como `index:stale_branches`). Só é considerada apagada a branch que não existe **nem localmente nem em nenhum remoto**; a branch atual nunca é removida. A limpeza toca apenas `structure.db` (cache reconstruível), nunca `memory.db`.
+- **`structure.db` nunca é versionado** (o `init` o coloca no `.gitignore`): se fosse, cada checkout restauraria o grafo de outra branch.
+- Garantido por `tests/test_branch_isolation.py`, que monta duas branches com código diferente e falha se qualquer caminho de leitura devolver código da outra.
+
 ---
 
 ## 6. Busca Híbrida e Escopos de Memória

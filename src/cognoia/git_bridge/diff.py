@@ -32,6 +32,22 @@ def open_repository(path: Path) -> pygit2.Repository | None:
     return pygit2.Repository(discovered)
 
 
+def list_known_branches(repo_root: Path) -> set[str] | None:
+    """Names of local branches plus remote-tracking ones (without the `origin/` prefix).
+
+    Returns None outside a Git repository, meaning "unknown: do not prune anything".
+    """
+    repo = open_repository(repo_root)
+    if repo is None:
+        return None
+    names = set(repo.branches.local)
+    for remote_name in repo.branches.remote:
+        _, _, short = remote_name.partition("/")
+        if short and short != "HEAD":
+            names.add(short)
+    return names
+
+
 def get_git_context(repo_root: Path) -> GitContext:
     """Return current branch, HEAD commit SHA, and repository paths."""
     repo = open_repository(repo_root)

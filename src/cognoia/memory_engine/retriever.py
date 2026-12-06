@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.storage.db import CognoiaDB
@@ -32,6 +32,13 @@ class RetrievalResult:
     hits: list[SearchHit] = field(default_factory=list)
     query_profile: str = "full"  # 'full' | 'fast_prompt'
     reranked: bool = False
+
+
+def _same_branch(rows: list[Any], branch_prefix: str | None) -> list[Any]:
+    """Keep memories and the current branch's code rows, preserving rank order."""
+    if not branch_prefix:
+        return list(rows)
+    return [r for r in rows if r["entity_type"] != "code" or r["entity_id"].startswith(branch_prefix)]
 
 
 class HybridRetriever:
@@ -132,15 +139,24 @@ class HybridRetriever:
         rrf_scores: dict[tuple[str, str], float] = {}
         reasons: dict[tuple[str, str], list[str]] = {}
 
+        # Code nodes belong to one branch's graph (ids are `branch:path::symbol`); results
+        # from other branches would point at code that is not checked out. Memories are
+        # knowledge and stay visible on every branch. Candidate pools are oversized so
+        # that filtering other branches out still leaves enough hits.
+        branch_prefix = f"{branch}:" if branch else None
+        pool = max(40, limit * 6)
+
         def _add_rank(entity_type: str, entity_id: str, rank: int, channel: str, weight: float = 1.0) -> None:
+            if entity_type == "code" and branch_prefix and not entity_id.startswith(branch_prefix):
+                return
             key = (entity_type, entity_id)
             rrf_scores[key] = rrf_scores.get(key, 0.0) + weight * (1.0 / (RRF_K + rank))
             reasons.setdefault(key, []).append(channel)
 
         # Channel 2a: FTS5 BM25
         entity_filter = None if scope == "all" else scope
-        fts_rows = self.db.search_fts(clean_query, entity_type=entity_filter, limit=max(12, limit * 2))
-        for idx, row in enumerate(fts_rows, start=1):
+        fts_rows = self.db.search_fts(clean_query, entity_type=entity_filter, limit=pool)
+        for idx, row in enumerate(_same_branch(fts_rows, branch_prefix), start=1):
             _add_rank(row["entity_type"], row["entity_id"], idx, "fts5")
 
         # Channel 2b & 2c: BGE-M3 Sparse + Dense (when embedder available)
@@ -153,21 +169,26 @@ class HybridRetriever:
             )
 
             if q_sparse and scope in ("all", "code"):
-                sparse_hits = self.db.search_sparse(
-                    q_sparse, entity_type="code", limit=max(12, limit * 2)
-                )
+                sparse_hits = [
+                    h
+                    for h in self.db.search_sparse(q_sparse, entity_type="code", limit=pool)
+                    if not branch_prefix or h[0].startswith(branch_prefix)
+                ]
                 for idx, (eid, etype, _dot) in enumerate(sparse_hits, start=1):
                     _add_rank(etype, eid, idx, "sparse")
 
             if include_dense and q_dense is not None:
                 if scope in ("all", "code"):
-                    for idx, (eid, _sim) in enumerate(
-                        self.db.search_code_dense(q_dense, limit=max(12, limit * 2)), start=1
-                    ):
+                    dense_hits = [
+                        h
+                        for h in self.db.search_code_dense(q_dense, limit=pool)
+                        if not branch_prefix or h[0].startswith(branch_prefix)
+                    ]
+                    for idx, (eid, _sim) in enumerate(dense_hits, start=1):
                         _add_rank("code", eid, idx, "dense")
                 if scope in ("all", "memory"):
                     for idx, (mid, _sim) in enumerate(
-                        self.db.search_memory_dense(q_dense, limit=max(12, limit * 2)), start=1
+                        self.db.search_memory_dense(q_dense, limit=pool), start=1
                     ):
                         _add_rank("memory", mid, idx, "dense")
 

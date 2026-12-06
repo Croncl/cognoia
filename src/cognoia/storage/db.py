@@ -414,6 +414,12 @@ class CognoiaDB:
     def commit_structure(self) -> None:
         self.struct_conn.commit()
 
+    def list_indexed_branches(self) -> list[str]:
+        rows = self.struct_conn.execute(
+            "SELECT branch FROM index_state UNION SELECT DISTINCT branch FROM files ORDER BY 1"
+        ).fetchall()
+        return [r[0] for r in rows]
+
     def clear_branch_structure(self, branch: str) -> None:
         """Remove all structural rows for a branch before a `--full` reindex."""
         node_ids = [

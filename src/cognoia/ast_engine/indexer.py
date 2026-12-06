@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from cognoia.ast_engine.detect import DiscoveredFile, discover_files, discover_single_file
@@ -10,7 +10,12 @@ from cognoia.ast_engine.extract import RawEdgeRef, extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
 from cognoia.config import CognoiaConfig, load_config
-from cognoia.git_bridge.diff import get_commit_diff, get_git_context, get_working_dirty_paths
+from cognoia.git_bridge.diff import (
+    get_commit_diff,
+    get_git_context,
+    get_working_dirty_paths,
+    list_known_branches,
+)
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
@@ -27,6 +32,30 @@ class IndexSummary:
     stale_triggered: int
     needs_review_triggered: int
     memories_backfilled: int = 0
+    branches_pruned: list[str] = field(default_factory=list)
+
+
+def find_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) -> list[str]:
+    """Indexed branches that no longer exist locally nor on any remote.
+
+    The current branch is always kept. Outside Git nothing is considered stale.
+    """
+    known = list_known_branches(repo_root)
+    if known is None:
+        return []
+    known.add(current_branch)
+    return [b for b in db.list_indexed_branches() if b not in known]
+
+
+def prune_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) -> list[str]:
+    """Drop the structural graph (nodes, edges, search and vector rows) of deleted branches.
+
+    Only `structure.db` (a rebuildable cache) is touched; memories are never removed.
+    """
+    stale = find_stale_branches(db, repo_root, current_branch)
+    for branch in stale:
+        db.clear_branch_structure(branch)
+    return stale
 
 
 def _resolve_relative_import(src_file: str, target_name: str) -> str | None:
@@ -203,6 +232,7 @@ def index_repository(
     branch = git_ctx.branch
 
     with CognoiaDB(root, config=active_cfg, enable_vec=enable_vec) as db:
+        pruned = prune_stale_branches(db, root, branch)
         if full:
             db.clear_branch_structure(branch)
 
@@ -364,4 +394,5 @@ def index_repository(
             stale_triggered=len(set(stale_ids)),
             needs_review_triggered=len(set(needs_review_ids)),
             memories_backfilled=memories_backfilled,
+            branches_pruned=pruned,
         )
