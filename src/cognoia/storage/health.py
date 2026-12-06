@@ -245,6 +245,7 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
             SELECT ml.memory_id, ml.target_id, ml.target_kind, ml.relation, m.title
             FROM memory_links ml JOIN memories m ON m.id = ml.memory_id
             WHERE m.status != 'superseded'
+              AND m.kind != 'session_summary'  -- a handoff's file list is informational
             """
         ).fetchall()
         orphans: list[dict[str, Any]] = []

@@ -63,3 +63,12 @@ def test_usage_log_stays_out_of_the_shared_memory_db(tmp_path: Path) -> None:
         tables = {r[0] for r in db.mem_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "memory_events" not in tables
         assert db.struct_conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()[0] >= 1
+
+
+def test_doctor_does_not_flag_handoff_file_lists_as_orphans(tmp_path: Path) -> None:
+    from cognoia.storage.health import run_health_check
+
+    _repo(tmp_path)
+    CognoiaToolService(tmp_path).session_summary(goal="g", files=[".cognoia/eval.jsonl", "notes/todo.txt"])
+    checks = {c["name"]: c for c in run_health_check(tmp_path)["checks"]}
+    assert checks["memory:orphan_anchors"]["status"] == "ok", checks["memory:orphan_anchors"]
