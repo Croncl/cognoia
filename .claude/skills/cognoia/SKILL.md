@@ -1,15 +1,15 @@
 ---
 name: cognoia
-description: Use CognoIA structural code graph and versioned episodic memory before exploring files or making architectural changes. Follow its Memory Protocol when saving knowledge and write a session handoff before finishing long work.
+description: Use Cognoia structural code graph and versioned episodic memory before exploring files or making architectural changes. Follow its Memory Protocol when saving knowledge and write a session handoff before finishing long work.
 ---
 
-# CognoIA Rules
+# Cognoia Rules
 
 ## 1. Navigate with the graph, not with file dumps
 - **Before `Glob`/`Grep`/`Read`**: call `query_brain` or `inspect_context` to locate files, symbol line ranges, and the rules already known about them.
 - **Read only the slice you need**: use the `start_line`/`end_line` returned by the graph.
 - **Blast radius / cycles / coupling**: `graph_overview(mode="diagnostics")`.
-- **Something looks wrong with CognoIA itself** (missing results, search drift, after `git pull`): `graph_overview(mode="health")` or `cognoia doctor --health`.
+- **Something looks wrong with Cognoia itself** (missing results, search drift, after `git pull`): `graph_overview(mode="health")` or `cognoia doctor --health`.
 
 ## 2. Memory Protocol — how to save knowledge
 Save only knowledge a future session could not cheaply rediscover: non-obvious bug causes, architectural decisions, business rules, traps. Never save a diary ("tried to refactor auth").
