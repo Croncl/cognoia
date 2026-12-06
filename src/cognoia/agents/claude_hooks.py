@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from cognoia.config import cognoia_dir, load_config
 from cognoia.git_bridge.diff import get_git_context
-from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
+from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.lifecycle import latest_session_summary
 from cognoia.memory_engine.protocol import SESSION_KIND
-from cognoia.memory_engine.retriever import HybridRetriever
+from cognoia.memory_engine.retriever import HybridRetriever, extract_identifiers
 from cognoia.memory_engine.safety import frame_as_data, load_trust, split_by_trust
 from cognoia.storage.db import CognoiaDB
 
@@ -127,23 +128,70 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
     return {"text": text, "tokens": tok, "notice": notice, "unverified": len(unverified)}
 
 
+# Words that carry no topic, in Portuguese and English (prompts here mix both).
+_STOPWORDS = frozenset(
+    ["a", "o", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "por", "pelo", "pela", "para", "pra", "com", "sem", "e", "ou", "mas", "que", "se", "ao", "aos", "à", "às", "é", "são", "foi", "ser", "está", "estão", "era", "isso", "isto", "esse", "essa", "este", "esta", "aquele", "eu", "tu", "ele", "ela", "nós", "vocês", "eles", "elas", "me", "te", "lhe", "nos", "meu", "minha", "seu", "sua", "já", "não", "sim", "ok", "okay", "certo", "beleza", "blz", "valeu", "obrigado", "obrigada", "pode", "posso", "faz", "fazer", "faça", "vamos", "vai", "seguir", "segue", "continue", "continua", "agora", "aqui", "ali", "lá", "la", "então", "tudo", "bem", "bom", "boa", "mais", "menos", "muito", "pouco", "também", "só", "como", "qual", "quais", "quando", "onde", "porque", "porquê", "pois", "ainda", "depois", "antes", "chamei", "olha", "veja", "ver", "tá", "ta", "né", "the", "a", "an", "and", "or", "but", "if", "of", "to", "in", "on", "at", "for", "with", "without", "is", "are", "was", "be", "it", "this", "that", "these", "those", "i", "you", "he", "she", "we", "they", "me", "my", "your", "our", "their", "yes", "no", "ok", "okay", "please", "thanks", "thank", "can", "could", "would", "should", "do", "does", "did", "done", "go", "continue", "proceed", "now", "here", "there", "then", "all", "just", "also", "only", "how", "what", "when", "where", "why", "which", "who"]
+)
+_WORD = re.compile(r"[A-Za-zÀ-ÿ0-9_]+")
+
+
+def content_words(text: str) -> list[str]:
+    """Distinct lowercase words of 3+ letters that are not stopwords."""
+    seen: list[str] = []
+    for w in _WORD.findall(text.lower()):
+        if len(w) >= 3 and w not in _STOPWORDS and w not in seen:
+            seen.append(w)
+    return seen
+
+
+def is_relevant_to_prompt(hit: Any, words: list[str], indexed_text: str = "") -> bool:
+    """Symbol named in the prompt, or at least two of its content words appear in the hit
+    (title, summary, path and the beginning of its indexed text: docstring, body)."""
+    reason = hit.match_reason or ""
+    if "named" in reason or "exact_symbol" in reason:
+        return True
+    hay = f"{hit.title} {hit.summary} {hit.file_path or ''} {indexed_text}".lower()
+    return sum(1 for w in words if w in hay) >= 2
+
+
 def handle_prompt_submit(
     repo_root: Path,
     prompt: str,
     *,
     embedder: EmbedderProtocol | None = None,
 ) -> dict[str, Any]:
-    """Fast-path recall (<30ms FTS5+sparse) injecting <=300 tokens only on STRONG matches."""
+    """Fast recall on every user message: lexical search + symbols named in the prompt.
+
+    Runs before the agent starts answering, so it must be instant and quiet:
+    * no embedding model here (loading BGE-M3 per message took ~7.5 s); semantic search
+      stays available through the MCP `query_brain`, whose server keeps the model loaded;
+    * nothing is injected for messages without content ("ok", "sim", "pode seguir");
+    * a hit is injected only if it is a symbol named in the prompt or shares at least two
+      content words with it. RRF scores are rank-based, so "STRONG" alone let unrelated
+      hits through whenever a common word ranked first in two channels; this filter, not the
+      score, decides (STRONG or WEAK hits that pass it are injected, MISS never).
+    `embedder` is accepted for tests and callers that already hold a loaded model.
+    """
     root = repo_root.resolve()
     cfg = load_config(root)
     git_ctx = get_git_context(root)
-    active_embedder = embedder if embedder is not None else get_embedder(cfg)
+    words = content_words(prompt)
+    named = extract_identifiers(prompt)
 
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
-        retriever = HybridRetriever(db, embedder=active_embedder)
-        res = retriever.fast_prompt_recall(prompt, branch=git_ctx.branch, limit=3)
+        if not named and len(words) < 2:
+            db.record_telemetry("prompt_recall", tokens_saved_est=0, gated_skip=1)
+            return {"inject": False, "confidence": "MISS", "text": "", "tokens": 0}
 
-        if res.confidence != "STRONG" or not res.hits:
+        retriever = HybridRetriever(db, embedder=embedder)
+        res = retriever.fast_prompt_recall(prompt, branch=git_ctx.branch, limit=6)
+        relevant = [
+            h for h in res.hits if is_relevant_to_prompt(h, words, db.search_text(h.entity_type, h.entity_id))
+        ]
+
+        # The relevance filter above is the real quality gate; with a single lexical channel
+        # rank-based scores rarely reach STRONG, so WEAK hits that pass it are accepted too.
+        if res.confidence == "MISS" or not relevant:
             db.record_telemetry(
                 "prompt_recall",
                 tokens_delivered=0,
@@ -156,7 +204,7 @@ def handle_prompt_submit(
         trust = load_trust(db)
         hits = [
             h
-            for h in res.hits
+            for h in relevant
             if h.entity_type != "memory"
             or ((m := db.get_memory(h.entity_id)) is not None and trust.is_trusted(m))
         ]

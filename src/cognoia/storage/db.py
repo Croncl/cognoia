@@ -488,6 +488,14 @@ class CognoiaDB:
             (name,),
         ).fetchall()
 
+    def search_text(self, entity_type: str, entity_id: str, max_chars: int = 3000) -> str:
+        """Indexed title + content of one entity (beginning only), for relevance checks."""
+        row = self.struct_conn.execute(
+            "SELECT title, content FROM search_fts WHERE entity_type = ? AND entity_id = ? LIMIT 1",
+            (entity_type, entity_id),
+        ).fetchone()
+        return f"{row[0]} {row[1]}"[:max_chars] if row else ""
+
     def node_ids_of_kinds(self, node_ids: list[str], kinds: tuple[str, ...]) -> set[str]:
         """Subset of `node_ids` whose node kind is in `kinds`."""
         found: set[str] = set()

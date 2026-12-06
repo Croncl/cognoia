@@ -65,3 +65,29 @@ def test_symbol_named_in_a_sentence_ranks_first_and_is_strong(tmp_path: Path) ->
         res = HybridRetriever(db).search("como funciona gerar_chunks e a busca bm25 com chunks?", branch="main")
     assert res.hits[0].entity_id == "main:chunking.py::gerar_chunks", [h.entity_id for h in res.hits]
     assert res.confidence == "STRONG"  # so the prompt hook injects it
+
+
+def test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits(tmp_path: Path) -> None:
+    from cognoia.agents.claude_hooks import content_words, handle_prompt_submit
+
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    (tmp_path / "viewer.js").write_text("function fit() { return 'ok sim pode seguir'; }\n", encoding="utf-8")
+    (tmp_path / "billing.py").write_text(
+        'def charge_invoice(amount):\n    """Charge the invoice amount and round the invoice total."""\n    return amount\n',
+        encoding="utf-8",
+    )
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    sig = pygit2.Signature("T", "t@example.com")
+    repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
+    assert runner.invoke(app, ["init", "--no-vec", "--agent", "none", "--path", str(tmp_path)]).exit_code == 0
+
+    assert content_words("ok, pode seguir") == []
+    for chat in ("ok", "sim", "pode seguir", "chamei la", "valeu, obrigado"):
+        assert handle_prompt_submit(tmp_path, chat)["inject"] is False, chat
+
+    named = handle_prompt_submit(tmp_path, "por que charge_invoice arredonda?")
+    assert named["inject"] and "charge_invoice" in named["text"]
+    topical = handle_prompt_submit(tmp_path, "where do we round the invoice total when charging?")
+    assert topical["inject"] and "charge_invoice" in topical["text"] and "fit" not in topical["text"]

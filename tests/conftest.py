@@ -19,7 +19,7 @@ _GET_EMBEDDER_SITES = (
 def _no_real_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests hermetic: never load BGE-M3; tests needing vectors pass a fake embedder."""
     for module in _GET_EMBEDDER_SITES:
-        monkeypatch.setattr(f"{module}.get_embedder", lambda *_a, **_k: None)
+        monkeypatch.setattr(f"{module}.get_embedder", lambda *_a, **_k: None, raising=False)
 
 
 @pytest.fixture(autouse=True)

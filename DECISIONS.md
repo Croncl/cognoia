@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **58 testes passando** (dez/2026, após os ADRs 013–027).
+  - `uv run --offline pytest -q` → **59 testes passando** (dez/2026, após os ADRs 013–028).
 
 ---
 
@@ -233,6 +233,16 @@
   - Código de teste entra no mesmo peso 0,7 de ordenação de docs/arquivos (ADR-024): continua encontrável, mas não ocupa os poucos espaços do recall.
 - **Resultado:** `cognoia eval` (22 perguntas, 4 novas com símbolo na frase): híbrido hit@6 77% → 82%, hit@3 68% → 73%; só texto hit@1 27% → 41%. No previdIA, a mesma mensagem passa a injetar `gerar_chunks`, a célula do notebook que o usa e `construir`, sem testes.
 - **Verificação:** [tests/test_ranking.py](tests/test_ranking.py).
+
+### ADR-028 — Recall do Prompt Instantâneo e Silencioso
+- **Contexto (observado nesta própria conversa):** mensagens como "ok", "sim", "pode seguir" e "chamei la" recebiam 3 itens sem relação (`fit`, `conftest.py`, `LanguageSpec`) em toda mensagem — o oposto de economizar tokens. A confiança vinha da pontuação RRF, que é por posição: uma palavra comum em 1º lugar em dois canais virava `STRONG` (0,0328 > 0,025). Além disso, com vetores ativos, **cada mensagem carregava o BGE-M3 (~7,5 s de espera)**.
+- **Decisão** ([src/cognoia/agents/claude_hooks.py](src/cognoia/agents/claude_hooks.py)):
+  - O recall do prompt não carrega modelo: busca textual + símbolos citados (ADR-027). Busca semântica continua no `query_brain` do MCP, cujo servidor mantém o modelo carregado.
+  - Mensagens sem conteúdo (menos de 2 palavras de conteúdo, descontadas palavras vazias em PT/EN, e sem identificador) não consultam nada.
+  - **Filtro de relevância decide**, não a pontuação: só entra item que é símbolo citado/nome exato ou que contém pelo menos 2 palavras de conteúdo da mensagem (título, resumo, caminho e início do texto indexado). Itens `STRONG` ou `WEAK` que passam no filtro são injetados; `MISS` nunca.
+  - Preferência explícita: deixar de injetar algo útil de vez em quando (o agente pode buscar) é melhor que injetar ruído em toda mensagem.
+- **Resultado:** 7,5 s → 0,3 s por mensagem neste repositório; conversa trivial não injeta nada; perguntas por assunto e símbolos citados continuam injetando os itens certos. Limitação aceita: pergunta em português sobre código em inglês sem identificador pode não injetar (sem vetores no recall).
+- **Verificação:** `test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits` em [tests/test_ranking.py](tests/test_ranking.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.
