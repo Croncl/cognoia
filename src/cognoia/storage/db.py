@@ -196,6 +196,15 @@ class CognoiaDB:
 
     def close(self) -> None:
         self.struct_conn.close()
+        # memory.db is committed to Git, but WAL frames live in memory.db-wal (ignored).
+        # SQLite only folds them back when the *last* connection closes, which rarely
+        # happens with the MCP server and hooks running, so committed memories went stale.
+        # A passive checkpoint after any write copies them into memory.db without blocking.
+        if self.mem_conn.total_changes:
+            try:
+                self.mem_conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+            except sqlite3.Error:
+                pass  # best effort: a busy reader only delays it to the next write
         self.mem_conn.close()
 
     def __enter__(self) -> Self:
