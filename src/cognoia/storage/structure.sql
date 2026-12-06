@@ -96,3 +96,9 @@ CREATE TABLE IF NOT EXISTS memory_events (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memory_events_memory ON memory_events(memory_id, event);
+
+-- Metadados do cache (ex.: versão do formato do índice, para reindexar sozinho quando as regras mudam)
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);

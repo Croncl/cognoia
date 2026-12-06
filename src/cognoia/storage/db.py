@@ -217,6 +217,17 @@ class CognoiaDB:
     # ------------------------------------------------------------------
     # Index state & files
     # ------------------------------------------------------------------
+    def get_meta(self, key: str) -> str | None:
+        row = self.struct_conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.struct_conn.execute(
+            "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        self.struct_conn.commit()
+
     def get_index_state(self, branch: str) -> sqlite3.Row | None:
         return self.struct_conn.execute(
             "SELECT branch, last_commit_sha, updated_at FROM index_state WHERE branch = ?",

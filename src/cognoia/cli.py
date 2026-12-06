@@ -14,6 +14,7 @@ from rich.table import Table
 
 from cognoia.agents.claude_hooks import dispatch_hook_stdin
 from cognoia.agents.mcp_server import run_mcp_server
+from cognoia.agents.onboarding import checklist, configure_agents, configured_agents
 from cognoia.agents.setup import SUPPORTED_AGENTS, remove_agent_config, setup_agent
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
 from cognoia.ast_engine.indexer import index_repository
@@ -110,11 +111,22 @@ def init(
         int | None,
         typer.Option("--dim", help="Dense embedding dimension (default: 1024 for BGE-M3)."),
     ] = None,
+    agent: Annotated[
+        str,
+        typer.Option(
+            "--agent",
+            help=f"Agent to configure on first run: {', '.join(SUPPORTED_AGENTS)} | none.",
+        ),
+    ] = "claudecode",
+    git_hooks: Annotated[
+        bool, typer.Option("--git-hooks/--no-git-hooks", help="Install Git hooks that keep the index fresh.")
+    ] = True,
 ) -> None:
-    """Initialize `.cognoia/` databases, config, and index the repository.
+    """Set up Cognoia in this project, or bring an existing setup up to date.
 
-    On an already initialized project it keeps `.cognoia/config.toml` (changing only the
-    options you pass), keeps all memories, and just updates the index.
+    Indexes the code, configures the agent (skill, MCP server, hooks) and Git hooks, then
+    prints what is ready and what only you can do. Re-running is safe: config and memories
+    are kept, the index is updated, and skills/hooks are refreshed to this version.
     """
     root = _resolve_root(path)
     already = config_path(root).exists()
@@ -141,7 +153,8 @@ def init(
     save_config(root, cfg)
     ensure_gitignore_entries(root)
 
-    # A full rebuild is only needed on first run or when the vector setup changed.
+    # A full rebuild is only needed on first run or when the vector setup changed
+    # (an outdated index format is detected and rebuilt by the indexer itself).
     full = not already or bool(changed)
     summary = index_repository(root, full=full, enable_vec=cfg.vec_enabled, cfg=cfg)
     stats = (
@@ -150,14 +163,50 @@ def init(
     )
     if not already:
         console.print(f"[green]Initialized Cognoia[/green] on {stats}.")
-        return
-    console.print("[yellow]Cognoia is already initialized in this project.[/yellow]")
-    console.print(
-        "  Config kept"
-        + (f", changed: {'; '.join(changed)}" if changed else " unchanged")
-        + "; memories kept."
-    )
-    console.print(f"[green]Index updated[/green] ({'full rebuild' if full else 'incremental'}) on {stats}.")
+    else:
+        console.print("[yellow]Cognoia is already initialized in this project: updating it.[/yellow]")
+        console.print(
+            "  Config kept"
+            + (f", changed: {'; '.join(changed)}" if changed else " unchanged")
+            + "; memories kept."
+        )
+        kind = "full rebuild" if full or summary.rebuilt_for_new_format else "incremental"
+        why = " (index format changed in this version)" if summary.rebuilt_for_new_format else ""
+        console.print(f"[green]Index updated[/green] ({kind}{why}) on {stats}.")
+
+    wanted = None if agent == "none" else agent
+    if wanted and wanted not in SUPPORTED_AGENTS:
+        console.print(f"[red]Unknown agent '{agent}'. Choose from: {', '.join(SUPPORTED_AGENTS)} | none[/red]")
+        raise typer.Exit(1)
+    # First run: configure the requested agent. Re-run: refresh the agents already set up
+    # (new skill/hook versions), adding the requested one only if none is configured yet.
+    configure_agents(root, wanted if not configured_agents(root) else None)
+    hooks_ok: bool | None = None
+    if git_hooks:
+        hooks_ok = _install_git_hooks_quietly(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
+
+    console.print("\n[bold]Status[/bold]")
+    for step in checklist(
+        root,
+        agents=configured_agents(root),
+        git_hooks=hooks_ok,
+        vec_enabled=cfg.vec_enabled,
+        nodes=summary.nodes_total,
+        unverified=len(unverified),
+    ):
+        mark = "[green]✓[/green]" if step.done else "[yellow]![/yellow]"
+        console.print(f" {mark} {step.text}")
+
+
+def _install_git_hooks_quietly(root: Path) -> bool | None:
+    """Install Git hooks; None when this is not a Git repository."""
+    try:
+        install_git_hooks(root)
+    except Exception:  # noqa: BLE001 - not a git repo (or hooks dir not writable)
+        return None
+    return True
 
 
 @app.command()

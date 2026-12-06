@@ -56,17 +56,36 @@ O `-e` (editável) faz o comando usar o código desta pasta, então alterações
 
 ### 2. Ativar em um projeto (uma vez por projeto)
 
-Na pasta do projeto que o Claude vai trabalhar:
+Na pasta do projeto que o Claude vai trabalhar, **um comando só**:
 
 ```bash
-cognoia init --no-vec          # cria .cognoia/ e indexa o código (modo leve)
-cognoia setup claudecode       # instala MCP, hooks e skill para o Claude Code
-cognoia hooks git install      # opcional: reindexa sozinho a cada commit/checkout
+cognoia init --no-vec          # modo leve; sem --no-vec já liga a busca vetorial
 ```
 
-Rodar esses comandos de novo é seguro. Num projeto já ativado, o `init` avisa que o Cognoia já existe, **mantém o `config.toml` e as memórias**, muda só as opções que você passar (por exemplo `--no-vec`) e atualiza o índice. O `setup` e o `hooks git install` não duplicam nada.
+Ele faz tudo o que pode sozinho:
 
-O `setup claudecode` cria três coisas no projeto:
+- indexa o código (`.cognoia/`) e acrescenta ao `.gitignore` os arquivos locais do Cognoia;
+- configura o Claude Code (skill, servidor MCP e hooks), o mesmo que `cognoia setup claudecode`;
+- instala os git hooks, que mantêm o índice atualizado depois de commits e checkouts.
+
+No fim mostra um **Status**: ✓ para o que está pronto e **!** para o que só você pode fazer, com o comando exato. Por exemplo:
+
+```
+Status
+ ✓ Index ready: 1199 symbols.
+ ✓ Agent setup up to date: claudecode (skill, MCP server, hooks).
+ ✓ Git hooks installed: the index updates by itself after commits and checkouts.
+ ! Add to .gitignore (they hold this machine's paths): .mcp.json, .claude/settings.json
+ ! Approve the MCP server once: open a NEW Claude Code session in this folder and accept 'cognoia' ...
+ ! If a Claude Code session was already open here, start a new one so it loads this version.
+ ✓ Light mode (text search). For semantic search: cognoia init --mode standard ...
+```
+
+Opções: `--agent codex|cursor|gemini|antigravity` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
+
+**Para atualizar, rode `cognoia init` de novo.** Num projeto já ativado ele mantém o `config.toml` e as memórias, muda só as opções que você passar, atualiza o índice, renova a skill e os hooks dos agentes já configurados e os git hooks. Se a forma de indexar mudou na versão nova do Cognoia, o índice é reconstruído sozinho, inclusive pelo `cognoia index` e pelos git hooks.
+
+Para o Claude Code, são criadas três coisas no projeto:
 
 | Arquivo | Para quê |
 |---|---|

@@ -33,6 +33,13 @@ class IndexSummary:
     needs_review_triggered: int
     memories_backfilled: int = 0
     branches_pruned: list[str] = field(default_factory=list)
+    rebuilt_for_new_format: bool = False
+
+
+# Bump whenever extraction/discovery rules change in a way that existing indexes miss
+# (e.g. 2: notebooks judged by cell source, not file size). An index built with another
+# version is rebuilt automatically on the next run, so nobody has to remember `--full`.
+INDEX_FORMAT_VERSION = "2"
 
 
 def find_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) -> list[str]:
@@ -233,6 +240,12 @@ def index_repository(
 
     with CognoiaDB(root, config=active_cfg, enable_vec=enable_vec) as db:
         pruned = prune_stale_branches(db, root, branch)
+        format_changed = db.get_meta("index_format") not in (None, INDEX_FORMAT_VERSION)
+        if format_changed:
+            # every branch graph was built with old rules: drop them, rebuild the current one
+            for other in db.list_indexed_branches():
+                db.clear_branch_structure(other)
+            full = True
         if full:
             db.clear_branch_structure(branch)
 
@@ -381,6 +394,7 @@ def index_repository(
         db.commit_structure()
         compute_and_store_metrics(db, branch)
         db.set_index_state(branch, git_ctx.head_sha)
+        db.set_meta("index_format", INDEX_FORMAT_VERSION)
 
         totals = db.stats(branch=branch)
         return IndexSummary(
@@ -395,4 +409,5 @@ def index_repository(
             needs_review_triggered=len(set(needs_review_ids)),
             memories_backfilled=memories_backfilled,
             branches_pruned=pruned,
+            rebuilt_for_new_format=format_changed,
         )

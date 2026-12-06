@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **52 testes passando** (dez/2026, após os ADRs 013–025).
+  - `uv run --offline pytest -q` → **56 testes passando** (dez/2026, após os ADRs 013–026).
 
 ---
 
@@ -215,6 +215,16 @@
 - **Ciclos entre funções não são ciclos de import:** recursão mútua (`abrirChat → carregarChats → abrirChat`) recebia o conselho de "extrair tipos para um módulo inferior", que só vale para imports. Agora é severidade baixa, com orientação de checar a condição de parada; ciclos de import seguem severidade alta.
 - **Código de teste fora dos rankings:** um helper de teste chamado por muitos testes (`_grafo`, em `tests/test_agente.py`) aparecia como ponto crítico nº 1. Código de teste continua no grafo, mas sai das listas de pontos críticos e de acoplamento.
 - **Verificação:** `test_large_notebook_is_indexed_and_its_calls_count_as_use` e `test_test_helpers_are_not_reported_as_hotspots` em [tests/test_unused_symbols.py](tests/test_unused_symbols.py).
+
+### ADR-026 — `cognoia init` como Ponto Único de Instalação e Atualização
+- **Contexto:** ativar exigia três comandos (`init`, `setup claudecode`, `hooks git install`), e atualizar exigia saber o que tinha mudado (reindexar após mudança de regra, refazer `setup` após mudança da skill, abrir nova sessão para o MCP). No primeiro teste em outro repositório, o MCP ficou pendente de aprovação sem nenhum aviso.
+- **Decisão** ([src/cognoia/agents/onboarding.py](src/cognoia/agents/onboarding.py)):
+  - `init` indexa, configura o agente (`--agent`, padrão `claudecode`; `none` pula) e instala os git hooks (`--no-git-hooks` pula).
+  - Repetir o `init` atualiza: mantém config e memórias, renova skill/hooks de **todos os agentes já configurados** e os git hooks.
+  - **Versão do formato do índice** (`INDEX_FORMAT_VERSION`, tabela `meta` do `structure.db`): um índice feito com outra versão é reconstruído sozinho por `init`, `index` e git hooks; grafos de outras branches feitos com a regra antiga são descartados (cache).
+  - Termina com um **Status**: ✓ pronto / ! ação do usuário com o comando exato — aprovação do MCP (lida de `.claude/settings.local.json` e `~/.claude.json`), abrir nova sessão, arquivos com caminho absoluto fora do `.gitignore` (`git check-ignore`), memórias não verificadas, como ligar a busca vetorial com estimativa de tempo.
+  - O que exige uma pessoa continua com a pessoa: aprovar o MCP e verificar memórias nunca são feitos automaticamente (ADR-020).
+- **Verificação:** [tests/test_init_onboarding.py](tests/test_init_onboarding.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

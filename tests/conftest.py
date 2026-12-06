@@ -20,3 +20,9 @@ def _no_real_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests hermetic: never load BGE-M3; tests needing vectors pass a fake embedder."""
     for module in _GET_EMBEDDER_SITES:
         monkeypatch.setattr(f"{module}.get_embedder", lambda *_a, **_k: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_git_hooks_from_init(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`cognoia init` installs Git hooks that would spawn the real `cognoia` in temp repos."""
+    monkeypatch.setattr("cognoia.cli._install_git_hooks_quietly", lambda _root: None)
