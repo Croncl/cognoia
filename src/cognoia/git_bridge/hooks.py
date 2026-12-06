@@ -29,11 +29,14 @@ def _hook_snippet(hook_name: str) -> str:
             "  cognoia sync export >/dev/null 2>&1 || true\n"
             "fi"
         )
+    # Runs detached so git never waits on indexing (embedding can load a ~2 GB model).
     return (
         f"{START_MARKER}\n"
         "if command -v cognoia >/dev/null 2>&1; then\n"
+        "(\n"
         "  cognoia index --diff >/dev/null 2>&1 || true"
         f"{extra}\n"
+        ") >/dev/null 2>&1 &\n"
         "fi\n"
         f"{END_MARKER}\n"
     )
