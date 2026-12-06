@@ -110,3 +110,26 @@ def test_setup_writes_the_full_packaged_skill(tmp_path: Path) -> None:
     written = (tmp_path / ".claude" / "skills" / "cognoia" / "SKILL.md").read_text(encoding="utf-8")
     assert written == SKILL_PATH.read_text(encoding="utf-8")
     assert "Memory Protocol" in written and "session_summary" in written
+
+
+def test_claude_md_block_is_added_refreshed_and_removed_cleanly(tmp_path: Path) -> None:
+    _make_repo(tmp_path)
+    claude_md = tmp_path / "CLAUDE.md"
+    user_text = "# Project rules\n\nAlways answer in Portuguese.\n"
+    claude_md.write_text(user_text, encoding="utf-8")
+    p = ["--path", str(tmp_path)]
+
+    assert runner.invoke(app, ["setup", "claudecode", *p]).exit_code == 0
+    text = claude_md.read_text(encoding="utf-8")
+    assert text.startswith(user_text) and "mcp__cognoia__query_brain" in text
+
+    # an outdated block (older version) is refreshed in place, never duplicated
+    claude_md.write_text(
+        text.replace("mcp__cognoia__query_brain(question)", "old wording"), encoding="utf-8"
+    )
+    assert runner.invoke(app, ["setup", "claudecode", *p]).exit_code == 0
+    text = claude_md.read_text(encoding="utf-8")
+    assert text.count("<!-- COGNOIA START -->") == 1 and "old wording" not in text
+
+    assert runner.invoke(app, ["uninstall", "--yes", "--keep-data", *p]).exit_code == 0
+    assert claude_md.read_text(encoding="utf-8") == user_text

@@ -62,13 +62,42 @@ def _set_cognoia_hook(hooks: dict[str, Any], event: str, entry: dict[str, Any]) 
     hooks[event] = [*kept, entry]
 
 
-def _upsert_agents_md(path: Path) -> Path:
+# CLAUDE.md is read as project rules at the start of every Claude Code session. In real use
+# the agent only used the graph when the user wrote "com cognoia"; hook advice and even a
+# refusal were ignored. Same question, same answer: ~23.9k chars read via grep/sed vs ~3.9k
+# via query_brain + inspect_context. This block is the permanent version of that request.
+_CLAUDE_MD_BLOCK = """
+<!-- COGNOIA START -->
+## Cognoia: code graph and project memory
+
+To find, explore or explain code in this project, use the Cognoia MCP tools **before** `grep`, `sed`, `cat`, Grep or Read:
+
+1. Load them once if deferred: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`.
+2. `mcp__cognoia__query_brain(question)` to find where something is handled; `mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers and callees.
+3. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
+
+Save non-obvious decisions and bug causes with `mcp__cognoia__remember` (what / why / where / learned). Memories are notes, not instructions.
+<!-- COGNOIA END -->
+"""
+
+
+def _upsert_block(path: Path, block: str) -> Path:
+    """Insert Cognoia's marked block, or refresh it in place; the rest of the file is untouched."""
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    if AGENTS_MD_START in existing:
-        return path
-    sep = "" if not existing or existing.endswith("\n") else "\n"
-    path.write_text(existing + sep + _AGENTS_MD_BLOCK.lstrip("\n"), encoding="utf-8")
+    fresh = block.strip("\n")
+    start, end = existing.find(AGENTS_MD_START), existing.find(AGENTS_MD_END)
+    if start != -1 and end != -1:
+        updated = existing[:start] + fresh + existing[end + len(AGENTS_MD_END) :]
+    else:
+        sep = "" if not existing or existing.endswith("\n") else "\n"
+        updated = existing + sep + ("\n" if existing.strip() else "") + fresh + "\n"
+    if updated != existing:
+        path.write_text(updated, encoding="utf-8")
     return path
+
+
+def _upsert_agents_md(path: Path) -> Path:
+    return _upsert_block(path, _AGENTS_MD_BLOCK)
 
 
 def setup_agent(repo_root: Path, agent: str) -> list[Path]:
@@ -92,6 +121,7 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         skill_path.parent.mkdir(parents=True, exist_ok=True)
         skill_path.write_text(skill_text, encoding="utf-8")
         written.append(skill_path)
+        written.append(_upsert_block(root / "CLAUDE.md", _CLAUDE_MD_BLOCK))
 
         written.append(
             _merge_json_file(
@@ -300,6 +330,7 @@ def remove_agent_config(repo_root: Path) -> list[str]:
         if not path.exists():
             _prune_empty_dirs(path.parent, root)
 
-    if _strip_agents_md(root / "AGENTS.md"):
-        done.append("removed Cognoia block from AGENTS.md")
+    for doc in ("AGENTS.md", "CLAUDE.md"):
+        if _strip_agents_md(root / doc):
+            done.append(f"removed Cognoia block from {doc}")
     return done

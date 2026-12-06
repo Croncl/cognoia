@@ -86,13 +86,14 @@ Opções: `--agent codex|cursor|gemini|antigravity` (outro agente) ou `--agent n
 
 **Para atualizar, rode `cognoia init` de novo.** Num projeto já ativado ele mantém o `config.toml` e as memórias, muda só as opções que você passar, atualiza o índice, renova a skill e os hooks dos agentes já configurados e os git hooks. Se a forma de indexar mudou na versão nova do Cognoia, o índice é reconstruído sozinho, inclusive pelo `cognoia index` e pelos git hooks.
 
-Para o Claude Code, são criadas três coisas no projeto:
+Para o Claude Code, são criadas quatro coisas no projeto:
 
 | Arquivo | Para quê |
 |---|---|
 | `.mcp.json` | registra o servidor MCP `cognoia` (as 7 tools) |
 | `.claude/settings.json` | hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` |
 | `.claude/skills/cognoia/SKILL.md` | o Memory Protocol: quando e como o Claude deve usar a memória |
+| bloco no `CLAUDE.md` | a regra do projeto "use o grafo antes de grep/sed", que o Claude lê em toda sessão (o resto do seu `CLAUDE.md` não é tocado) |
 
 `.mcp.json` e `.claude/settings.json` contêm o caminho absoluto do projeto. Mantenha-os fora do Git, e rode o `setup` de novo se a pasta mudar de lugar.
 
@@ -178,6 +179,7 @@ O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o 
 | `.mcp.json` | `setup claudecode` | não (contém caminho absoluto) |
 | hooks em `.claude/settings.json` | `setup claudecode` | não (contém caminho absoluto) |
 | `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | opcional |
+| bloco `COGNOIA` no `CLAUDE.md` | `setup claudecode` | sim (é regra do projeto, sem caminhos da máquina) |
 | blocos `COGNOIA HOOK` em `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | não (ficam fora do Git) |
 
 O `setup` **soma** seus hooks e seu servidor MCP aos que o projeto já tiver; nada seu é apagado.

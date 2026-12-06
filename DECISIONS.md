@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **62 testes passando** (dez/2026, após os ADRs 013–030).
+  - `uv run --offline pytest -q` → **63 testes passando** (dez/2026, após os ADRs 013–031).
 
 ---
 
@@ -262,6 +262,12 @@
 - **Falsos positivos corrigidos (vistos ao vivo nesta sessão):** só o primeiro comando de cada pipeline conta (`pytest | grep FAILED` é filtro de saída, não exploração) e o corpo de heredocs é ignorado (um script que apenas *contém* "grep" não é uma busca).
 - **Terceira rodada no previdIA:** após a recusa, o agente repetiu o mesmo `grep` e seguiu sem consultar o grafo (0 chamadas). A recusa custou uma chamada sem ganho, então o **padrão voltou a `advise`**; `deny_once` continua disponível. O que o agente de fato aproveita é o recall com intervalos de linha (leu `sed -n 621,641p`, exatamente o trecho de `gerar_chunks` indicado).
 - **Verificação:** `test_guard_refuses_once_then_advises_on_shell_code_exploration` em [tests/test_ranking.py](tests/test_ranking.py), com os comandos reais da sessão do previdIA e os falsos positivos observados. A recusa também funcionou ao vivo nesta sessão: o agente (eu) consultou o grafo e foi direto aos 3 testes afetados.
+
+### ADR-031 — Regra no `CLAUDE.md`: Usar o Grafo Antes de Explorar
+- **Contexto (quarta rodada no previdIA):** a mesma pergunta ("em que momento ele decide consultar o RAG ou outras fontes?") feita duas vezes na mesma sessão: sem pedido, 4 comandos `grep`/`sed` e ~23.900 caracteres lidos; com "com cognoia" na mensagem, `query_brain` + `inspect_context` e ~3.900 caracteres, **com a mesma resposta** (~84% menos leitura). Em todas as sessões, o agente só usou o grafo quando o usuário pediu explicitamente; avisos e recusa do hook foram ignorados (ADR-030).
+- **Decisão** ([src/cognoia/agents/setup.py](src/cognoia/agents/setup.py)): `setup claudecode` (e portanto `init`) grava no `CLAUDE.md` um bloco marcado (`<!-- COGNOIA START/END -->`) com a regra: carregar as tools via `ToolSearch`, perguntar ao grafo, ler só as linhas devolvidas. O `CLAUDE.md` é lido como regra do projeto em toda sessão — a versão permanente do pedido "com cognoia". O bloco é atualizado no lugar quando muda (também vale para `AGENTS.md`), nunca duplica, e o `uninstall` o remove deixando o resto do arquivo como estava.
+- **A medir:** uma sessão nova no previdIA, com a pergunta sem "com cognoia".
+- **Verificação:** `test_claude_md_block_is_added_refreshed_and_removed_cleanly` em [tests/test_uninstall.py](tests/test_uninstall.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

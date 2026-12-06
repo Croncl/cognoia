@@ -1,6 +1,6 @@
 ---
 name: cognoia
-description: Use Cognoia structural code graph and versioned episodic memory before exploring files or making architectural changes. Follow its Memory Protocol when saving knowledge and write a session handoff before finishing long work.
+description: Use whenever you need to find, explore or explain code in this repository (where something is, how it works, who calls it, why it was done) — query the Cognoia graph and memory before grep/sed/cat or reading files, then read only the lines it returns. Also use it before architectural changes, to save knowledge with the Memory Protocol, and to write a session handoff before finishing long work.
 ---
 
 # Cognoia Rules
