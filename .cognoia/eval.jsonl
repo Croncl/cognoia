@@ -14,3 +14,6 @@
 {"query": "por que o download do modelo travou", "expect": ["Download do BGE-M3"], "scope": "memory"}
 {"query": "o que fazer depois de mover a pasta do projeto", "expect": ["Mover/renomear a pasta"], "scope": "memory"}
 {"query": "regra sobre misturar branches", "expect": ["isolado por branch"], "scope": "memory"}
+{"query": "como tirar o cognoia de um projeto", "expect": ["Remover de um projeto"], "scope": "all"}
+{"query": "quais arquivos o cognoia cria no repositório", "expect": ["O que o Cognoia altera"], "scope": "all"}
+{"query": "como aprovar memórias que vieram de outra pessoa", "expect": ["Segurança das memórias", "memory_verify"], "scope": "all"}

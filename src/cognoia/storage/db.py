@@ -477,6 +477,22 @@ class CognoiaDB:
             (name,),
         ).fetchall()
 
+    def node_ids_of_kinds(self, node_ids: list[str], kinds: tuple[str, ...]) -> set[str]:
+        """Subset of `node_ids` whose node kind is in `kinds`."""
+        found: set[str] = set()
+        kind_marks = ",".join("?" for _ in kinds)
+        for i in range(0, len(node_ids), 500):
+            chunk = node_ids[i : i + 500]
+            marks = ",".join("?" for _ in chunk)
+            found.update(
+                r[0]
+                for r in self.struct_conn.execute(
+                    f"SELECT id FROM code_nodes WHERE id IN ({marks}) AND kind IN ({kind_marks})",
+                    [*chunk, *kinds],
+                )
+            )
+        return found
+
     def get_node(self, node_id: str) -> sqlite3.Row | None:
         return self.struct_conn.execute(
             """

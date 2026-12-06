@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **48 testes passando** (dez/2026, após os ADRs 013–023).
+  - `uv run --offline pytest -q` → **49 testes passando** (dez/2026, após os ADRs 013–024).
 
 ---
 
@@ -202,6 +202,13 @@
 - **Decisão:** conjunto de perguntas com respostas conhecidas em `.cognoia/eval.jsonl` (**versionado**: o time mede com o mesmo critério); acerto quando um resultado contém, no id ou título, um texto de `expect` (robusto a branch e linhas). Métricas hit@1/3/k, MRR e latência para `fts`, `hybrid` e `rerank`; modos vetoriais são pulados, nunca simulados, sem embedder ([src/cognoia/memory_engine/evaluation.py](src/cognoia/memory_engine/evaluation.py)).
 - **Primeiro resultado (15 perguntas, este repositório, CPU):** `fts` 40% hit@6 · `hybrid` 60% · `rerank` 60% (sem ganho). Quase todos os erros do `fts` são perguntas em português sobre código em inglês; 6 perguntas ainda falham em todos os modos — próximo alvo de melhoria. Reranking adicional não se justifica hoje.
 - **Verificação:** [tests/test_evaluation.py](tests/test_evaluation.py).
+
+### ADR-024 — Ordenação Prefere Símbolos a Seções de Documentação e Arquivos Inteiros
+- **Contexto:** o diagnóstico das perguntas que falhavam no `cognoia eval` mostrou a resposta certa logo abaixo do corte (7ª, 15ª posição), empurrada por seções do README/DECISIONS (escritas em português, como as perguntas) e por nós de arquivo inteiro.
+- **Decisão:** na ordenação final, nós `doc_section` e `file` recebem peso 0,7 ([src/cognoia/memory_engine/retriever.py](src/cognoia/memory_engine/retriever.py), `BROAD_NODE_WEIGHT`). O valor foi escolhido por simulação (0,7, 0,5 e 0,3 deram o mesmo ganho; ficou o ajuste mais leve). **Só a ordem muda:** a pontuação usada para decidir a confiança continua a original, então o recall automático do prompt injeta nas mesmas situações de antes. Documentação continua aparecendo, só depois do símbolo equivalente.
+- **Proteção contra viés do teste:** antes de aplicar, foram acrescentadas 3 perguntas cuja resposta certa é documentação; todas seguem acertadas no modo híbrido.
+- **Resultado (18 perguntas):** híbrido hit@6 61% → 83%, hit@1 44% → 56%, MRR 0,50 → 0,65; só texto hit@6 44% → 50%, mas hit@1 28% → 22% (uma pergunta). Amostra pequena: cada pergunta vale ~5,5 pontos.
+- **Verificação:** [tests/test_ranking.py](tests/test_ranking.py), que falha com o peso em 1,0.
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

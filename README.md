@@ -264,7 +264,7 @@ cognoia eval run              # hit@1, hit@3, hit@k, MRR e tempo por modo
 cognoia eval run --misses     # mostra as perguntas que cada modo errou
 ```
 
-Uma pergunta conta como acertada quando um resultado tem, no id ou no título, um dos textos de `expect`. Neste repositório, com 15 perguntas: só texto acerta 40%, híbrido 60%, e o reranking não acrescenta nada; esses números orientam onde vale investir.
+Uma pergunta conta como acertada quando um resultado tem, no id ou no título, um dos textos de `expect`. Neste repositório, com 18 perguntas, a resposta certa aparece entre os 6 primeiros resultados em 50% das vezes só com texto e em 83% no modo híbrido; o reranking não acrescenta nada. Foi essa medição que mostrou que seções de documentação (em português, como as perguntas) empurravam o código para baixo, e levou ao ajuste de ordenação que subiu o híbrido de 61% para 83%.
 
 **Uso das memórias (`cognoia memory usage`).** O Cognoia registra, só nesta máquina (no `structure.db`, fora do Git), quando cada memória chega ao agente (início de sessão, recall do prompt, `query_brain`, `inspect_context`) e o feedback explícito (`confirm`, `supersede`, `judge`, `verify`). O comando mostra quantas vezes cada memória foi usada e quais nunca foram. Esses dados vão orientar um futuro passo de importância e arquivamento; por enquanto nada é arquivado automaticamente.
 

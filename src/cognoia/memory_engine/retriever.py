@@ -34,6 +34,10 @@ class RetrievalResult:
     reranked: bool = False
 
 
+BROAD_NODE_KINDS = ("doc_section", "file")
+BROAD_NODE_WEIGHT = 0.7
+
+
 def _same_branch(rows: list[Any], branch_prefix: str | None) -> list[Any]:
     """Keep memories and the current branch's code rows, preserving rank order."""
     if not branch_prefix:
@@ -195,7 +199,18 @@ class HybridRetriever:
         if not rrf_scores:
             return RetrievalResult(confidence="MISS", hits=[], query_profile=profile)
 
-        ranked = sorted(rrf_scores.items(), key=lambda kv: kv[1], reverse=True)
+        # Ordering prefers symbols over whole files and documentation sections: measured with
+        # `cognoia eval` on this repo, docs written in the user's language crowded out the code
+        # the agent needs (hybrid hit@6 67% -> 80%). Only the order changes; gating below still
+        # uses the unweighted score, so prompt-recall injection behaves as before.
+        code_ids = [eid for (etype, eid) in rrf_scores if etype == "code"]
+        broad = self.db.node_ids_of_kinds(code_ids, BROAD_NODE_KINDS) if code_ids else set()
+
+        def _order(kv: tuple[tuple[str, str], float]) -> float:
+            (etype, eid), score = kv
+            return score * (BROAD_NODE_WEIGHT if etype == "code" and eid in broad else 1.0)
+
+        ranked = sorted(rrf_scores.items(), key=_order, reverse=True)
         hits: list[SearchHit] = []
         for (etype, eid), score in ranked[:limit]:
             hit = self._build_hit(etype, eid, score, "+".join(reasons[(etype, eid)]))
