@@ -16,6 +16,18 @@
 
 ---
 
+## 1.1 Origem dos Conceitos
+
+| Projeto | O que o Cognoia aproveita | O que faltava nele |
+|---|---|---|
+| **Graphify** (Graphify-Labs) | AST determinístico via Tree-sitter (~40 linguagens), grafo NetworkX com comunidades, análise topológica (god nodes, caminhos, subsistemas), hooks `SessionStart`/`PreToolUse` como guarda | memória episódica, versionamento de decisões, staleness por diff, embeddings locais |
+| **Graft** (AEndrix03) | SQLite com FTS5 (BM25) + sqlite-vec, fusão por Reciprocal Rank Fusion, confidence gating (`STRONG`/`WEAK`/`MISS`), ciclo de vida `recall`/`store`/`supersede`, auto-recall no `UserPromptSubmit` | compilador AST multi-linguagem, análise topológica, invalidação de memória ancorada no AST |
+| **Engram** (Gentleman-Programming) | Memory Protocol (What/Why/Where/Learned), handoff de sessão, `topic_key`, sugestão de tópico, curadoria (`compare`/`judge`), doctor operacional | integração com grafo de código |
+
+A especificação inicial completa (`primeiro.md`) foi removida por estar superada por este documento, pelo README e pelo código; ela continua no histórico do Git: `git show 096bbd2:primeiro.md`.
+
+---
+
 ## 2. Eliminação de Redundâncias
 
 | Redundância se usados separados | Solução Cognoia | Economia |

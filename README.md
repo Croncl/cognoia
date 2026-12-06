@@ -114,6 +114,22 @@ use_vec = true
 
 Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`).
 
+### Outros agentes
+
+`cognoia setup <agente>` aceita `claudecode`, `codex`, `cursor`, `gemini` e `antigravity`. O que cada um recebe:
+
+| Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
+|---|---|---|---|---|---|
+| Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
+| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | configurar à mão | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | configurar à mão |
+| Hook de início de sessão (status + handoff) | ✓ | — | — | ✓ | — |
+| Recall automático a cada prompt | ✓ | — | — | — | — |
+| Guarda antes de Grep/Read | ✓ | — | — | ✓ | — |
+| Bloco de instruções em `AGENTS.md` | — | ✓ | — | — | ✓ |
+| Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Onde está "configurar à mão", registre no agente um servidor MCP com o comando `cognoia mcp --path /caminho/do/projeto`.
+
 ### O que o Cognoia altera no projeto
 
 O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o grafo. Os arquivos que ele cria ou altera são estes:

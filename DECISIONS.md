@@ -1,12 +1,12 @@
 # DECISIONS.md — Registro de Decisões Arquiteturais e Verificação (Cognoia)
 
-> Documento de registro das decisões técnicas tomadas durante a elaboração e implementação do **Cognoia** a partir de [primeiro.md](primeiro.md), para auditoria e verificação posterior.
+> Documento de registro das decisões técnicas tomadas durante a elaboração e implementação do **Cognoia** a partir da especificação inicial `primeiro.md` (removida; consulte com `git show 096bbd2:primeiro.md`), para auditoria e verificação posterior.
 
 ---
 
 ## Resumo Executivo da Implementação
 
-- **Especificação de origem:** [primeiro.md](primeiro.md)
+- **Especificação de origem:** `primeiro.md`, no histórico do Git (`git show 096bbd2:primeiro.md`)
 - **Arquitetura consolidada:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
@@ -18,7 +18,7 @@
 ## Decisões Arquiteturais (ADRs)
 
 ### ADR-001 — Dimensão de Embeddings BGE-M3 (`1024-dim` padrão configurável) e Fallback `--no-vec`
-- **Contexto:** [primeiro.md](primeiro.md) especificava `FLOAT[768]` nas tabelas `vec_dense` e `vec_memory_dense`, enquanto o modelo `BAAI/bge-m3` emite vetores densos de **1024 dimensões** por padrão.
+- **Contexto:** a especificação inicial (`primeiro.md`) especificava `FLOAT[768]` nas tabelas `vec_dense` e `vec_memory_dense`, enquanto o modelo `BAAI/bge-m3` emite vetores densos de **1024 dimensões** por padrão.
 - **Decisão:**
   - Padronizar `embedding_dim = 1024` em `CognoiaConfig` ([src/cognoia/config.py](src/cognoia/config.py)) e na flag `--dim` de `cognoia init`, permitindo configurar outras dimensões (ex.: `768`) via `.cognoia/config.toml`.
   - Em `BGEM3Embedder` ([src/cognoia/memory_engine/embeddings.py](src/cognoia/memory_engine/embeddings.py)), aplicar truncamento de prefixo + renormalização L2 quando `dim < 1024`.
@@ -58,7 +58,7 @@
 ---
 
 ### ADR-005 — Detecção de Comunidades via NetworkX Louvain (sem Dependência C++ Obrigatória)
-- **Contexto:** [primeiro.md](primeiro.md) citava Leiden, que normalmente requer `igraph`/`leidenalg` compilados.
+- **Contexto:** a especificação inicial (`primeiro.md`) citava Leiden, que normalmente requer `igraph`/`leidenalg` compilados.
 - **Decisão:** Utilizar `nx.algorithms.community.louvain_communities(undirected, seed=42)` do `networkx` com fallback para `nx.connected_components` em [src/cognoia/ast_engine/graph_ops.py](src/cognoia/ast_engine/graph_ops.py), mantendo instalação leve e determinística.
 - **Verificação:** Validado via `graph_overview("clusters")` em [tests/test_mcp_budget.py](tests/test_mcp_budget.py).
 
