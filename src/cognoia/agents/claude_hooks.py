@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,11 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
     cfg = load_config(root)
     git_ctx = get_git_context(root)
     if source in ("startup", "clear"):
-        _save_session_state(root, {"graph_queried": False, "read_counts": {}})
+        previous = _load_session_state(root)
+        fresh: dict[str, Any] = {"graph_queried": False, "read_counts": {}}
+        if previous.get("guard_denied_at"):  # the refusal cooldown outlives sessions
+            fresh["guard_denied_at"] = previous["guard_denied_at"]
+        _save_session_state(root, fresh)
 
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
@@ -245,16 +250,36 @@ GRAPH_FIRST_ADVICE = (
     "If these tools are not loaded yet: ToolSearch "
     "`select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`."
 )
-_EXPLORE_CMD = re.compile(
-    r"(^|[;&|(]\s*|\s)(grep|rg|ag|ack|git\s+grep|find|fd)\s"
-    r"|\bsed\s+-n\s"
-    r"|\b(cat|head|tail|less|nl)\s+[^|;&]*\.(py|js|ts|tsx|jsx|java|go|rs|rb|php|cs|kt|c|cc|cpp|h|hpp|sql|ipynb)\b"
+GRAPH_FIRST_DENY = (
+    "Cognoia (once per session): this project has a code graph; query it before grep/sed/cat. "
+    "1) Load the tools: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`. "
+    "2) `query_brain(question)` to find where something is handled; `inspect_context(symbol)` for its "
+    "exact lines, signature, callers/callees. 3) Read only those lines. "
+    "After this one reminder the shell is not blocked again in this session."
 )
+_SEARCH_CMD = re.compile(r"^(grep|rg|ag|ack|git\s+grep|find|fd)\s")
+_SED_PRINT = re.compile(r"^sed\s+-n\s")
+_DUMP_SOURCE = re.compile(
+    r"^(cat|head|tail|less|nl)\s+[^<]*\.(py|js|ts|tsx|jsx|java|go|rs|rb|php|cs|kt|c|cc|cpp|h|hpp|sql|ipynb)\b"
+)
+_SEGMENTS = re.compile(r"\s*(?:;|&&|\|\||\n)\s*")
+DENY_COOLDOWN_SECONDS = 2 * 3600
 
 
 def looks_like_code_exploration(command: str) -> bool:
-    """Shell commands that search or dump source code (what the graph answers cheaper)."""
-    return bool(_EXPLORE_CMD.search(command))
+    """Shell commands that search or dump source code (what the graph answers cheaper).
+
+    Only the first command of each pipeline counts (`pytest | grep FAILED` filters output),
+    and heredoc bodies are ignored (a script that merely *contains* "grep" is not a search).
+    """
+    command = command.split("<<", 1)[0]
+    for segment in _SEGMENTS.split(command):
+        head = segment.split("|", 1)[0].strip().lstrip("(").strip()
+        if not head or head.startswith("cd "):
+            continue
+        if _SEARCH_CMD.match(head) or _SED_PRINT.match(head) or _DUMP_SOURCE.match(head):
+            return True
+    return False
 
 
 def handle_pre_tool_use(
@@ -267,19 +292,25 @@ def handle_pre_tool_use(
     state = _load_session_state(root)
     graph_queried = bool(state.get("graph_queried", False))
 
-    if tool_name in ("Glob", "Grep") and not graph_queried:
-        with CognoiaDB(root, enable_vec=False) as db:
-            db.record_telemetry("hook_guard", guard_redirect=1)
-        return {"decision": "advise", "reason": GRAPH_FIRST_ADVICE}
-
-    # Agents often explore with grep/sed/cat through the shell instead of the Grep tool,
-    # which bypassed the guard entirely (seen in real use). Advise at most twice a session
-    # so a legitimate shell workflow is not nagged on every command.
-    if tool_name == "Bash" and not graph_queried and looks_like_code_exploration(
-        str(tool_input.get("command") or "")
-    ):
+    exploring = tool_name in ("Glob", "Grep") or (
+        tool_name == "Bash" and looks_like_code_exploration(str(tool_input.get("command") or ""))
+    )
+    mode = load_config(root).guard_mode
+    if exploring and not graph_queried and mode != "off":
+        # Real use showed advice attached to the tool result is ignored: the agent kept
+        # reading 150-line slices with sed. Refusing the *first* exploration of a session,
+        # with instructions, makes it switch; after that the shell is never blocked again.
+        # At most one refusal per project every 2 hours: editors may re-fire SessionStart
+        # (e.g. when the MCP server reconnects), so "once per session" alone repeated it.
+        last = float(state.get("guard_denied_at") or 0)
+        if mode == "deny_once" and time.time() - last > DENY_COOLDOWN_SECONDS:
+            state["guard_denied_at"] = time.time()
+            _save_session_state(root, state)
+            with CognoiaDB(root, enable_vec=False) as db:
+                db.record_telemetry("hook_guard", guard_redirect=1)
+            return {"decision": "deny", "reason": GRAPH_FIRST_DENY}
         advised = int(state.get("bash_advised", 0))
-        if advised < 2:
+        if advised < 2:  # at most twice a session, so shell work is not nagged
             state["bash_advised"] = advised + 1
             _save_session_state(root, state)
             with CognoiaDB(root, enable_vec=False) as db:
@@ -357,6 +388,17 @@ def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
         if not isinstance(tool_input, dict):
             tool_input = {}
         res = handle_pre_tool_use(repo_root, tool_name, tool_input)
+        if res["decision"] == "deny":
+            return json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": res["reason"],
+                    }
+                },
+                ensure_ascii=False,
+            )
         if res["decision"] == "advise":
             return json.dumps(
                 {

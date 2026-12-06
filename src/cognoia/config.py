@@ -43,6 +43,10 @@ class CognoiaConfig:
     max_file_bytes: int = 1_048_576
     token_budget_session: int = 200
     token_budget_prompt: int = 300
+    # How the PreToolUse guard reacts to code exploration before the graph was consulted:
+    # "deny_once" refuses the first such command of a session with instructions (advice alone
+    # was ignored in real use), "advise" only suggests, "off" disables the guard.
+    guard_mode: str = "deny_once"
     ignore_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_PATTERNS))
 
     @property
@@ -104,6 +108,7 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         max_file_bytes=int(raw.get("max_file_bytes", defaults.max_file_bytes)),
         token_budget_session=int(raw.get("token_budget_session", defaults.token_budget_session)),
         token_budget_prompt=int(raw.get("token_budget_prompt", defaults.token_budget_prompt)),
+        guard_mode=str(raw.get("guard_mode", defaults.guard_mode)),
         ignore_patterns=list(raw.get("ignore_patterns", defaults.ignore_patterns)),
     )
 

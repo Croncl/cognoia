@@ -93,7 +93,7 @@ def test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits(tmp_path: Pat
     assert topical["inject"] and "charge_invoice" in topical["text"] and "fit" not in topical["text"]
 
 
-def test_guard_advises_on_shell_code_exploration_at_most_twice(tmp_path: Path) -> None:
+def test_guard_refuses_once_then_advises_on_shell_code_exploration(tmp_path: Path) -> None:
     from cognoia.agents.claude_hooks import (
         handle_pre_tool_use,
         handle_session_start,
@@ -109,7 +109,13 @@ def test_guard_advises_on_shell_code_exploration_at_most_twice(tmp_path: Path) -
         "cat app/servico.py",
         "rg consultar_normas",
     ]
-    ordinary = ["git status --short", "uv run pytest -q", "docker ps", "ls -la", "cat README.md", "pip check"]
+    ordinary = [
+        "git status --short", "uv run pytest -q", "docker ps", "ls -la", "cat README.md", "pip check",
+        # false positives seen live: grep filtering output, and a script that only *contains* grep
+        "uv run pytest -q 2>&1 | grep -E 'FAILED|passed' | head -8",
+        "git log --oneline | head -3",
+        "python3 - <<'EOF'\nprint('grep -E x src/a.py; sed -n 1,2p b.py')\nEOF",
+    ]
     assert all(looks_like_code_exploration(c) for c in explore)
     assert not any(looks_like_code_exploration(c) for c in ordinary)
 
@@ -126,9 +132,23 @@ def test_guard_advises_on_shell_code_exploration_at_most_twice(tmp_path: Path) -
 
     bash = lambda cmd: handle_pre_tool_use(tmp_path, "Bash", {"command": cmd})
     assert bash("git status")["decision"] == "allow"
-    first, second, third = (bash("grep -rn compute app.py") for _ in range(3))
+    refused, first, second, third = (bash("grep -rn compute app.py") for _ in range(4))
+    assert refused["decision"] == "deny" and "ToolSearch" in refused["reason"]
     assert first["decision"] == second["decision"] == "advise" and third["decision"] == "allow"
-    assert "mcp__cognoia__inspect_context" in first["reason"] and "ToolSearch" in first["reason"]
+    assert "mcp__cognoia__inspect_context" in first["reason"]
+
+    # a re-fired SessionStart (e.g. MCP reconnect) must not bring the refusal back
+    handle_session_start(tmp_path)
+    assert bash("grep -rn compute app.py")["decision"] == "advise"
+
+    # "advise" mode never refuses
+    cfg_file = tmp_path / ".cognoia" / "config.toml"
+    cfg_file.write_text(
+        cfg_file.read_text(encoding="utf-8").replace('guard_mode = "deny_once"', 'guard_mode = "advise"'),
+        encoding="utf-8",
+    )
+    handle_session_start(tmp_path)
+    assert bash("grep -rn compute app.py")["decision"] == "advise"
 
     handle_session_start(tmp_path)  # new session: counter resets
     CognoiaToolService(tmp_path).query_brain("compute")  # graph consulted: no more advice

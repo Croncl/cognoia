@@ -103,9 +103,9 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
     assert ss["tokens"] <= 200
     assert "Cognoia" in ss["text"]
 
-    # After SessionStart (graph_queried=False), broad Glob triggers hook-guard advise
+    # After SessionStart (graph_queried=False), the first broad Glob is refused once with instructions
     guard_glob = handle_pre_tool_use(tmp_path, "Glob", {"pattern": "**/*.py"})
-    assert guard_glob["decision"] == "advise"
+    assert guard_glob["decision"] == "deny"
 
     # Targeted Read with offset/limit is never blocked
     guard_read_slice = handle_pre_tool_use(
