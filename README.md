@@ -114,6 +114,43 @@ use_vec = true
 
 Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`).
 
+### O que o Cognoia altera no projeto
+
+O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o grafo. Os arquivos que ele cria ou altera são estes:
+
+| Item | Criado por | Versionar no Git? |
+|---|---|---|
+| `.cognoia/config.toml` | `init` | sim (configuração do projeto) |
+| `.cognoia/memory.db` | `init` | sim, se quiser compartilhar as memórias com o time |
+| `.cognoia/structure.db`, `session_state.json` | `init` / hooks | não (é recriado a qualquer momento) |
+| linhas no `.gitignore` | `init` | sim |
+| `.mcp.json` | `setup claudecode` | não (contém caminho absoluto) |
+| hooks em `.claude/settings.json` | `setup claudecode` | não (contém caminho absoluto) |
+| `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | opcional |
+| blocos `COGNOIA HOOK` em `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | não (ficam fora do Git) |
+
+> ⚠ O `setup claudecode` **substitui** os hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` do `.claude/settings.json`. Se o projeto já tiver hooks próprios nesses eventos, faça backup do arquivo antes e junte os dois à mão depois.
+
+### Remover de um projeto
+
+Na pasta do projeto:
+
+```bash
+cognoia hooks git uninstall            # remove só os blocos do Cognoia dos git hooks
+rm -rf .claude/skills/cognoia
+```
+
+Depois, à mão:
+
+1. No `.mcp.json`, apague a entrada `"cognoia"` de `mcpServers`. Se ela era a única, apague o arquivo.
+2. No `.claude/settings.json`, apague os hooks cujo comando começa com `cognoia hook`.
+3. No `.gitignore`, apague as linhas `.cognoia/...`.
+4. Apague a pasta de dados: `rm -rf .cognoia`. **Isso apaga as memórias.** Para guardá-las antes, rode `cognoia sync export`, que gera `.cognoia/memories.jsonl`, e copie esse arquivo para fora da pasta.
+
+Abra uma nova sessão do Claude Code para que ele pare de carregar o MCP e os hooks.
+
+Para desinstalar o comando da máquina (vale para todos os projetos): `uv tool uninstall cognoia`.
+
 ### Problemas comuns
 
 | Sintoma | Causa provável | Solução |
