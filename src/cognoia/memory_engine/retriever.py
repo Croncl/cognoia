@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -36,6 +37,29 @@ class RetrievalResult:
 
 BROAD_NODE_KINDS = ("doc_section", "file")
 BROAD_NODE_WEIGHT = 0.7
+
+
+_TEST_PATH = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.\w+$|conftest\.py$)")
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def extract_identifiers(text: str) -> list[str]:
+    """Tokens that look like code names: snake_case, camelCase/PascalCase or dotted.
+
+    Plain words are left out on purpose: in Portuguese prompts words like "buscar" or
+    "construir" are also function names, and pinning them would hijack ordinary questions.
+    """
+    found: list[str] = []
+    for tok in _IDENT.findall(text):
+        last = tok.rsplit(".", 1)[-1]
+        looks_like_code = (
+            "_" in tok.strip("_")
+            or "." in tok
+            or any(c.isupper() for c in last[1:]) and any(c.islower() for c in last)
+        )
+        if looks_like_code and len(last) >= 3 and tok not in found:
+            found.append(tok)
+    return found
 
 
 def _same_branch(rows: list[Any], branch_prefix: str | None) -> list[Any]:
@@ -196,6 +220,22 @@ class HybridRetriever:
                     ):
                         _add_rank("memory", mid, idx, "dense")
 
+        # Stage 2b: identifiers named inside a sentence ("como funciona gerar_chunks?").
+        # Stage 1 only fires when the whole query is a name; agents usually mention the
+        # symbol in passing. A named symbol of this branch goes to the top with a score that
+        # clears the STRONG gate, while the rest of the question still ranks the other hits.
+        if scope in ("all", "code"):
+            for ident in extract_identifiers(clean_query):
+                rows = self.db.find_nodes_by_name(ident, branch=branch)
+                if not rows and "." in ident:  # `Class.method` / `module.func`: stored by short name
+                    short = ident.rsplit(".", 1)[-1]
+                    rows = [r for r in self.db.find_nodes_by_name(short, branch=branch) if r["id"].endswith(ident)]
+                    rows = rows or self.db.find_nodes_by_name(short, branch=branch)
+                for row in rows[:3]:
+                    key = ("code", row["id"])
+                    rrf_scores[key] = rrf_scores.get(key, 0.0) + self.strong_threshold
+                    reasons.setdefault(key, []).append("named")
+
         if not rrf_scores:
             return RetrievalResult(confidence="MISS", hits=[], query_profile=profile)
 
@@ -205,6 +245,9 @@ class HybridRetriever:
         # uses the unweighted score, so prompt-recall injection behaves as before.
         code_ids = [eid for (etype, eid) in rrf_scores if etype == "code"]
         broad = self.db.node_ids_of_kinds(code_ids, BROAD_NODE_KINDS) if code_ids else set()
+        # Test code too: descriptive test names (`test_bm25_...`) otherwise crowd the few
+        # recall slots with tests instead of the code under discussion.
+        broad |= {eid for eid in code_ids if _TEST_PATH.search(eid.split(":", 1)[-1].split("::", 1)[0])}
 
         def _order(kv: tuple[tuple[str, str], float]) -> float:
             (etype, eid), score = kv

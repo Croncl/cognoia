@@ -17,3 +17,7 @@
 {"query": "como tirar o cognoia de um projeto", "expect": ["Remover de um projeto"], "scope": "all"}
 {"query": "quais arquivos o cognoia cria no repositório", "expect": ["O que o Cognoia altera"], "scope": "all"}
 {"query": "como aprovar memórias que vieram de outra pessoa", "expect": ["Segurança das memórias", "memory_verify"], "scope": "all"}
+{"query": "o que prune_stale_branches faz quando a branch some do remoto", "expect": ["indexer.py::prune_stale_branches"], "scope": "code"}
+{"query": "como handle_session_start injeta o handoff", "expect": ["claude_hooks.py::handle_session_start"], "scope": "code"}
+{"query": "explica o TabPresence e o heartbeat do viewer", "expect": ["server.py::TabPresence"], "scope": "code"}
+{"query": "por que find_unused_symbols ignora testes", "expect": ["graph_ops.py::find_unused_symbols"], "scope": "code"}

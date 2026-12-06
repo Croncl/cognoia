@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **56 testes passando** (dez/2026, após os ADRs 013–026).
+  - `uv run --offline pytest -q` → **58 testes passando** (dez/2026, após os ADRs 013–027).
 
 ---
 
@@ -225,6 +225,14 @@
   - Termina com um **Status**: ✓ pronto / ! ação do usuário com o comando exato — abrir nova sessão e conferir com `/mcp` (no teste real, a extensão do VSCodium conectou o servidor do projeto só reabrindo o editor, sem aprovação gravada; o pedido de aprovação aparece apenas quando não há aprovação registrada em `.claude/settings.local.json`/`~/.claude.json`), arquivos com caminho absoluto fora do `.gitignore` (`git check-ignore`), memórias não verificadas, como ligar a busca vetorial com estimativa de tempo.
   - O que exige uma pessoa continua com a pessoa: aprovar o MCP e verificar memórias nunca são feitos automaticamente (ADR-020).
 - **Verificação:** [tests/test_init_onboarding.py](tests/test_init_onboarding.py).
+
+### ADR-027 — Símbolo Citado na Frase vai ao Topo; Testes com Menos Peso na Ordenação
+- **Contexto (revisão do uso no `previdIA_MBA`):** a mensagem "como funciona gerar_chunks e a busca BM25?" não injetava nada: a busca exata só dispara quando a pergunta inteira é um nome, e testes de nome descritivo (`test_bm25_...`) ocupavam o topo. O agente quase sempre cita símbolos no meio da frase.
+- **Decisão** ([src/cognoia/memory_engine/retriever.py](src/cognoia/memory_engine/retriever.py)):
+  - `extract_identifiers` reconhece palavras com cara de código (snake_case, camelCase/PascalCase, `Classe.metodo`); palavras simples ficam de fora de propósito, porque em português "buscar"/"construir" também são nomes de funções. Um símbolo citado que existe na branch recebe pontuação que passa do limiar `STRONG` e vai ao topo; o restante da pergunta segue ordenando os demais resultados.
+  - Código de teste entra no mesmo peso 0,7 de ordenação de docs/arquivos (ADR-024): continua encontrável, mas não ocupa os poucos espaços do recall.
+- **Resultado:** `cognoia eval` (22 perguntas, 4 novas com símbolo na frase): híbrido hit@6 77% → 82%, hit@3 68% → 73%; só texto hit@1 27% → 41%. No previdIA, a mesma mensagem passa a injetar `gerar_chunks`, a célula do notebook que o usa e `construir`, sem testes.
+- **Verificação:** [tests/test_ranking.py](tests/test_ranking.py).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.
