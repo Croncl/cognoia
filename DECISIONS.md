@@ -272,7 +272,7 @@
 ### ADR-032 — Comando `/cg`: o Pedido Explícito como Caminho Garantido
 - **Contexto:** em cinco rodadas reais no previdIA, o agente só usou o grafo quando o usuário escreveu "com cognoia" na mensagem. Aviso do hook (ADR-030), recusa do primeiro `grep` (ADR-030) e regra no `CLAUDE.md` (ADR-031) foram ignorados, inclusive com esforço `medium`. Com o pedido explícito: ~3.900 caracteres lidos contra ~23.900, com a mesma resposta.
 - **Decisão** ([src/cognoia/agents/setup.py](src/cognoia/agents/setup.py)):
-  - `setup claudecode` (e `init`) cria `.claude/commands/cg.md`: `/cg <pergunta>` envia a pergunta com o fluxo do grafo (carregar as tools, `query_brain`, `inspect_context`, ler só as linhas devolvidas, citar arquivo:linha). Um `cg.md` do usuário (sem a marca `cognoia-command: cg`) nunca é sobrescrito nem removido; o `uninstall` remove só o do Cognoia.
+  - `setup claudecode` (e `init`) cria `.claude/commands/cg.md`: `/cg <pergunta>` envia a pergunta com o fluxo do grafo (no Sonnet; carregar as tools, `query_brain` com 4 resultados, `inspect_context` em 1–2 símbolos, ler no máximo 3 trechos, resposta curta citando arquivo:linha). Um `cg.md` do usuário (sem a marca `cognoia-command: cg`) nunca é sobrescrito nem removido; o `uninstall` remove só o do Cognoia.
   - A mensagem visível do início de sessão lembra o atalho (`dica: /cg <pergunta> responde pelo grafo`); o Status do `init` confirma que o comando está pronto; o bloco do `CLAUDE.md` diz ao agente que `/cg` pede o fluxo pelo grafo.
   - Regra no `CLAUDE.md`, recall e guarda continuam ativos: custam pouco e ajudam quando funcionam.
 - **Verificação:** `test_cg_command_is_created_respects_user_command_and_is_removed` em [tests/test_uninstall.py](tests/test_uninstall.py).
