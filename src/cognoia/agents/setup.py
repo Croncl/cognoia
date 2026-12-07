@@ -108,14 +108,14 @@ CG_COMMAND_MARK = "cognoia-command: cg"
 _CG_COMMAND = f"""---
 description: Answer using the Cognoia code graph (cheaper than grep/sed exploration)
 argument-hint: <question about the code>
+model: sonnet
 ---
 <!-- {CG_COMMAND_MARK} -->
 Answer this question about the code using the Cognoia graph: $ARGUMENTS
 
-1. Load the tools if deferred: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`.
-2. Locate with `mcp__cognoia__query_brain(question)`; get exact lines, signature, callers and callees with `mcp__cognoia__inspect_context(symbol)`.
-3. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
-4. Answer citing file:line.
+1. If deferred, load the tools: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`. Then call `mcp__cognoia__query_brain(question, limit=4)`.
+2. `mcp__cognoia__inspect_context` only for the 1-2 symbols that answer the question; read at most 3 of the line ranges returned. No grep/sed unless the graph returns nothing.
+3. Answer briefly, citing file:line.
 """
 
 
