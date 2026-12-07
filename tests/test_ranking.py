@@ -89,7 +89,9 @@ def test_prompt_recall_stays_quiet_on_chit_chat_and_unrelated_hits(tmp_path: Pat
 
     named = handle_prompt_submit(tmp_path, "por que charge_invoice arredonda?")
     assert named["inject"] and "charge_invoice" in named["text"]
-    topical = handle_prompt_submit(tmp_path, "where do we round the invoice total when charging?")
+    topical = handle_prompt_submit(
+        tmp_path, "where do we round the invoice total when charging?", session_id="other"
+    )
     assert topical["inject"] and "charge_invoice" in topical["text"] and "fit" not in topical["text"]
 
 

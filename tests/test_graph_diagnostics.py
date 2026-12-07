@@ -64,9 +64,9 @@ def test_graph_diagnostics_cycles_chokepoints_hotspots_and_cli(tmp_path: Path) -
     assert mcp_diag["summary"]["circular_dependencies"] >= 1
 
     ctx = svc.inspect_context("bridge_step")
-    assert ctx["centrality"]["betweenness"] > 0
-    assert ctx["centrality"]["in_degree"] >= 1
-    assert ctx["centrality"]["out_degree"] >= 2
+    assert ctx["centrality"]["bw"] > 0
+    assert ctx["centrality"]["in"] >= 1
+    assert ctx["centrality"]["out"] >= 2
 
     # CLI `cognoia doctor --json`
     cli_res = runner.invoke(app, ["doctor", "--json", "--path", str(tmp_path)])

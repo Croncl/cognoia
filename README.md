@@ -144,7 +144,7 @@ Por que um comando: nos testes reais, o Claude só usou o grafo quando o pedido 
 
 O resto acontece sozinho:
 
-- **recall automático:** a cada mensagem, o Cognoia injeta até 3 itens relevantes (símbolos citados ou trechos que compartilham palavras com a pergunta) com arquivo e linhas; mensagens sem conteúdo ("ok", "sim") não recebem nada;
+- **recall automático:** a cada mensagem sua, o Cognoia injeta até 3 itens relevantes (símbolos citados ou trechos que compartilham boa parte das palavras da pergunta, `recall_min_score` no `config.toml`) com arquivo e linhas. Mensagens sem conteúdo ("ok", "sim") e notificações automáticas (fim de tarefa em segundo plano) não recebem nada, e um item já enviado na sessão não é enviado de novo; o handoff também vai uma vez por sessão;
 - **guarda:** se o Claude explorar com `grep`/`sed`/`cat` antes de consultar o grafo, recebe um aviso (no máximo 2 por sessão). Para recusar a primeira tentativa, use `guard_mode = "deny_once"` no `.cognoia/config.toml` (ou `"off"` para desligar);
 - **memórias:** ao resolver algo não óbvio (decisão, bug, armadilha, regra de negócio), o Claude salva uma memória no formato What / Why / Where / Learned com `remember`;
 - **handoff:** ao terminar um trabalho longo, ele grava um handoff com `session_summary`, que a próxima sessão recebe automaticamente.

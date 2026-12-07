@@ -67,13 +67,13 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
 
     ctx = svc.inspect_context("process_order", depth=1)
     assert ctx["found"] is True
-    assert ctx["targets"][0]["name"] == "process_order"
+    assert ctx["target"]["id"].endswith("::process_order")
     assert len(ctx["memories"]) == 1
-    assert any(n["name"] == "helper" for n in ctx["neighbors"])
+    assert any(" helper " in n for group in ctx["neighbors"].values() for n in group)
 
     q = svc.query_brain("process_order")
     assert q["confidence"] == "STRONG"
-    assert q["hits"][0]["title"] == "process_order"
+    assert q["hits"][0]["id"].endswith("::process_order")
 
     traced = svc.trace_path("process_order", "helper")
     assert traced["found"] is True

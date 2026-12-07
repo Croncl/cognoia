@@ -61,19 +61,54 @@ STALE_NOTE = (
 )
 
 
-def _flag_stale(result: dict[str, Any], refresh: RefreshResult, *lists: str) -> None:
-    """Mark entries whose file changed on disk but not in the graph (ADR-035)."""
-    if not refresh.stale:
-        return
-    stale = set(refresh.stale)
-    flagged = False
-    for key in lists:
-        for entry in result.get(key) or []:
-            if entry.get("file_path") in stale:
-                entry["stale"] = True
-                flagged = True
-    if flagged:
-        result["note"] = STALE_NOTE
+# Lean answers (ADR-037): ids without the branch prefix, "start-end" line ranges, no nulls,
+# no internal fields (match_reason, entity_type), one-line summaries. `inspect_context` is
+# the on-demand layer with memory bodies; both answers are capped by a token budget.
+SUMMARY_CHARS = 120
+SIGNATURE_CHARS = 200
+MIN_TOOL_BUDGET = 150
+
+
+def _tokens(obj: Any) -> int:
+    return max(1, (len(json.dumps(obj, ensure_ascii=False)) + 3) // 4)
+
+
+def _short_id(entity_id: str, branch: str) -> str:
+    prefix = f"{branch}:"
+    return entity_id.removeprefix(prefix)
+
+
+def _lines(start: int | None, end: int | None) -> str | None:
+    if start is None:
+        return None
+    return f"{start}-{end}" if end is not None and end != start else str(start)
+
+
+def _one_line(text: str | None, limit: int = SUMMARY_CHARS) -> str:
+    flat = " ".join((text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _compact_code(entry: dict[str, Any], branch: str) -> dict[str, Any]:
+    """`{id, lines, sig?, title?, stale?}`; title only when the id does not already say it."""
+    sid = _short_id(entry["id"], branch)
+    out: dict[str, Any] = {"id": sid}
+    if (lines := _lines(entry.get("start_line"), entry.get("end_line"))) is not None:
+        out["lines"] = lines
+    name = sid.rsplit("::", 1)[-1]
+    title = entry.get("title") or ""
+    if title and name not in ("<file>",) and title != name and not name.endswith(f".{title}"):
+        out["title"] = _one_line(title)
+    sig = entry.get("sig") or ""
+    if sig and sig != title and sig != entry.get("file_path"):
+        out["sig"] = _one_line(sig, SIGNATURE_CHARS)
+    if entry.get("stale"):
+        out["stale"] = True
+    return out
+
+
+def _budget(requested: int | None, default: int) -> int:
+    return max(MIN_TOOL_BUDGET, int(requested or default))
 
 
 class CognoiaToolService:
@@ -102,6 +137,8 @@ class CognoiaToolService:
         self, db: CognoiaDB, branch: str, target: str
     ) -> list[dict[str, Any]]:
         exact = db.get_node(target)
+        if exact is None and "::" in target:  # short id from a lean answer (no branch prefix)
+            exact = db.get_node(f"{branch}:{target}")
         if exact is not None:
             return [dict(exact)]
 
@@ -126,8 +163,16 @@ class CognoiaToolService:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def inspect_context(self, target: str, depth: int = 1) -> dict[str, Any]:
-        """Inspect a symbol or file: signature, line range, filtered neighbors, and memories."""
+    def inspect_context(
+        self, target: str, depth: int = 1, token_budget: int | None = None
+    ) -> dict[str, Any]:
+        """Inspect a symbol or file: signature, line range, filtered neighbors, and memories.
+
+        Lean answer (ADR-037): `target` {id, kind, sig, lines}, `also` (other matches),
+        `neighbors` grouped by file as "->CALLS name 12-30" (-> outgoing, <- incoming),
+        anchored `memories` with their bodies. Over `token_budget` (default
+        `token_budget_tool`), neighbors are dropped from the end, then memory bodies are cut.
+        """
         _mark_graph_queried(self.repo_root)
         git_ctx = get_git_context(self.repo_root)
         depth = max(1, min(depth, 3))
@@ -206,28 +251,72 @@ class CognoiaToolService:
                 "surfaced",
                 "inspect_context",
             )
-            result = {
-                "found": True,
-                "branch": git_ctx.branch,
-                "centrality": node_centrality_profile(graph, primary_id),
-                "targets": [
-                    {
-                        "id": n["id"],
-                        "kind": n["kind"],
-                        "name": n["name"],
-                        "signature": n["signature"],
-                        "file_path": n["file_path"],
-                        "start_line": n["start_line"],
-                        "end_line": n["end_line"],
-                    }
-                    for n in nodes[:5]
-                ],
-                "neighbors": neighbors[:15],
-                "memories": active_memories,
-                "staleness_alerts": staleness_alerts,
+            branch = git_ctx.branch
+            stale = set(refresh.stale or [])
+            central = node_centrality_profile(graph, primary_id)
+            head = {
+                "id": _short_id(primary_id, branch),
+                "kind": primary["kind"],
+                **({"sig": _one_line(primary["signature"], SIGNATURE_CHARS)} if primary.get("signature") else {}),
+                **({"lines": ln} if (ln := _lines(primary["start_line"], primary["end_line"])) else {}),
+                **({"stale": True} if primary.get("file_path") in stale else {}),
             }
-            _flag_stale(result, refresh, "targets", "neighbors")
-            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
+            also = [
+                f"{_short_id(n['id'], branch)} {_lines(n['start_line'], n['end_line']) or ''}".strip()
+                for n in nodes[1:5]
+            ]
+            nbr_items: list[tuple[str, str]] = []
+            for nb in neighbors[:15]:
+                arrow = "->" if nb["direction"] == "outgoing" else "<-"
+                name = _short_id(nb["id"], branch).rsplit("::", 1)[-1]
+                fp = nb.get("file_path") or "?"
+                text = f"{arrow}{nb.get('edge_type') or 'REL'} {name} {_lines(nb.get('start_line'), nb.get('end_line')) or ''}"
+                nbr_items.append((fp + (" (stale)" if fp in stale else ""), text.strip()))
+
+            def _mem(e: dict[str, Any], with_status: bool) -> dict[str, Any]:
+                out = {"id": e["id"], "kind": e["kind"], "title": e["title"], "body": e["body"]}
+                if with_status:
+                    out["status"] = e["status"]
+                if not e["verified"]:
+                    out["verified"] = False
+                return out
+
+            budget = _budget(token_budget, self.cfg.token_budget_tool)
+
+            def _build(n_nbrs: int, body_chars: int | None) -> dict[str, Any]:
+                grouped: dict[str, list[str]] = {}
+                for fp, text in nbr_items[:n_nbrs]:
+                    grouped.setdefault(fp, []).append(text)
+                mems = [_mem(e, False) for e in active_memories] + [_mem(e, True) for e in staleness_alerts]
+                if body_chars is not None:
+                    for m in mems:
+                        if len(m["body"]) > body_chars:
+                            m["body"] = m["body"][:body_chars].rstrip() + "… (cut by token_budget)"
+                res: dict[str, Any] = {"found": True, "branch": branch, "target": head}
+                if also:
+                    res["also"] = also
+                res["centrality"] = {"in": central["in_degree"], "out": central["out_degree"], "bw": central["betweenness"]}
+                if grouped:
+                    res["neighbors"] = grouped
+                if mems:
+                    res["memories"] = mems
+                if n_nbrs < len(nbr_items):
+                    res["omitted"] = (
+                        f"{len(nbr_items) - n_nbrs} neighbors over token_budget={budget}; "
+                        "pass a larger token_budget to see them"
+                    )
+                return res
+
+            n_nbrs = len(nbr_items)
+            result = _build(n_nbrs, None)
+            while _tokens(result) > budget and n_nbrs > 0:
+                n_nbrs -= 1
+                result = _build(n_nbrs, None)
+            if _tokens(result) > budget:
+                result = _build(0, 300)
+            if primary.get("file_path") in stale or any(nb.get("file_path") in stale for nb in neighbors[:15]):
+                result["note"] = STALE_NOTE
+            payload_tokens = _tokens(result)
             slice_tokens = db.estimate_line_slice_tokens(
                 primary["file_path"], primary["start_line"], primary["end_line"]
             )
@@ -246,8 +335,14 @@ class CognoiaToolService:
         question: str,
         scope: str = "all",
         limit: int = 6,
+        token_budget: int | None = None,
     ) -> dict[str, Any]:
-        """Hybrid search returning compact titles/summaries and line ranges (no full files)."""
+        """Hybrid search returning compact titles/summaries and line ranges (no full files).
+
+        Lean answer (ADR-037), first layer of progressive disclosure: code hits are
+        {id, lines, sig}, memory hits {id, memory: title, summary} with one-line summaries;
+        bodies come from `inspect_context`. Hits over `token_budget` are dropped from the end.
+        """
         _mark_graph_queried(self.repo_root)
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
@@ -271,28 +366,48 @@ class CognoiaToolService:
                 "surfaced",
                 "query_brain",
             )
-            result = {
-                "confidence": res.confidence,
-                "branch": git_ctx.branch,
-                "hits": [
-                    {
-                        "entity_type": h.entity_type,
-                        "entity_id": h.entity_id,
-                        "title": h.title,
-                        "summary": WITHHELD if h.entity_id in unverified_ids else h.summary,
-                        **({"verified": False} if h.entity_id in unverified_ids else {}),
-                        "file_path": h.file_path,
-                        "start_line": h.start_line,
-                        "end_line": h.end_line,
-                        "status": h.status,
-                        "match_reason": h.match_reason,
+            stale = set(refresh.stale or [])
+            hits: list[dict[str, Any]] = []
+            for h in res.hits:
+                if h.entity_type == "memory":
+                    unverified = h.entity_id in unverified_ids
+                    mem: dict[str, Any] = {
+                        "id": h.entity_id,
+                        "memory": _one_line(h.title),
+                        "summary": WITHHELD if unverified else _one_line(h.summary),
                     }
-                    for h in res.hits
-                ],
-            }
-            _flag_stale(result, refresh, "hits")
-            payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
-            hit_files = [h["file_path"] for h in result["hits"] if h.get("file_path")]
+                    if unverified:
+                        mem["verified"] = False
+                    if h.status and h.status != "active":
+                        mem["status"] = h.status
+                    hits.append(mem)
+                else:
+                    hits.append(
+                        _compact_code(
+                            {
+                                "id": h.entity_id,
+                                "title": h.title,
+                                "sig": h.summary,
+                                "file_path": h.file_path,
+                                "start_line": h.start_line,
+                                "end_line": h.end_line,
+                                "stale": h.file_path in stale,
+                            },
+                            git_ctx.branch,
+                        )
+                    )
+            result: dict[str, Any] = {"confidence": res.confidence, "branch": git_ctx.branch, "hits": hits}
+            budget = _budget(token_budget, self.cfg.token_budget_tool)
+            dropped = 0
+            while _tokens(result) > budget and len(result["hits"]) > 1:
+                result["hits"].pop()
+                dropped += 1
+            if dropped:
+                result["omitted"] = f"{dropped} hits over token_budget={budget}"
+            if any(h.get("stale") for h in result["hits"]):
+                result["note"] = STALE_NOTE
+            payload_tokens = _tokens(result)
+            hit_files = [h.file_path for h in res.hits if h.file_path]
             baseline = db.estimate_files_tokens(hit_files) if hit_files else payload_tokens
             db.record_telemetry(
                 "query_brain",
@@ -625,14 +740,19 @@ def create_mcp_server(repo_root: Path):
     svc = CognoiaToolService(repo_root)
 
     @mcp.tool()
-    def inspect_context(target: str, depth: int = 1) -> dict[str, Any]:
-        """Return symbol/file signature, line range, neighbors, and anchored memories."""
-        return svc.inspect_context(target=target, depth=depth)
+    def inspect_context(target: str, depth: int = 1, token_budget: int | None = None) -> dict[str, Any]:
+        """Symbol or file details: signature, `lines` (start-end), callers/callees grouped by
+        file ("->CALLS name 12-30" outgoing, "<-" incoming) and anchored memories with bodies.
+        `target`: a name, a hit id ("path::Name") or a file path."""
+        return svc.inspect_context(target=target, depth=depth, token_budget=token_budget)
 
     @mcp.tool()
-    def query_brain(question: str, scope: str = "all", limit: int = 6) -> dict[str, Any]:
-        """Hybrid search across code nodes and memories with confidence gating."""
-        return svc.query_brain(question=question, scope=scope, limit=limit)
+    def query_brain(
+        question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None
+    ) -> dict[str, Any]:
+        """Hybrid search over code and memories. Hits: code {id, lines, sig}, memory
+        {id, memory, summary}. Pass a hit id to inspect_context for details and memory bodies."""
+        return svc.query_brain(question=question, scope=scope, limit=limit, token_budget=token_budget)
 
     @mcp.tool()
     def trace_path(src: str, dst: str) -> dict[str, Any]:

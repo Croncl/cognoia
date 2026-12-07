@@ -43,6 +43,11 @@ class CognoiaConfig:
     max_file_bytes: int = 1_048_576
     token_budget_session: int = 200
     token_budget_prompt: int = 300
+    # Default size cap of a `query_brain` / `inspect_context` answer (~4 chars per token).
+    token_budget_tool: int = 800
+    # Prompt recall injects a hit only if it covers this share of the prompt's content words
+    # (counted up to 4 words; a symbol named in the prompt always counts as 1.0).
+    recall_min_score: float = 0.6
     # How the PreToolUse guard reacts to code exploration before the graph was consulted:
     # "deny_once" refuses the first such command of a session with instructions (advice alone
     # was ignored in real use), "advise" only suggests, "off" disables the guard.
@@ -108,6 +113,8 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         max_file_bytes=int(raw.get("max_file_bytes", defaults.max_file_bytes)),
         token_budget_session=int(raw.get("token_budget_session", defaults.token_budget_session)),
         token_budget_prompt=int(raw.get("token_budget_prompt", defaults.token_budget_prompt)),
+        token_budget_tool=int(raw.get("token_budget_tool", defaults.token_budget_tool)),
+        recall_min_score=float(raw.get("recall_min_score", defaults.recall_min_score)),
         guard_mode=str(raw.get("guard_mode", defaults.guard_mode)),
         ignore_patterns=list(raw.get("ignore_patterns", defaults.ignore_patterns)),
     )

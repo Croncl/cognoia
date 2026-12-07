@@ -53,26 +53,63 @@ def _save_session_state(repo_root: Path, state: dict[str, Any]) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
+MAX_TRACKED_SESSIONS = 8
+
+
+def _session_entry(state: dict[str, Any], session_id: str | None) -> dict[str, Any]:
+    """Per-session record of what was already put in the agent's context (dedupe).
+
+    Keyed by Claude Code's `session_id`; clients without one share "default". Only the most
+    recent `MAX_TRACKED_SESSIONS` are kept, so the file stays small.
+    """
+    sessions: dict[str, Any] = state.setdefault("sessions", {})
+    entry = sessions.setdefault(session_id or "default", {"sent": []})
+    entry["t"] = time.time()
+    if len(sessions) > MAX_TRACKED_SESSIONS:
+        for old in sorted(sessions, key=lambda k: sessions[k].get("t", 0))[:-MAX_TRACKED_SESSIONS]:
+            del sessions[old]
+    return entry
+
+
 HANDOFF_TOKEN_BUDGET = 300
 
 
-def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, Any]:
+def handle_session_start(
+    repo_root: Path, source: str = "startup", session_id: str | None = None
+) -> dict[str, Any]:
     """Build SessionStart context (status <=200 tokens + last handoff <=300 tokens).
 
     `source` is Claude Code's SessionStart source (`startup`, `resume`, `clear`, `compact`).
     The session-tracking state is only reset for a genuinely new session.
+
+    Dedupe (ADR-037): the handoff and global rules go to a session once. A `resume`, or a
+    `startup` re-fired for the same `session_id` (editors do this when the MCP server
+    reconnects), finds them still in the transcript and gets only the status line. `clear`
+    and `compact` empty the context, so they get everything again and reset the recall dedupe.
     """
     root = repo_root.resolve()
     cfg = load_config(root)
     git_ctx = get_git_context(root)
+    state = _load_session_state(root)
     if source in ("startup", "clear"):
-        previous = _load_session_state(root)
         fresh: dict[str, Any] = {"graph_queried": False, "read_counts": {}}
-        if previous.get("guard_denied_at"):  # the refusal cooldown outlives sessions
-            fresh["guard_denied_at"] = previous["guard_denied_at"]
+        if state.get("guard_denied_at"):  # the refusal cooldown outlives sessions
+            fresh["guard_denied_at"] = state["guard_denied_at"]
         fresh["seen_hashes"] = _working_tree_snapshot(root)  # edits before this session: not ours
         fresh["edited_since_memory"] = []
-        _save_session_state(root, fresh)
+        fresh["sessions"] = state.get("sessions") or {}
+        state = fresh
+    already = bool((state.get("sessions") or {}).get(session_id or "default", {}).get("context_sent"))
+    if source in ("clear", "compact"):
+        deliver = True
+    elif source == "resume":
+        deliver = not already
+    else:
+        deliver = session_id is None or not already
+    entry = _session_entry(state, session_id)
+    if deliver:
+        entry["sent"] = []
+        entry["context_sent"] = True
 
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
@@ -87,17 +124,21 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
         if handoff is not None and not load_trust(db).is_trusted(handoff):
             handoff = None
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
+        if not deliver:
+            globals_active, handoff = [], None
         delivered = [m.id for m in globals_active] if 0 < len(globals_active) < 5 else []
-        db.record_memory_events(delivered + ([handoff.id] if handoff else []), "surfaced", "session_start")
+        delivered += [handoff.id] if handoff else []
+        db.record_memory_events(delivered, "surfaced", "session_start")
+    entry["sent"] = list(dict.fromkeys(entry.get("sent", []) + delivered))
+    _save_session_state(root, state)
 
-    lines = [
-        f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}",
-        (
+    lines = [f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}"]
+    if deliver:  # the how-to line is already in the transcript on a resume
+        lines.append(
             "To explore or explain code, ask the graph before grep/sed/cat: mcp__cognoia__query_brain "
             "(where/how something works) and mcp__cognoia__inspect_context (symbol lines, callers), "
             "then read only those lines. Load them with ToolSearch if deferred."
-        ),
-    ]
+        )
     if s["memories_stale"] > 0:
         lines.append(
             f"ALERT: {s['memories_stale']} stale/needs_review memories pending (`memory_ops` / `cognoia stale`)."
@@ -167,6 +208,50 @@ def is_relevant_to_prompt(hit: Any, words: list[str], indexed_text: str = "") ->
     return sum(1 for w in words if w in hay) >= 2
 
 
+def recall_score(hit: Any, words: list[str], indexed_text: str = "") -> float:
+    """How well a hit covers the prompt, 0..1 (ADR-037).
+
+    A symbol named in the prompt scores 1.0. Otherwise the share of the prompt's content words
+    found in the hit, counted up to 4 words, so a long prompt needs 3 matches and not just 2;
+    fewer than 2 matches always scores 0 (a single common word is not a topic).
+    """
+    reason = hit.match_reason or ""
+    if "named" in reason or "exact_symbol" in reason:
+        return 1.0
+    hay = f"{hit.title} {hit.summary} {hit.file_path or ''} {indexed_text}".lower()
+    matched = sum(1 for w in words if w in hay)
+    if matched < 2:
+        return 0.0
+    return min(1.0, matched / min(len(words), 4))
+
+
+# Text Claude Code (or the user's tools) put in the prompt that the user did not type:
+# background-task notifications, system reminders, local command output.
+_SYSTEM_TAGS = (
+    "task-notification",
+    "system-reminder",
+    "local-command-stdout",
+    "local-command-stderr",
+    "local-command-caveat",
+    "bash-stdout",
+    "bash-stderr",
+)
+_SYSTEM_BLOCK = re.compile(rf"<({'|'.join(_SYSTEM_TAGS)})\b[^>]*>.*?</\1>", re.DOTALL)
+_SYSTEM_OPEN = re.compile(rf"^\s*<({'|'.join(_SYSTEM_TAGS)})\b")
+
+
+def is_user_message(prompt: str) -> bool:
+    """False for prompts that only carry system text (e.g. a background task finishing).
+
+    Real use: those notifications reached `UserPromptSubmit` and each one got a recall
+    and the memory nudge, though nobody had asked anything.
+    """
+    rest = _SYSTEM_BLOCK.sub(" ", prompt).strip()
+    if not rest or _SYSTEM_OPEN.match(rest):
+        return False
+    return not rest.startswith("[SYSTEM NOTIFICATION")
+
+
 NUDGE_MIN_FILES = 3
 MEMORY_NUDGE = (
     "Cognoia: {n} files changed since the last saved memory ({files}). If that work produced "
@@ -225,9 +310,16 @@ def handle_prompt_submit(
     prompt: str,
     *,
     embedder: EmbedderProtocol | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
-    """Recall for the prompt, plus the memory nudge when files changed without a memory."""
-    res = _prompt_recall(repo_root, prompt, embedder=embedder)
+    """Recall for the prompt, plus the memory nudge when files changed without a memory.
+
+    Nothing at all for prompts that are only system text (task notifications): the nudge
+    waits for the next message the user actually types.
+    """
+    if not is_user_message(prompt):
+        return {"inject": False, "confidence": "MISS", "text": "", "tokens": 0, "system": True}
+    res = _prompt_recall(repo_root, prompt, embedder=embedder, session_id=session_id)
     nudge = memory_nudge(repo_root.resolve())
     if not nudge:
         return res
@@ -240,6 +332,7 @@ def _prompt_recall(
     prompt: str,
     *,
     embedder: EmbedderProtocol | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Fast recall on every user message: lexical search + symbols named in the prompt.
 
@@ -250,7 +343,9 @@ def _prompt_recall(
     * a hit is injected only if it is a symbol named in the prompt or shares at least two
       content words with it. RRF scores are rank-based, so "STRONG" alone let unrelated
       hits through whenever a common word ranked first in two channels; this filter, not the
-      score, decides (STRONG or WEAK hits that pass it are injected, MISS never).
+      score, decides (STRONG or WEAK hits that pass it are injected, MISS never);
+    * the filter is `recall_score >= cfg.recall_min_score` (ADR-037);
+    * a hit already injected in this session (`session_id`) is not injected again.
     `embedder` is accepted for tests and callers that already hold a loaded model.
     """
     root = repo_root.resolve()
@@ -267,7 +362,9 @@ def _prompt_recall(
         retriever = HybridRetriever(db, embedder=embedder)
         res = retriever.fast_prompt_recall(prompt, branch=git_ctx.branch, limit=6)
         relevant = [
-            h for h in res.hits if is_relevant_to_prompt(h, words, db.search_text(h.entity_type, h.entity_id))
+            h
+            for h in res.hits
+            if recall_score(h, words, db.search_text(h.entity_type, h.entity_id)) >= cfg.recall_min_score
         ]
 
         # The relevance filter above is the real quality gate; with a single lexical channel
@@ -289,8 +386,18 @@ def _prompt_recall(
             if h.entity_type != "memory"
             or ((m := db.get_memory(h.entity_id)) is not None and trust.is_trusted(m))
         ]
+        state = _load_session_state(root)
+        entry = _session_entry(state, session_id)
+        sent = set(entry.get("sent") or [])
+        fresh = [h for h in hits if h.entity_id not in sent]
+        if hits and not fresh:
+            db.record_telemetry("prompt_recall", tokens_saved_est=0, gated_skip=1)
+            return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0, "deduped": True}
+        hits = fresh
         if not hits:
             return {"inject": False, "confidence": res.confidence, "text": "", "tokens": 0}
+        entry["sent"] = list(sent | {h.entity_id for h in hits[:3]})
+        _save_session_state(root, state)
 
         db.record_memory_events(
             [h.entity_id for h in hits[:3] if h.entity_type == "memory"], "surfaced", "prompt_recall"
@@ -431,6 +538,11 @@ def _context_output(event_name: str, text: str, notice: str | None = None) -> st
     return json.dumps(out, ensure_ascii=False)
 
 
+def _session_id(payload: dict[str, Any]) -> str | None:
+    sid = payload.get("session_id")
+    return str(sid) if sid else None
+
+
 def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
     """Process JSON hook payload from stdin and emit hook-compatible JSON output."""
     payload: dict[str, Any] = {}
@@ -441,12 +553,14 @@ def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
             payload = {"prompt": raw_stdin}
 
     if event == "session-start":
-        res = handle_session_start(repo_root, str(payload.get("source") or "startup"))
+        res = handle_session_start(
+            repo_root, str(payload.get("source") or "startup"), _session_id(payload)
+        )
         return _context_output("SessionStart", res["text"], res["notice"])
 
     if event == "prompt-submit":
         prompt = str(payload.get("prompt") or payload.get("user_prompt") or "")
-        res = handle_prompt_submit(repo_root, prompt)
+        res = handle_prompt_submit(repo_root, prompt, session_id=_session_id(payload))
         if not res["inject"]:
             return json.dumps({})
         notice = f"🧠 Cognoia: contexto do grafo injetado (~{res['tokens']} tokens)"

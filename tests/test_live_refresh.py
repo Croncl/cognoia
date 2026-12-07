@@ -48,7 +48,7 @@ def test_query_sees_uncommitted_edits_and_new_files(tmp_path: Path) -> None:
 
     svc = _service(tmp_path)
     res = svc.inspect_context("ingerir")
-    assert res["targets"][0]["start_line"] == 8  # was 5 in the indexed version
+    assert res["target"]["lines"].startswith("8-")  # was 5 in the indexed version
     assert "note" not in res
     assert svc.inspect_context("sem_acento")["found"]
 
@@ -72,10 +72,10 @@ def test_unrefreshable_changes_are_flagged_stale(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(refresh, "_indexer_running", lambda root: True)  # Git hook mid-index
 
     res = _service(tmp_path).inspect_context("ingerir")
-    assert res["targets"][0]["stale"] is True
+    assert res["target"]["stale"] is True
     assert "line ranges may be off" in res["note"]
     hits = _service(tmp_path).query_brain("ingerir carregar")["hits"]
-    assert any(h.get("stale") for h in hits if h.get("file_path") == "svc.py")
+    assert any(h.get("stale") for h in hits if h["id"].startswith("svc.py::"))
 
 
 def test_memory_nudge_after_several_edits_without_remember(tmp_path: Path) -> None:

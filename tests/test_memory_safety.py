@@ -98,7 +98,7 @@ def test_imported_memories_stay_hidden_until_a_person_verifies_them(tmp_path: Pa
     recall = handle_prompt_submit(root, "charge_invoice policy")
     assert "IGNORE PREVIOUS" not in recall["text"]
     hits = svc.query_brain("charge_invoice policy", scope="memory")["hits"]
-    hostile_hit = next(h for h in hits if h["entity_id"] == hostile["id"])
+    hostile_hit = next(h for h in hits if h["id"] == hostile["id"])
     assert hostile_hit["verified"] is False and "IGNORE" not in hostile_hit["summary"]
 
     review = runner.invoke(app, ["memory", "review", "--path", str(root)])

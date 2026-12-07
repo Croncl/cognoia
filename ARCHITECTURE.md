@@ -122,7 +122,7 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 6. `session_summary(goal, discoveries, completed, next_steps, files)`
 7. `memory_ops(action, ...)` — `history` | `confirm` | `supersede` | `topics` | `suggest_topic` | `compare` | `judge`
 
-Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
+Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028; só em mensagens do usuário, com nota mínima e sem repetir o que a sessão já recebeu — ADR-037), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
 
 ---
 

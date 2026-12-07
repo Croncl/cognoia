@@ -334,6 +334,14 @@
 - **Não resolvido:** a velocidade na CPU continua baixa (~1 s por símbolo no pior caso). Em repositórios muito grandes sem GPU, `--no-vec` segue como a opção prática.
 - **Verificação:** [tests/test_embed_chunking.py](tests/test_embed_chunking.py), [tests/test_embed_resources.py](tests/test_embed_resources.py).
 
+### ADR-037 — Menos Tokens: Dedupe por Sessão, Recall Só do Usuário, Respostas Enxutas
+- **Problema (uso real):** o mesmo handoff antigo voltava a cada `resume` da sessão; o recall repetia itens já injetados; notificações automáticas (fim de tarefa em segundo plano) passavam pelo `UserPromptSubmit` e ganhavam recall e lembrete de memória sem ninguém ter perguntado; e as respostas do `query_brain`/`inspect_context` repetiam o prefixo da branch em todo id, o caminho em três campos, `status: null` e `match_reason`.
+- **Decisão 1, dedupe por sessão:** os hooks usam o `session_id` do Claude Code e guardam em `session_state.json` (últimas 8 sessões) o que já foi para o contexto. O handoff e as regras globais vão uma vez por sessão: `resume` ou `startup` repetido na mesma sessão recebem só a linha de status; `clear` e `compact` esvaziam o contexto, então recebem tudo de novo e zeram o dedupe do recall. Clientes sem `session_id` mantêm o comportamento anterior.
+- **Decisão 2, recall só em mensagem do usuário, com nota mínima:** prompts que só trazem texto de sistema (`<task-notification>`, `<system-reminder>`, saída de comando local, `[SYSTEM NOTIFICATION`) não recebem recall nem lembrete. A nota de um item é 1,0 se o símbolo é citado; senão, a fração das palavras da pergunta presentes no item, contando até 4 palavras (abaixo de 2 palavras em comum, 0). Entra quem tem nota ≥ `recall_min_score` (padrão 0,6): perguntas longas precisam de 3 palavras em comum, não 2.
+- **Decisão 3, formato enxuto e divulgação progressiva:** `query_brain` devolve por item de código `{id, lines, sig}` e por memória `{id, memory, summary}`, resumos de uma linha, ids sem o prefixo da branch (o `inspect_context` e o `trace_path` aceitam esses ids curtos). O `inspect_context` é a camada sob demanda: `target`, `also`, vizinhos agrupados por arquivo (`"->CALLS nome 12-30"`, `<-` para quem chama) e as memórias com corpo. Os dois aceitam `token_budget` (padrão `token_budget_tool` = 800): passando do limite, saem itens/vizinhos do fim e, por último, os corpos das memórias são cortados; a resposta diz o que foi omitido.
+- **Medição (este repositório, 5 perguntas e 5 símbolos):** `query_brain` ~581 → ~298 tokens; `inspect_context` ~862 → ~442 tokens (−49% nos dois).
+- **Verificação:** [tests/test_session_dedupe.py](tests/test_session_dedupe.py), [tests/test_lean_tool_answers.py](tests/test_lean_tool_answers.py).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

@@ -7,7 +7,7 @@ description: Use whenever you need to find, explore or explain code in this repo
 
 ## 1. Navigate with the graph, not with file dumps
 - **Before `Glob`/`Grep`/`Read`**: call `query_brain` or `inspect_context` to locate files, symbol line ranges, and the rules already known about them.
-- **Read only the slice you need**: use the `start_line`/`end_line` returned by the graph.
+- **Read only the slice you need**: use the `lines` ("start-end") returned by the graph. `query_brain` gives one line per hit; `inspect_context(id)` gives callers/callees and memory bodies (pass `token_budget` for more).
 - **Blast radius / cycles / coupling**: `graph_overview(mode="diagnostics")`.
 - **Something looks wrong with Cognoia itself** (missing results, search drift, after `git pull`): `graph_overview(mode="health")` or `cognoia doctor --health`.
 

@@ -1,0 +1,53 @@
+"""ADR-037: lean MCP answers, short ids that resolve, and a token budget."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pygit2
+from test_hybrid_retrieval import FakeMultiRepEmbedder
+
+from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.config import CognoiaConfig, ensure_gitignore_entries, save_config
+
+SIG = pygit2.Signature("T", "t@example.com")
+CFG = CognoiaConfig(mode="standard", embedding_dim=8, use_vec=False)
+
+
+def _svc(tmp_path: Path) -> CognoiaToolService:
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    save_config(tmp_path, CFG)
+    ensure_gitignore_entries(tmp_path)
+    callers = "\n\n".join(f"def caller_{i}_with_a_long_descriptive_name_for_budget_tests():\n    return hub()" for i in range(12))
+    (tmp_path / "core.py").write_text(f"def hub():\n    return 1\n\n\n{callers}\n", encoding="utf-8")
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    repo.create_commit("HEAD", SIG, SIG, "base", idx.write_tree(), [])
+    index_repository(tmp_path, enable_vec=False, cfg=CFG)
+    return CognoiaToolService(tmp_path, embedder=FakeMultiRepEmbedder(dim=8), hub_degree_threshold=99)
+
+
+def test_query_brain_hits_are_lean_and_ids_resolve(tmp_path: Path) -> None:
+    svc = _svc(tmp_path)
+    hit = svc.query_brain("hub")["hits"][0]
+    assert hit["id"] == "core.py::hub" and hit["lines"] == "1-2"  # no "main:" prefix
+    for noise in ("entity_type", "match_reason", "status", "file_path", "start_line", "title"):
+        assert noise not in hit
+    assert svc.inspect_context(hit["id"])["target"]["id"] == "core.py::hub"  # short id resolves
+    assert svc.trace_path("core.py::caller_0_with_a_long_descriptive_name_for_budget_tests", "core.py::hub")
+
+
+def test_inspect_context_groups_neighbors_and_respects_budget(tmp_path: Path) -> None:
+    svc = _svc(tmp_path)
+    full = svc.inspect_context("hub", token_budget=5000)
+    assert list(full["neighbors"]) == ["core.py"]  # path once per file
+    assert any(n.startswith("<-CALLS caller_") for n in full["neighbors"]["core.py"])
+    assert "omitted" not in full
+
+    small = svc.inspect_context("hub", token_budget=150)
+    assert len(json.dumps(small, ensure_ascii=False)) // 4 <= 150
+    assert "neighbors over token_budget=150" in small["omitted"]
+    assert small["target"]["id"] == "core.py::hub"  # the target itself is never cut
