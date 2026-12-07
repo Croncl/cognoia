@@ -21,6 +21,9 @@ from cognoia.git_bridge.diff import (
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
+# Nodes encoded (and written) per embedder call; bounds peak RAM on large repositories.
+EMBED_CHUNK = 512
+
 
 @dataclass
 class IndexSummary:
@@ -457,26 +460,28 @@ def index_repository(
                     reused_vectors += 1
                 else:
                     to_encode.append(node)
-            texts = [f"{n.name} {n.signature or ''}\n{n.content_for_fts[:1500]}" for n in to_encode]
-            encoded = active_embedder.encode_code(texts) if texts else None
-            for node, dense_vec, sparse_vec in zip(
-                to_encode, encoded.dense if encoded else [], encoded.sparse if encoded else [], strict=True
-            ):
-                if sparse_vec:
-                    db.upsert_sparse_vector(node.id, "code", sparse_vec)
-                if db.vec_loaded and dense_vec:
-                    db.upsert_code_dense(node.id, dense_vec)
-            db.commit_structure()
+            # Encode and store in chunks so memory stays flat however large the repository is.
+            for start in range(0, len(to_encode), EMBED_CHUNK):
+                chunk = to_encode[start : start + EMBED_CHUNK]
+                texts = [f"{n.name} {n.signature or ''}\n{n.content_for_fts[:1500]}" for n in chunk]
+                encoded = active_embedder.encode_code(texts)
+                for node, dense_vec, sparse_vec in zip(chunk, encoded.dense, encoded.sparse, strict=True):
+                    if sparse_vec:
+                        db.upsert_sparse_vector(node.id, "code", sparse_vec)
+                    if db.vec_loaded and dense_vec:
+                        db.upsert_code_dense(node.id, dense_vec)
+                db.commit_structure()
 
         # Backfill dense embeddings for existing memories when transitioning from --no-vec or dim change
         memories_backfilled = 0
         if active_embedder is not None and db.vec_loaded:
             missing_mems = db.get_memories_missing_dense_vec()
             if missing_mems:
-                mem_texts = [f"{m.title}\n{m.body}" for m in missing_mems]
-                mem_vecs = active_embedder.encode_memories(mem_texts)
-                for mem_rec, mem_vec in zip(missing_mems, mem_vecs, strict=True):
-                    db.upsert_memory_dense(mem_rec.id, mem_vec)
+                for start in range(0, len(missing_mems), EMBED_CHUNK):
+                    chunk_mems = missing_mems[start : start + EMBED_CHUNK]
+                    mem_vecs = active_embedder.encode_memories([f"{m.title}\n{m.body}" for m in chunk_mems])
+                    for mem_rec, mem_vec in zip(chunk_mems, mem_vecs, strict=True):
+                        db.upsert_memory_dense(mem_rec.id, mem_vec)
                 memories_backfilled = len(missing_mems)
 
         if all_direct_edges:

@@ -68,6 +68,8 @@ Ele faz tudo o que pode sozinho:
 - configura o Claude Code (skill, servidor MCP e hooks), o mesmo que `cognoia setup claudecode`;
 - instala os git hooks, que mantêm o índice atualizado depois de commits e checkouts.
 
+O Cognoia detecta sozinho uma GPU NVIDIA (CUDA) ou Apple (MPS). Sem nenhuma das duas, os embeddings rodam na CPU em lotes pequenos e em blocos de 512 símbolos gravados um a um, então o pico de RAM fica em torno de 3 GB qualquer que seja o tamanho do repositório. O lote é de 16 trechos com 8 GB ou mais de RAM livre, de 8 com 4 GB e de 4 abaixo disso. Para não travar o editor, o Cognoia usa metade dos núcleos que o processo pode usar (respeitando afinidade de CPU e limites de container). Dá para ajustar com `COGNOIA_EMBED_BATCH` (tamanho do lote) e `COGNOIA_EMBED_THREADS` (threads da CPU).
+
 No fim mostra um **Status**: ✓ para o que está pronto e **!** para o que só você pode fazer, com o comando exato. Por exemplo:
 
 ```

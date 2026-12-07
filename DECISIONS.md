@@ -327,6 +327,13 @@
 - **Retomar quando:** houver centenas de memórias ativas **e** algumas semanas de dados do ADR-022, **e** o `cognoia eval` mostrar perda de precisão por excesso de candidatos.
 - **Quando implementado:** pontuar por uso (ADR-022), recência e feedback explícito; **arquivar, nunca apagar**; manter `constraint` e memórias `global` fora do arquivamento; medir antes/depois com `cognoia eval`.
 
+### ADR-036 — Embeddings com Memória Limitada (`init` derrubava o editor)
+- **Problema:** em repositórios grandes, `cognoia init` sem GPU esgotava a RAM e o kernel matava processos (sem swap, muitas vezes o VSCodium). Três causas somadas: `model.encode` usava o lote padrão do FlagEmbedding (256) com `max_length=8192`, e na CPU a atenção de um lote de 256 × ~700 tokens passa de 8 GB por camada; a proteção da biblioteca contra falta de memória só funciona em CUDA, porque na CPU o kernel mata o processo antes de qualquer exceção; e o indexador codificava todos os nós numa chamada só, com os vetores como listas Python (~32 KB por vetor de 1024 dimensões, cerca de 10 GB em 324 mil símbolos), sem gravar nada até o fim.
+- **Decisão:** lote de 64 em GPU/MPS; na CPU, 16, 8 ou 4 conforme a RAM livre ao carregar o modelo (≥ 8 GB, ≥ 4 GB, menos; `MemAvailable` do Linux, e 16 onde não dá para ler). `COGNOIA_EMBED_BATCH` sobrepõe; `max_length` de 1024 para código, que já é cortado em 1500 caracteres, e 2048 para memórias e consultas; o indexador codifica e grava em blocos de 512 nós (`EMBED_CHUNK`), com commit por bloco; na CPU o torch usa metade dos núcleos que o processo pode usar, contando a afinidade de CPU e a cota do cgroup v2 em vez do total da máquina (`COGNOIA_EMBED_THREADS` sobrepõe; um `OMP_NUM_THREADS` explícito é respeitado). Corrigido junto: o dispositivo ia como `device=`, um parâmetro que o FlagEmbedding ignora; o certo é `devices=`.
+- **Medição:** 512 trechos de 1500 caracteres na CPU (16 núcleos, 8 threads): pico de RSS de 2,94 GB, 627 s.
+- **Não resolvido:** a velocidade na CPU continua baixa (~1 s por símbolo no pior caso). Em repositórios muito grandes sem GPU, `--no-vec` segue como a opção prática.
+- **Verificação:** [tests/test_embed_chunking.py](tests/test_embed_chunking.py), [tests/test_embed_resources.py](tests/test_embed_resources.py).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

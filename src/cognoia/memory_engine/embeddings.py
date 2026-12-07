@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from cognoia.config import CognoiaConfig
+
+# Code snippets are cut to 1500 characters before encoding (~500-700 tokens), so a longer
+# window only lets padding grow; memories and queries get a larger one.
+CODE_MAX_LENGTH = 1024
+TEXT_MAX_LENGTH = 2048
+# On CPU, activation memory grows with batch x sequence^2 and torch cannot recover from
+# running out of RAM (the kernel kills the process), so batches stay small there.
+# The batch also shrinks when little RAM is free at start (the editor may already hold a lot).
+CPU_BATCH_SIZE = 16
+CPU_BATCH_BY_FREE_RAM_GB = ((8.0, 16), (4.0, 8), (0.0, 4))
+ACCELERATOR_BATCH_SIZE = 64
 
 
 @dataclass
@@ -70,6 +82,57 @@ def _truncate_and_normalize(vec: list[float], target_dim: int) -> list[float]:
     return [float(v) for v in sliced]
 
 
+def _usable_cpus() -> int:
+    """CPUs this process may actually use: affinity mask and cgroup v2 quota, not the host total."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="ascii") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max" and int(period) > 0:
+            cpus = min(cpus, max(1, int(quota) // int(period)))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _available_ram_gb() -> float | None:
+    """RAM the kernel can hand out right now (`MemAvailable`); `None` where it cannot be read."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / (1024 * 1024)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _cpu_batch_size() -> int:
+    free = _available_ram_gb()
+    if free is None:
+        return CPU_BATCH_SIZE
+    return next(size for min_gb, size in CPU_BATCH_BY_FREE_RAM_GB if free >= min_gb)
+
+
+def _limit_cpu_threads() -> None:
+    """Use half of the usable CPUs so indexing does not freeze the editor running it.
+
+    `COGNOIA_EMBED_THREADS` overrides; an explicit `OMP_NUM_THREADS` is respected.
+    """
+    try:
+        import torch  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    env_threads = os.environ.get("COGNOIA_EMBED_THREADS", "").strip()
+    if env_threads.isdigit() and int(env_threads) > 0:
+        torch.set_num_threads(int(env_threads))
+    elif "OMP_NUM_THREADS" not in os.environ:
+        torch.set_num_threads(max(1, _usable_cpus() // 2))
+
+
 class BGEM3Embedder:
     """Lazy-loaded `BAAI/bge-m3` wrapper via `FlagEmbedding`."""
 
@@ -77,11 +140,15 @@ class BGEM3Embedder:
         self,
         model_name: str = "BAAI/bge-m3",
         dim: int = 1024,
-        max_length: int = 8192,
+        max_length: int = TEXT_MAX_LENGTH,
+        code_max_length: int = CODE_MAX_LENGTH,
+        batch_size: int | None = None,
     ) -> None:
         self.model_name = model_name
         self.dim = dim
         self.max_length = max_length
+        self.code_max_length = code_max_length
+        self.batch_size = batch_size
         self._model = None
 
     def _ensure_model(self):
@@ -96,10 +163,19 @@ class BGEM3Embedder:
             ) from exc
 
         device, use_fp16 = detect_device()
+        if self.batch_size is None:
+            env_batch = os.environ.get("COGNOIA_EMBED_BATCH", "").strip()
+            if env_batch.isdigit() and int(env_batch) > 0:
+                self.batch_size = int(env_batch)
+            else:
+                self.batch_size = _cpu_batch_size() if device == "cpu" else ACCELERATOR_BATCH_SIZE
+        if device == "cpu":
+            _limit_cpu_threads()
         self._model = BGEM3FlagModel(
             self.model_name,
             use_fp16=use_fp16,
-            device=device,
+            devices=device,
+            batch_size=self.batch_size,
         )
         return self._model
 
@@ -109,7 +185,8 @@ class BGEM3Embedder:
         model = self._ensure_model()
         out = model.encode(
             texts,
-            max_length=self.max_length,
+            batch_size=self.batch_size,
+            max_length=self.code_max_length,
             return_dense=True,
             return_sparse=True,
             return_colbert_vecs=False,
@@ -127,6 +204,7 @@ class BGEM3Embedder:
         model = self._ensure_model()
         out = model.encode(
             texts,
+            batch_size=self.batch_size,
             max_length=self.max_length,
             return_dense=True,
             return_sparse=False,
