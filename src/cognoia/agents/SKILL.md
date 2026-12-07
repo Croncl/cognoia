@@ -53,6 +53,8 @@ When two live memories cover the same thing (doctor reports `topic_conflicts`, o
 ## 5. Staleness
 If `inspect_context` reports a `stale` (signature changed) or `needs_review` (body changed) memory, check the current code, then `memory_ops(action="confirm", memory_id=...)` if still true, or save a corrected version with the same `topic_key` / `supersedes_id`.
 
+Uncommitted edits are brought into the graph before each query, so line ranges follow your edits. A hit or target marked `"stale": true` changed on disk but could not be refreshed: confirm its lines with a short read.
+
 ## 6. Session handoff — before you stop
 Before finishing a long task, when the user ends the session, or when the context is getting full, call:
 ```

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from cognoia.ast_engine.detect import DiscoveredFile, discover_files, discover_single_file
 from cognoia.ast_engine.extract import RawEdgeRef, extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics, is_test_path
+from cognoia.ast_engine.refresh import LITE_PREFIX
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
-from cognoia.config import CognoiaConfig, load_config
+from cognoia.config import CognoiaConfig, load_config, load_ignore_spec
 from cognoia.git_bridge.diff import (
     get_commit_diff,
     get_git_context,
@@ -101,6 +103,58 @@ def _resolve_relative_import(src_file: str, target_name: str) -> str | None:
     return None
 
 
+_IMPLICIT_THIS_EXTS = (".java", ".kt", ".cs", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".scala")
+
+
+# Method names that builtin types already have (dict/list/str/file/Path in Python, Array/
+# Map/Promise/String in JS, common Java/Go ones). `x.get()` is far more often `dict.get`
+# than the one project class that also defines `get`, so on an object of unknown type
+# these names never link to a project method.
+_BUILTIN_METHOD_NAMES = frozenset(
+    ["get", "set", "pop", "append", "extend", "insert", "remove", "clear", "copy", "update", "keys", "values", "items", "setdefault", "add", "discard", "index", "count", "sort", "reverse", "join", "split", "rsplit", "strip", "lstrip", "rstrip", "replace", "format", "startswith", "endswith", "lower", "upper", "encode", "decode", "find", "splitlines", "open", "close", "read", "write", "readline", "readlines", "flush", "seek", "exists", "mkdir", "unlink", "rename", "resolve", "is_file", "is_dir", "glob", "read_text", "write_text", "read_bytes", "write_bytes", "iterdir", "stat", "touch", "match", "search", "sub", "group", "push", "shift", "unshift", "slice", "splice", "map", "filter", "reduce", "forEach", "includes", "indexOf", "some", "every", "then", "catch", "finally", "has", "delete", "toString", "valueOf", "trim", "length", "size", "equals", "hashCode", "send", "emit", "on", "off", "run", "start", "stop", "wait", "cancel", "next", "done", "result", "info", "debug", "warning", "error", "exception", "critical", "log"]
+)
+
+
+# Functions every file can call without importing them (Python builtins, JS globals).
+# A bare `open()` is the builtin unless the file defines or imports its own `open`.
+_BUILTIN_FUNCTION_NAMES = frozenset(
+    ["open", "print", "len", "str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "range", "sorted", "reversed", "min", "max", "sum", "any", "all", "abs", "round", "isinstance", "issubclass", "getattr", "setattr", "hasattr", "delattr", "iter", "next", "map", "filter", "zip", "enumerate", "repr", "format", "id", "type", "super", "vars", "dir", "input", "hash", "callable", "object", "property", "staticmethod", "classmethod", "compile", "eval", "exec", "globals", "locals", "breakpoint", "exit", "quit", "fetch", "require", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "alert", "structuredClone", "queueMicrotask"]
+)
+
+
+def _imported_module_named(receiver: str, imported_files: set[str]) -> str | None:
+    """The imported file that `receiver` names as a module (`registry` -> `pkg/registry.py`,
+    `pkg` -> `pkg/__init__.py`), or None when the receiver is an object."""
+    name = receiver.rsplit(".", 1)[-1]
+    if not name:
+        return None
+    for path in sorted(imported_files):
+        p = PurePosixPath(path)
+        stem = p.parent.name if p.stem in ("__init__", "index", "mod") else p.stem
+        if stem == name:
+            return path
+    return None
+
+
+def _bare_call_reachable(
+    ref: RawEdgeRef,
+    src_file: str,
+    cands: list[str],
+    kind_by_node_id: dict[str, str],
+    file_path_by_node_id: dict[str, str],
+) -> list[str]:
+    """`print()` / `open()` never reach `ChatConsole.print`: a bare call only reaches a
+    method through an implicit `this` (Java/C++/C#...) inside the method's own file."""
+    if not ref.bare:
+        return cands
+    implicit_this = src_file.endswith(_IMPLICIT_THIS_EXTS)
+    return [
+        c for c in cands
+        if kind_by_node_id.get(c) != "method"
+        or (implicit_this and file_path_by_node_id.get(c) == src_file)
+    ]
+
+
 def _resolve_raw_edges(
     db: CognoiaDB,
     branch: str,
@@ -112,6 +166,7 @@ def _resolve_raw_edges(
     file_by_stem: dict[str, list[str]] = {}
     file_by_rel_no_ext: dict[str, str] = {}
     file_path_by_node_id: dict[str, str] = {}
+    kind_by_node_id: dict[str, str] = {}
     nodes_by_file_and_name: dict[str, dict[str, list[str]]] = {}
 
     for row in all_nodes:
@@ -120,6 +175,7 @@ def _resolve_raw_edges(
         kind = row["kind"]
         rel_path: str = row["file_path"]
         file_path_by_node_id[nid] = rel_path
+        kind_by_node_id[nid] = kind
         by_name.setdefault(name, []).append(nid)
         nodes_by_file_and_name.setdefault(rel_path, {}).setdefault(name, []).append(nid)
 
@@ -154,7 +210,9 @@ def _resolve_raw_edges(
         src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
         targets: list[str] = []
         rel_resolved = _resolve_relative_import(src_file, ref.target_name)
-        if rel_resolved is not None:
+        if ref.exact_module:
+            targets = file_by_stem.get(ref.target_name, [])
+        elif rel_resolved is not None:
             for cand in (rel_resolved, f"{rel_resolved}/__init__", f"{rel_resolved}/index"):
                 if cand in file_by_rel_no_ext:
                     targets.append(file_by_rel_no_ext[cand])
@@ -187,29 +245,47 @@ def _resolve_raw_edges(
         targets: list[str] = []
         forced_conf: str | None = None
 
+        reachable = partial(_bare_call_reachable, ref, src_file, kind_by_node_id=kind_by_node_id,
+                            file_path_by_node_id=file_path_by_node_id)
+
         if ref.edge_type in ("CALLS", "INHERITS") and src_file:
-            local_hits = nodes_by_file_and_name.get(src_file, {}).get(ref.target_name, [])
-            if local_hits:
-                targets = local_hits
-                forced_conf = "EXTRACTED"
-            else:
+            targets = reachable(nodes_by_file_and_name.get(src_file, {}).get(ref.target_name, []))
+            if not targets:
                 imported_hits: list[str] = []
                 for imp_file in imported_files_by_src.get(src_file, set()):
                     imported_hits.extend(
                         nodes_by_file_and_name.get(imp_file, {}).get(ref.target_name, [])
                     )
-                if imported_hits:
-                    targets = imported_hits
-                    forced_conf = "EXTRACTED"
+                targets = reachable(imported_hits)
+            if targets:
+                forced_conf = "EXTRACTED"
+            if targets and ref.on_object:
+                module_file = _imported_module_named(
+                    ref.receiver, imported_files_by_src.get(src_file, set())
+                )
+                if module_file is not None:
+                    # `registry.build()` with `import registry`: certain, and only that module.
+                    targets = [t for t in targets if file_path_by_node_id.get(t) == module_file]
+                elif ref.target_name in _BUILTIN_METHOD_NAMES:
+                    # Not a module, so an object of unknown type: `sess.get()` is a dict.
+                    targets = []
+                else:
+                    forced_conf = "INFERRED"
 
+        if not targets and ref.on_object:
+            # `obj.foo()` on an object of unknown type: only the same file or an imported
+            # module counts; `path.write_text()` is not the one `write_text` in the repo.
+            continue
+        if not targets and ref.bare and ref.target_name in _BUILTIN_FUNCTION_NAMES:
+            continue
         if not targets:
             # Repo-wide match by bare name: only a guess (`path.mkdir()` is not the one
             # `mkdir` helper some test defines), so it is never EXTRACTED, never lands in a
             # test file that was not imported, and is dropped for common names.
-            repo_hits = [
+            repo_hits = reachable([
                 nid for nid in by_name.get(ref.target_name, [])
                 if not is_test_path(file_path_by_node_id.get(nid, ""))
-            ]
+            ])
             if ref.edge_type in ("CALLS", "DOCUMENTS") and len(repo_hits) > 3:
                 continue
             targets = repo_hits
@@ -278,9 +354,18 @@ def index_repository(
             wt_changed, wt_deleted = get_working_dirty_paths(root)
             candidate_paths.update(wt_changed)
             to_delete.update(wt_deleted)
+            # Files a query refreshed without embeddings (ADR-035) must get them now, even if
+            # their edit was reverted or committed in a way the diff above does not show.
+            candidate_paths.update(
+                path for path, row in existing_files.items()
+                if str(row["file_hash"]).startswith(LITE_PREFIX)
+            )
 
+            # Git reports untracked files the repo does not ignore (`.cognoia/session_state.json`,
+            # a `.venv/` without .gitignore): the config's ignore patterns apply here too.
+            ignore = load_ignore_spec(root, active_cfg)
             for rel_path in sorted(candidate_paths):
-                item = discover_single_file(root, rel_path, active_cfg)
+                item = None if ignore.match_file(rel_path) else discover_single_file(root, rel_path, active_cfg)
                 if item is None:
                     if rel_path in existing_files:
                         to_delete.add(rel_path)

@@ -146,6 +146,7 @@ GITIGNORE_ENTRIES = (
     ".cognoia/structure.db-wal",
     ".cognoia/structure.db-shm",
     ".cognoia/trust.json",
+    ".cognoia/session_state.json",  # per-session hook state, never shared
 )
 
 

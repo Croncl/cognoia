@@ -32,6 +32,16 @@ class RawEdgeRef:
     confidence: str = "EXTRACTED"
     source: str = "ast"
     src_file: str = ""
+    # CALLS only: `obj.foo()` on some object (not self/this/cls/super). Its type is
+    # unknown, so a same-named symbol elsewhere in the repo is not evidence of a call.
+    on_object: bool = False
+    receiver: str = ""  # CALLS on an object: the text before the last dot (`registry` in `registry.build()`)
+    # CALLS only: plain `foo()` with no receiver at all. It never reaches a method
+    # (except via implicit `this` in Java/C++/C#, inside the same file).
+    bare: bool = False
+    # IMPORTS only: `pkg.mod` from `from pkg import mod`. Links only to a module with
+    # exactly that path (the imported name is often a function or variable, not a file).
+    exact_module: bool = False
 
 
 @dataclass
@@ -192,8 +202,13 @@ def _extract_signature_text(node: Node, source_bytes: bytes, spec: LanguageSpec)
     return _normalize_ws(prefix + first_line)
 
 
-def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[str]:
-    calls: list[str] = []
+_SELF_RECEIVERS = {"self", "this", "cls", "super()", "super", "Self"}
+
+
+def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[tuple[str, str, str]]:
+    """Called names as (leaf, kind, head): kind is "bare" (`foo()`), "self" (`self.foo()`,
+    `mod::foo()`) or "object" (`p.mkdir()`: a module or an object of unknown type, `head` = `p`)."""
+    calls: list[tuple[str, str, str]] = []
     stack = [node]
     while stack:
         cur = stack.pop()
@@ -201,10 +216,22 @@ def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[
             func_node = cur.child_by_field_name("function") or cur.child_by_field_name("name")
             if func_node is not None:
                 raw = _node_text(func_node, source_bytes).strip()
-                # Keep leaf identifier (e.g. `self.foo` -> `foo`)
-                leaf = raw.split(".")[-1].split("::")[-1]
+                # Java keeps the receiver in a separate `object` field
+                obj_node = cur.child_by_field_name("object")
+                if obj_node is not None:
+                    raw = f"{_node_text(obj_node, source_bytes).strip()}.{raw}"
+                raw = raw.replace("?.", ".").replace("->", ".")
+                head, _, leaf = raw.rpartition(".")
+                path_qualified = "::" in leaf
+                leaf = leaf.split("::")[-1]
                 if leaf:
-                    calls.append(leaf)
+                    if head and head not in _SELF_RECEIVERS:
+                        receiver = "object"
+                    elif head or path_qualified:
+                        receiver = "self"
+                    else:
+                        receiver = "bare"
+                    calls.append((leaf, receiver, head))
         stack.extend(reversed(cur.children))
     return calls
 
@@ -222,6 +249,7 @@ def _collect_python_superclasses(node: Node, source_bytes: bytes) -> list[str]:
 
 
 def _collect_imports(root: Node, source_bytes: bytes, spec: LanguageSpec) -> list[str]:
+    """Imported module names; `=pkg.mod` marks a `from pkg import mod` member (exact match only)."""
     imports: list[str] = []
     stack = [root]
     while stack:
@@ -243,6 +271,8 @@ def _collect_imports(root: Node, source_bytes: bytes, spec: LanguageSpec) -> lis
                                 imports.append(f"{mod}{sym}")
                     else:
                         imports.append(mod)
+                        for sym in re.findall(r"[A-Za-z_][A-Za-z0-9_]*(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?", syms_raw):
+                            imports.append(f"={mod}.{sym.split()[0]}")
                     continue
             quoted = re.findall(r"['\"]([^'\"]+)['\"]", text)
             if quoted:
@@ -300,10 +330,11 @@ def extract_code_source(
         extraction.raw_edges.append(
             RawEdgeRef(
                 src_id=file_node_id,
-                target_name=imp,
+                target_name=imp.removeprefix("="),
                 edge_type="IMPORTS",
                 source="import_resolver",
                 src_file=rel_path,
+                exact_module=imp.startswith("="),
             )
         )
 
@@ -374,7 +405,7 @@ def extract_code_source(
                         )
 
                 if symbol_kind in ("function", "method"):
-                    for callee in _collect_calls(node, source_bytes, spec):
+                    for callee, receiver, head in _collect_calls(node, source_bytes, spec):
                         if callee != name:
                             extraction.raw_edges.append(
                                 RawEdgeRef(
@@ -382,6 +413,9 @@ def extract_code_source(
                                     target_name=callee,
                                     edge_type="CALLS",
                                     src_file=rel_path,
+                                    on_object=receiver == "object",
+                                    receiver=head if receiver == "object" else "",
+                                    bare=receiver == "bare",
                                 )
                             )
 

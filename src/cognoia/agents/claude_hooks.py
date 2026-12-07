@@ -8,8 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cognoia.config import cognoia_dir, load_config
-from cognoia.git_bridge.diff import get_git_context
+from cognoia.ast_engine.detect import discover_single_file
+from cognoia.config import cognoia_dir, load_config, load_ignore_spec
+from cognoia.git_bridge.diff import get_git_context, get_working_dirty_paths
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.lifecycle import latest_session_summary
 from cognoia.memory_engine.protocol import SESSION_KIND
@@ -69,6 +70,8 @@ def handle_session_start(repo_root: Path, source: str = "startup") -> dict[str, 
         fresh: dict[str, Any] = {"graph_queried": False, "read_counts": {}}
         if previous.get("guard_denied_at"):  # the refusal cooldown outlives sessions
             fresh["guard_denied_at"] = previous["guard_denied_at"]
+        fresh["seen_hashes"] = _working_tree_snapshot(root)  # edits before this session: not ours
+        fresh["edited_since_memory"] = []
         _save_session_state(root, fresh)
 
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
@@ -164,7 +167,75 @@ def is_relevant_to_prompt(hit: Any, words: list[str], indexed_text: str = "") ->
     return sum(1 for w in words if w in hay) >= 2
 
 
+NUDGE_MIN_FILES = 3
+MEMORY_NUDGE = (
+    "Cognoia: {n} files changed since the last saved memory ({files}). If that work produced "
+    "a non-obvious decision or bug cause, save it with `mcp__cognoia__remember` "
+    "(what / why / where / learned); otherwise ignore this."
+)
+
+
+def _working_tree_snapshot(root: Path) -> dict[str, str]:
+    """`{path: content hash}` of changed, indexable files (any tool: Edit, Write or a script)."""
+    try:
+        changed, _deleted = get_working_dirty_paths(root)
+    except Exception:  # noqa: BLE001 - hooks must never fail
+        return {}
+    if not changed:
+        return {}
+    cfg = load_config(root)
+    spec = load_ignore_spec(root, cfg)
+    snap: dict[str, str] = {}
+    for rel in changed:
+        if spec.match_file(rel):
+            continue
+        item = discover_single_file(root, rel, cfg)
+        if item is not None and item.kind != "doc":
+            snap[rel] = item.file_hash
+    return snap
+
+
+def memory_nudge(root: Path) -> str:
+    """One line asking to save a memory after several files changed without one (ADR-035).
+
+    Real use: a 3-hour session moved a function to break an import cycle and chose how the
+    Windows installer runs, and saved nothing; the next session would rediscover both. The
+    hook only sees edits as content changes between prompts, so Bash-script edits count too.
+    `remember` (MCP) clears the list; the nudge also clears it, so it repeats only after
+    `NUDGE_MIN_FILES` more files change.
+    """
+    state = _load_session_state(root)
+    snap = _working_tree_snapshot(root)
+    seen: dict[str, str] = state.get("seen_hashes") or {}
+    edited: list[str] = list(state.get("edited_since_memory") or [])
+    edited += [p for p, h in sorted(snap.items()) if seen.get(p) != h and p not in edited]
+    state["seen_hashes"] = snap
+    text = ""
+    if len(edited) >= NUDGE_MIN_FILES:
+        shown = ", ".join(edited[:4]) + (", ..." if len(edited) > 4 else "")
+        text = MEMORY_NUDGE.format(n=len(edited), files=shown)
+        edited = []
+    state["edited_since_memory"] = edited
+    _save_session_state(root, state)
+    return text
+
+
 def handle_prompt_submit(
+    repo_root: Path,
+    prompt: str,
+    *,
+    embedder: EmbedderProtocol | None = None,
+) -> dict[str, Any]:
+    """Recall for the prompt, plus the memory nudge when files changed without a memory."""
+    res = _prompt_recall(repo_root, prompt, embedder=embedder)
+    nudge = memory_nudge(repo_root.resolve())
+    if not nudge:
+        return res
+    text = f"{res['text']}\n{nudge}" if res["inject"] else nudge
+    return {**res, "inject": True, "text": text, "tokens": estimate_tokens(text), "nudged": True}
+
+
+def _prompt_recall(
     repo_root: Path,
     prompt: str,
     *,
@@ -378,9 +449,10 @@ def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
         res = handle_prompt_submit(repo_root, prompt)
         if not res["inject"]:
             return json.dumps({})
-        return _context_output(
-            "UserPromptSubmit", res["text"], f"🧠 Cognoia: contexto do grafo injetado (~{res['tokens']} tokens)"
-        )
+        notice = f"🧠 Cognoia: contexto do grafo injetado (~{res['tokens']} tokens)"
+        if res.get("nudged"):
+            notice += " + lembrete de memória"
+        return _context_output("UserPromptSubmit", res["text"], notice)
 
     if event == "pre-tool-use":
         tool_name = str(payload.get("tool_name") or payload.get("tool") or "")

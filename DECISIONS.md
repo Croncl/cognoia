@@ -11,7 +11,7 @@
 - **Plano por fases:** todas as 4 fases implementadas (Core Storage/Git/AST/CLI, Memory Engine/Hybrid Retriever, FastMCP/Hooks/Skill/Setup, Extratores SQL/Docs/Web Viewer).
 - **Verificação automatizada atual:**
   - `uv run --offline ruff check src tests` → `All checks passed!`
-  - `uv run --offline pytest -q` → **68 testes passando** (dez/2026, após os ADRs 013–033).
+  - `uv run --offline pytest -q` → **75 testes passando** (dez/2026, após os ADRs 013–035).
 
 ---
 
@@ -290,8 +290,32 @@
   - `clear_branch_structure` apaga em lotes de 500;
   - a busca por nome no repositório inteiro é sempre `INFERRED`, ignora arquivos de teste e é descartada para `CALLS`/`DOCUMENTS` com mais de 3 candidatos (hermes: 1,64 milhão → 799 mil arestas);
   - acima de 3.000 símbolos o viewer mostra os com memória e os mais conectados, com até 7 arestas por símbolo, e avisa que o grafo foi reduzido (hermes: 182 MB → 6,7 MB); desconexões do navegador não imprimem mais traceback.
-- **Pendente:** `x.foo()` ainda pode casar com o único `foo` do projeto, porque a extração guarda só o nome final; no hermes, `write_text`, `print` e `get` aparecem como os mais conectados. O índice incremental recalcula as métricas do grafo inteiro a cada execução, e os embeddings na CPU dominam o tempo (19 arquivos: ~4,5 min).
+- **Pendente:** o índice incremental recalcula as métricas do grafo inteiro a cada execução, e os embeddings na CPU dominam o tempo (19 arquivos: ~4,5 min). É só tempo de máquina, não tokens. A resolução de `x.foo()` foi tratada no ADR-034.
 - **Verificação:** [tests/test_extract_ids.py](tests/test_extract_ids.py), [tests/test_interrupted_index.py](tests/test_interrupted_index.py), [tests/test_edge_resolution_noise.py](tests/test_edge_resolution_noise.py), `test_viewer_payload_is_limited_on_large_repos`.
+
+### ADR-034 — Chamadas: Quem Está Antes do Ponto Decide a Ligação
+- **Contexto:** a extração guardava só o nome final da chamada (`p.write_text()` → `write_text`). No hermes, os "mais conectados" eram `dict.get` ligado a `HomeScopedRegistry.get`, o `print()` embutido ligado a `ChatConsole.print` e `str.strip`. Isso distorcia os vizinhos e pontos críticos que o agente recebe e o fazia ler código irrelevante.
+- **Decisão** ([extract.py](src/cognoia/ast_engine/extract.py), [indexer.py](src/cognoia/ast_engine/indexer.py)): cada chamada guarda o receptor, que pode ser nenhum (`foo()`), o próprio objeto (`self.`/`this.`/`super`/`mod::`) ou outro objeto (`x.foo()`, com o texto de `x`).
+  - `foo()` sem receptor nunca chega a um método, exceto pelo `this` implícito de Java/C++/C#/Kotlin/Scala dentro do mesmo arquivo. Se for uma função embutida da linguagem (`open`, `print`, `len`, `fetch`…), não procura o nome no repositório inteiro.
+  - `x.foo()` em que `x` é um módulo importado liga só a esse módulo, como `EXTRACTED`.
+  - `x.foo()` em qualquer outro objeto: o tipo é desconhecido. Não procura o nome no repositório inteiro; método em arquivo local ou importado vira `INFERRED`; nomes que os tipos embutidos já têm (`get`, `append`, `strip`, `open`, `push`, `map`…) não ligam.
+  - `from pkg import mod` também registra `pkg.mod`, que só liga a um módulo com exatamente esse caminho.
+- **Medido** em 1.743 arquivos Python do hermes (`hermes_cli`, `agent`, `tools`):
+  - `CALLS INFERRED` caiu de 30.274 para 8.379;
+  - das 3.717 ligações `EXTRACTED` removidas, 9 de 10 sorteadas eram ruído;
+  - o topo virou `get_hermes_home`, `t`, `load_config`, `tool_error`, `save_config`.
+- **Custo aceito:** `src.search()` não liga mais a `HermesIndexSource.search`, porque `search` é nome de tipo embutido (`re.search`). É o preço de não ligar `dict.get` a toda classe com `get`.
+- **Verificação:** [tests/test_edge_resolution_noise.py](tests/test_edge_resolution_noise.py) (chamadas em objetos, chamadas sem receptor, `this` implícito em Java, módulo × objeto, funções embutidas).
+
+### ADR-035 — Grafo em Dia com Edições Não Commitadas; Lembrete de Memória
+- **Problema (uso real no previdIA, sessão de 3 h sem commit):** o índice só é refeito pelos hooks do Git. Nove arquivos editados ficaram com as linhas antigas no grafo, o `texto.py` criado na sessão não existia, e `inspect_context` respondia sem nenhum aviso (`_ingerir` na linha 506; a real era 515). Na mesma sessão, nenhuma memória foi salva apesar de duas decisões com "porquê" (mover `sem_acento` para quebrar um ciclo de import; instalador Windows nativo).
+- **Decisão 1, atualização leve na consulta:** `query_brain`, `inspect_context`, `trace_path` e `remember` chamam antes `refresh_working_tree` ([refresh.py](src/cognoia/ast_engine/refresh.py)). Ele pega os arquivos alterados pelo `git status` e pelos commits desde o último índice, compara o hash e reextrai só os que mudaram (nós, linhas, FTS e arestas; **sem embeddings**). Usa o Git e não um hook em `Edit`/`Write` porque no previdIA quase todas as edições foram feitas por scripts no Bash. Custo medido: 15 arquivos em 0,17 s; 0,02 s quando nada mudou.
+- **Hash `lite:`:** esses arquivos são gravados com o hash prefixado, então o próximo `cognoia index` nunca os considera iguais e os reprocessa por inteiro, com embeddings. O índice incremental inclui todo arquivo `lite:` nos candidatos, mesmo que a edição tenha sido desfeita.
+- **Decisão 2, aviso de desatualizado:** quando não dá para atualizar (indexador rodando com o lock do hook, mais de 40 arquivos mudados, banco ocupado, arquivo que não parseia), os resultados daquele arquivo saem com `"stale": true` e uma `note` pedindo para conferir as linhas.
+- **Memórias na atualização leve:** só viram `needs_review`, nunca `stale`. Um arquivo meio digitado perde símbolos por um instante, e o índice completo marcaria `stale` a cada erro de sintaxe.
+- **Decisão 3, lembrete de memória:** o hook `UserPromptSubmit` compara o conteúdo dos arquivos alterados com o prompt anterior (de novo pelo Git, então pega qualquer ferramenta). Com 3 ou mais arquivos mudados sem `remember`, injeta uma linha pedindo para salvar a decisão, se houver, e zera a contagem. `remember` também zera. Não bloqueia nada, e documentação (`.md`) não conta.
+- **Corrigido junto:** o índice incremental não aplicava os `ignore_patterns` aos arquivos não rastreados que o Git reporta, e indexava `.cognoia/session_state.json` como documento. Agora aplica, e `session_state.json` entrou no `.gitignore` gerado.
+- **Verificação:** [tests/test_live_refresh.py](tests/test_live_refresh.py) (linhas corretas e arquivo novo antes do commit, reprocessamento completo no índice seguinte, aviso `stale` com indexador rodando, lembrete uma vez só e zerado pelo `remember`).
 
 ### ADR-022 — Registro Local de Uso das Memórias (ciclo de feedback, versão barata)
 - **Decisão:** tabela `memory_events` em `structure.db` (local; **nunca** no `memory.db` compartilhado, para não gerar ruído nem conflito de merge) registra `surfaced` (início de sessão, recall do prompt, `query_brain`, `inspect_context`; só memórias verificadas) e o feedback explícito já existente: `confirmed`, `superseded`, `judged_<veredito>`, `judge_winner`, `verified`. `cognoia memory usage` mostra uso por memória e as nunca usadas.

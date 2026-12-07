@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from cognoia.agents.claude_hooks import _working_tree_snapshot
 from cognoia.ast_engine.graph_ops import (
     analyze_graph_diagnostics,
     build_nx_graph,
@@ -13,6 +14,7 @@ from cognoia.ast_engine.graph_ops import (
     node_centrality_profile,
     shortest_path,
 )
+from cognoia.ast_engine.refresh import RefreshResult, refresh_working_tree
 from cognoia.config import cognoia_dir, load_config
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
@@ -36,7 +38,7 @@ from cognoia.storage.db import CognoiaDB
 from cognoia.storage.health import run_health_check
 
 
-def _mark_graph_queried(repo_root: Path) -> None:
+def _update_session_state(repo_root: Path, **changes: Any) -> None:
     state_path = cognoia_dir(repo_root) / "session_state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     data: dict[str, Any] = {}
@@ -45,8 +47,33 @@ def _mark_graph_queried(repo_root: Path) -> None:
             data = json.loads(state_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {}
-    data["graph_queried"] = True
+    data.update(changes)
     state_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _mark_graph_queried(repo_root: Path) -> None:
+    _update_session_state(repo_root, graph_queried=True)
+
+
+STALE_NOTE = (
+    "Files marked `stale` changed since indexing and could not be refreshed now: "
+    "their line ranges may be off; confirm with a short read."
+)
+
+
+def _flag_stale(result: dict[str, Any], refresh: RefreshResult, *lists: str) -> None:
+    """Mark entries whose file changed on disk but not in the graph (ADR-035)."""
+    if not refresh.stale:
+        return
+    stale = set(refresh.stale)
+    flagged = False
+    for key in lists:
+        for entry in result.get(key) or []:
+            if entry.get("file_path") in stale:
+                entry["stale"] = True
+                flagged = True
+    if flagged:
+        result["note"] = STALE_NOTE
 
 
 class CognoiaToolService:
@@ -66,6 +93,10 @@ class CognoiaToolService:
 
     def _open_db(self) -> CognoiaDB:
         return CognoiaDB(self.repo_root, config=self.cfg, enable_vec=self.cfg.vec_enabled)
+
+    def _refresh(self, db: CognoiaDB, branch: str) -> RefreshResult:
+        """Bring uncommitted edits into the graph before answering (no embeddings)."""
+        return refresh_working_tree(self.repo_root, db, branch, self.cfg)
 
     def _resolve_target_nodes(
         self, db: CognoiaDB, branch: str, target: str
@@ -102,6 +133,7 @@ class CognoiaToolService:
         depth = max(1, min(depth, 3))
 
         with self._open_db() as db:
+            refresh = self._refresh(db, git_ctx.branch)
             nodes = self._resolve_target_nodes(db, git_ctx.branch, target)
             if not nodes:
                 return {"found": False, "target": target, "branch": git_ctx.branch}
@@ -194,6 +226,7 @@ class CognoiaToolService:
                 "memories": active_memories,
                 "staleness_alerts": staleness_alerts,
             }
+            _flag_stale(result, refresh, "targets", "neighbors")
             payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
             slice_tokens = db.estimate_line_slice_tokens(
                 primary["file_path"], primary["start_line"], primary["end_line"]
@@ -218,6 +251,7 @@ class CognoiaToolService:
         _mark_graph_queried(self.repo_root)
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
+            refresh = self._refresh(db, git_ctx.branch)
             retriever = HybridRetriever(db, embedder=self.embedder)
             res = retriever.search(
                 question,
@@ -256,6 +290,7 @@ class CognoiaToolService:
                     for h in res.hits
                 ],
             }
+            _flag_stale(result, refresh, "hits")
             payload_tokens = max(1, (len(json.dumps(result, ensure_ascii=False)) + 3) // 4)
             hit_files = [h["file_path"] for h in result["hits"] if h.get("file_path")]
             baseline = db.estimate_files_tokens(hit_files) if hit_files else payload_tokens
@@ -272,6 +307,7 @@ class CognoiaToolService:
         _mark_graph_queried(self.repo_root)
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
+            self._refresh(db, git_ctx.branch)
             src_nodes = self._resolve_target_nodes(db, git_ctx.branch, src)
             dst_nodes = self._resolve_target_nodes(db, git_ctx.branch, dst)
             if not src_nodes or not dst_nodes:
@@ -416,6 +452,7 @@ class CognoiaToolService:
             for t in (targets or [])
         ]
         with self._open_db() as db:
+            self._refresh(db, git_ctx.branch)  # anchors may be symbols created minutes ago
             known = {t for t in (targets or []) if db.get_node(t) is not None}
             if scope == "module":
                 files = db.get_files_map(git_ctx.branch)
@@ -437,6 +474,10 @@ class CognoiaToolService:
             except SecretDetectedError as exc:
                 return {"error": str(exc), "secret_types": exc.kinds}
             stored = db.get_memory(mem_id)
+            # edits up to now are covered by this memory: count from here on (ADR-035)
+            _update_session_state(
+                self.repo_root, edited_since_memory=[], seen_hashes=_working_tree_snapshot(self.repo_root)
+            )
             result: dict[str, Any] = {
                 "memory_id": mem_id,
                 "branch": git_ctx.branch,
