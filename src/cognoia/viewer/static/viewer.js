@@ -90,7 +90,11 @@ function makeGroups(nodes) {
     for (const n of nodes) put('d:' + dirOf(n.file_path), n);
   } else {
     const byC = new Map();
-    for (const n of nodes) { const c = n.community_id ?? -1; if (!byC.has(c)) byC.set(c, []); byC.get(c).push(n); }
+    for (const n of nodes) {
+      // No community yet (index interrupted or still running): folder bucket, never one fake community.
+      if (n.community_id == null) { put('m:' + dirOf(n.file_path), n); continue; }
+      const c = n.community_id; if (!byC.has(c)) byC.set(c, []); byC.get(c).push(n);
+    }
     for (const [c, members] of byC) {
       if (members.length >= L.MIN_COMMUNITY) for (const n of members) put('c:' + c, n);
       else for (const n of members) put('m:' + dirOf(n.file_path), n); // tiny communities -> folder bucket
@@ -191,9 +195,14 @@ function render() {
   S.rowEls = new Map(); for (const el of $('l-rows').children) S.rowEls.set(el.dataset.id, el);
   drawAllEdges(); applyFocus(); applySearch();
   const nc = S.layout.groups.filter((g) => g.key.startsWith('c:')).length;
-  $('group-note').textContent = S.mode === 'community'
-    ? `${nc} comunidades exibidas. Comunidades com menos de ${L.MIN_COMMUNITY} símbolos são reunidas por pasta.`
-    : 'Um bloco por pasta, arquivos em ordem alfabética.';
+  const noComm = S.layout.groups.reduce((t, g) => t + (g.memory ? 0 : g.members.filter((n) => n.community_id == null).length), 0);
+  const note = $('group-note');
+  note.className = S.mode === 'community' && noComm ? 'note trunc' : 'note';
+  note.textContent = S.mode !== 'community'
+    ? 'Um bloco por pasta, arquivos em ordem alfabética.'
+    : noComm
+      ? `${noComm} símbolos ainda sem comunidade: a última indexação não terminou ou ainda está rodando. Eles aparecem reunidos por pasta; rode "cognoia index" e recarregue.`
+      : `${nc} comunidades exibidas. Comunidades com menos de ${L.MIN_COMMUNITY} símbolos são reunidas por pasta.`;
 }
 
 function edgePath(a, b) {

@@ -12,7 +12,7 @@ import webbrowser
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -144,6 +144,15 @@ def _svg_node_color(kind: str, status: str | None = None) -> str:
     return "#38bdf8"
 
 
+def _svg_cluster_key(node: dict[str, Any]) -> str:
+    """Cluster by community; a node without one (index interrupted or still running) goes to
+    its folder, never into community 0 or one fake community holding everything."""
+    raw = node.get("community_id")
+    if raw is not None:
+        return f"c:{int(raw):08d}"
+    return f"d:{PurePosixPath(node.get('file_path') or '').parent}"
+
+
 def render_graph_svg(repo_root: Path, *, include_files: bool = False) -> str:
     """Render a standalone clustered SVG image of the Cognoia code and memory graph."""
     payload = build_viewer_payload(repo_root)
@@ -154,10 +163,9 @@ def render_graph_svg(repo_root: Path, *, include_files: bool = False) -> str:
     if not struct_nodes and payload["nodes"]:
         struct_nodes = payload["nodes"]
 
-    communities: dict[int, list[dict[str, Any]]] = {}
+    communities: dict[str, list[dict[str, Any]]] = {}
     for n in struct_nodes:
-        cid = int(n.get("community_id") or 0)
-        communities.setdefault(cid, []).append(n)
+        communities.setdefault(_svg_cluster_key(n), []).append(n)
 
     pos: dict[str, tuple[float, float]] = {}
     cids = sorted(communities.keys())
