@@ -398,4 +398,4 @@ Resultados de código vêm sempre só da branch atual; memórias valem em todas 
 
 ## Créditos e Licença
 
-Inspirado pela união dos conceitos de duas ferramentas open-source: **Graphify** (Graphify-Labs, Apache-2.0 / MIT) e **Graft** (AEndrix03, Apache-2.0). O Memory Protocol, o handoff de sessão, os tópicos e a curadoria de memórias adaptam conceitos do **Engram** (Gentleman-Programming). Distribuído sob **Apache-2.0** (ver [LICENSE](LICENSE) e [NOTICE](NOTICE)).
+Inspirado pela união dos conceitos de duas ferramentas open-source: **Graphify** (Graphify-Labs, Apache-2.0 / MIT) e **Graft** (AEndrix03, Apache-2.0). O Memory Protocol, o handoff de sessão, os tópicos e a curadoria de memórias adaptam conceitos do **Engram** (Gentleman-Programming, MIT). Distribuído sob **Apache-2.0** (ver [LICENSE](LICENSE) e [NOTICE](NOTICE)).
