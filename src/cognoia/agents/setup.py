@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -85,8 +84,11 @@ Save non-obvious decisions and bug causes with `mcp__cognoia__remember` (what / 
 """
 
 
-def antigravity_mcp_config() -> Path:
-    """Antigravity's MCP config is global (one file for every workspace), not per project."""
+def legacy_antigravity_mcp_config() -> Path:
+    """Global file an earlier Cognoia wrote to; Antigravity moved to ~/.gemini/config/.
+
+    Setup and uninstall only remove this project's stale entry from it.
+    """
     override = os.environ.get("COGNOIA_ANTIGRAVITY_MCP_CONFIG")
     if override:
         return Path(override)
@@ -103,30 +105,8 @@ def _serves_root(entry: Any, root: Path) -> bool:
     return i + 1 < len(args) and str(args[i + 1]) == str(root)
 
 
-def _register_antigravity_mcp(root: Path, mcp_entry: dict[str, Any]) -> Path:
-    """Add this project's server to the global config without clobbering other projects.
-
-    Uses the key "cognoia" when it is free (or already this project); otherwise
-    "cognoia-<folder>", so several projects can be registered side by side.
-    """
-
-    def _update(data: dict[str, Any]) -> None:
-        servers = data.setdefault("mcpServers", {})
-        for key in [k for k, v in servers.items() if k.startswith("cognoia") and _serves_root(v, root)]:
-            del servers[key]
-        key = "cognoia"
-        if key in servers:
-            base = "cognoia-" + (re.sub(r"[^A-Za-z0-9_-]+", "-", root.name).strip("-") or "project")
-            key, n = base, 2
-            while key in servers:
-                key, n = f"{base}-{n}", n + 1
-        servers[key] = mcp_entry
-
-    return _merge_json_file(antigravity_mcp_config(), _update)
-
-
 def _unregister_antigravity_mcp(root: Path) -> bool:
-    path = antigravity_mcp_config()
+    path = legacy_antigravity_mcp_config()
     if not path.is_file():
         return False
     try:
@@ -298,12 +278,19 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         written.append(_merge_json_file(root / ".gemini" / "settings.json", _update_gemini))
 
     elif norm == "antigravity":
-        skill_path = root / ".agent" / "skills" / "cognoia" / "SKILL.md"
+        # Antigravity reads workspace customizations from `.agents/` (skills, mcp_config.json)
+        skill_path = root / ".agents" / "skills" / "cognoia" / "SKILL.md"
         skill_path.parent.mkdir(parents=True, exist_ok=True)
         skill_path.write_text(skill_text, encoding="utf-8")
         written.append(skill_path)
         written.append(_upsert_agents_md(root / "AGENTS.md"))
-        written.append(_register_antigravity_mcp(root, mcp_entry))
+        written.append(
+            _merge_json_file(
+                root / ".agents" / "mcp_config.json",
+                lambda d: d.setdefault("mcpServers", {}).__setitem__("cognoia", mcp_entry),
+            )
+        )
+        _unregister_antigravity_mcp(root)
 
     return written
 
@@ -319,7 +306,7 @@ _SKILL_PATHS = (
     (".agent", "skills", "cognoia"),
     (".cursor", "rules", "cognoia.mdc"),
 )
-_MCP_FILES = (".mcp.json", ".cursor/mcp.json", ".gemini/settings.json")
+_MCP_FILES = (".mcp.json", ".cursor/mcp.json", ".gemini/settings.json", ".agents/mcp_config.json")
 _HOOK_FILES = (".claude/settings.json", ".gemini/settings.json")
 
 
@@ -420,7 +407,7 @@ def remove_agent_config(repo_root: Path) -> list[str]:
         if _edit_json_file(root / rel, _drop_mcp_server):
             done.append(f"removed MCP server from {rel}")
     if _unregister_antigravity_mcp(root):
-        done.append(f"removed MCP server from {antigravity_mcp_config()}")
+        done.append(f"removed MCP server from {legacy_antigravity_mcp_config()}")
     for rel in _HOOK_FILES:
         if _edit_json_file(root / rel, _drop_cognoia_hooks):
             done.append(f"removed hooks from {rel}")
