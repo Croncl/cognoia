@@ -342,6 +342,13 @@
 - **Medição (este repositório, 5 perguntas e 5 símbolos):** `query_brain` ~581 → ~298 tokens; `inspect_context` ~862 → ~442 tokens (−49% nos dois).
 - **Verificação:** [tests/test_session_dedupe.py](tests/test_session_dedupe.py), [tests/test_lean_tool_answers.py](tests/test_lean_tool_answers.py).
 
+### ADR-038 — Tolerância a Falhas nas Bordas: Degradar, Nunca Quebrar a Sessão
+- **Problema:** só o recall do prompt e o carregamento do sqlite-vec tinham fallback. Uma exceção em `handle_session_start` ou `handle_pre_tool_use` (banco corrompido, schema antigo, lock) virava traceback no hook; uma exceção numa tool MCP chegava crua ao agente; e um modelo de embedding que não carrega (sem rede, sem RAM) derrubava a busca e o `remember`.
+- **Decisão:** o Cognoia é auxiliar, então falha = sem contexto, não erro. (1) `dispatch_hook_stdin` captura qualquer exceção e responde `{}` (sem contexto, ferramenta liberada). (2) As 7 tools MCP passam por `_tolerant`, que devolve `{error, hint}` mandando o agente usar grep/Read e, se persistir, `cognoia index [--full]`. (3) Índice interrompido já estava coberto: `index_state` é apagado antes do commit dos nós e só é regravado no fim (ver `test_interrupted_index.py`). (4) Falha em `encode_query` desliga o embedder daquele retriever e a busca segue só com FTS5; falha em `encode_memories` salva a memória sem vetor (o FTS ainda a encontra).
+- **Diagnóstico:** tudo que é engolido vai para `.cognoia/errors.log` (rotação em 512 KB para `errors.log.1`, fora do Git) por `cognoia.fault.log_error`, que nunca levanta exceção.
+- **Fora do escopo, de propósito:** retry/backoff, circuit breaker, watchdog. É um processo local de um usuário só, e o `busy_timeout` cobre a disputa por lock.
+- **Verificação:** [tests/test_fault_tolerance.py](tests/test_fault_tolerance.py).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from cognoia.ast_engine.graph_ops import (
 )
 from cognoia.ast_engine.refresh import RefreshResult, refresh_working_tree
 from cognoia.config import cognoia_dir, load_config
+from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.memory_engine.lifecycle import (
@@ -49,6 +51,25 @@ def _update_session_state(repo_root: Path, **changes: Any) -> None:
             data = {}
     data.update(changes)
     state_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _tolerant(repo_root: Path, fn):
+    """Turn an unexpected exception in a tool into a structured error (ADR-038)."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - the agent gets an answer, not a crash
+            log_error(repo_root, f"mcp:{fn.__name__}", exc)
+            return {
+                "error": f"{type(exc).__name__}: {exc}",
+                "hint": "Cognoia failed on this call (details in .cognoia/errors.log). "
+                "Fall back to grep/Read; if it persists run `cognoia index` or "
+                "`cognoia index --full`.",
+            }
+
+    return wrapper
 
 
 def _mark_graph_queried(repo_root: Path) -> None:
@@ -740,6 +761,7 @@ def create_mcp_server(repo_root: Path):
     svc = CognoiaToolService(repo_root)
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def inspect_context(target: str, depth: int = 1, token_budget: int | None = None) -> dict[str, Any]:
         """Symbol or file details: signature, `lines` (start-end), callers/callees grouped by
         file ("->CALLS name 12-30" outgoing, "<-" incoming) and anchored memories with bodies.
@@ -747,6 +769,7 @@ def create_mcp_server(repo_root: Path):
         return svc.inspect_context(target=target, depth=depth, token_budget=token_budget)
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def query_brain(
         question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None
     ) -> dict[str, Any]:
@@ -755,16 +778,19 @@ def create_mcp_server(repo_root: Path):
         return svc.query_brain(question=question, scope=scope, limit=limit, token_budget=token_budget)
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def trace_path(src: str, dst: str) -> dict[str, Any]:
         """Shortest dependency path between two symbols plus reverse impact callers."""
         return svc.trace_path(src=src, dst=dst)
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def graph_overview(mode: str = "stats") -> dict[str, Any]:
         """Overview: mode='stats' | 'hubs' | 'clusters' | 'diagnostics' | 'health' (DB self-check)."""
         return svc.graph_overview(mode=mode)
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def remember(
         kind: str,
         title: str,
@@ -801,6 +827,7 @@ def create_mcp_server(repo_root: Path):
         )
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def session_summary(
         goal: str,
         discoveries: list[str] | None = None,
@@ -821,6 +848,7 @@ def create_mcp_server(repo_root: Path):
         )
 
     @mcp.tool()
+    @functools.partial(_tolerant, repo_root)
     def memory_ops(
         action: str,
         memory_id: str | None = None,

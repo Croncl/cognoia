@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from cognoia.fault import log_error
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.storage.db import CognoiaDB
 
@@ -190,11 +191,16 @@ class HybridRetriever:
         # Channel 2b & 2c: BGE-M3 Sparse + Dense (when embedder available)
         if self.embedder is not None:
             include_dense = not fast_prompt and self.db.vec_loaded
-            q_dense, q_sparse = self.embedder.encode_query(
-                clean_query,
-                include_dense=include_dense,
-                include_sparse=True,
-            )
+            try:
+                q_dense, q_sparse = self.embedder.encode_query(
+                    clean_query,
+                    include_dense=include_dense,
+                    include_sparse=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - model missing/OOM: fall back to FTS5 (ADR-038)
+                log_error(getattr(self.db, "repo_root", None), "embedder:encode_query", exc)
+                self.embedder = None
+                q_dense, q_sparse = None, None
 
             if q_sparse and scope in ("all", "code"):
                 sparse_hits = [

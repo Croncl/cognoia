@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cognoia.fault import log_error
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.protocol import (
     SESSION_KIND,
@@ -47,7 +48,11 @@ def store_memory(
         topic_key=topic_key,
     )
     if embedder is not None and db.vec_loaded:
-        vecs = embedder.encode_memories([f"{title}\n{body}"])
+        try:
+            vecs = embedder.encode_memories([f"{title}\n{body}"])
+        except Exception as exc:  # noqa: BLE001 - memory is kept; FTS still finds it (ADR-038)
+            log_error(getattr(db, "repo_root", None), "embedder:encode_memories", exc)
+            vecs = []
         if vecs:
             db.upsert_memory_dense(mem_id, vecs[0])
     trust_new_memory(db, mem_id)

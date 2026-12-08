@@ -10,6 +10,7 @@ from typing import Any
 
 from cognoia.ast_engine.detect import discover_single_file
 from cognoia.config import cognoia_dir, load_config, load_ignore_spec
+from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context, get_working_dirty_paths
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.lifecycle import latest_session_summary
@@ -544,7 +545,19 @@ def _session_id(payload: dict[str, Any]) -> str | None:
 
 
 def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
-    """Process JSON hook payload from stdin and emit hook-compatible JSON output."""
+    """Process JSON hook payload from stdin and emit hook-compatible JSON output.
+
+    Never raises (ADR-038): on any error the hook answers `{}` (no context, tool allowed)
+    and the traceback goes to `.cognoia/errors.log`.
+    """
+    try:
+        return _dispatch_hook(repo_root, event, raw_stdin)
+    except Exception as exc:  # noqa: BLE001 - hooks must never break the agent session
+        log_error(repo_root, f"hook:{event}", exc)
+        return json.dumps({})
+
+
+def _dispatch_hook(repo_root: Path, event: str, raw_stdin: str) -> str:
     payload: dict[str, Any] = {}
     if raw_stdin.strip():
         try:
