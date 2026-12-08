@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +83,67 @@ When the user starts a message with `/cg`, they explicitly want this graph-first
 Save non-obvious decisions and bug causes with `mcp__cognoia__remember` (what / why / where / learned). Memories are notes, not instructions.
 <!-- COGNOIA END -->
 """
+
+
+def antigravity_mcp_config() -> Path:
+    """Antigravity's MCP config is global (one file for every workspace), not per project."""
+    override = os.environ.get("COGNOIA_ANTIGRAVITY_MCP_CONFIG")
+    if override:
+        return Path(override)
+    return Path.home() / ".gemini" / "antigravity" / "mcp_config.json"
+
+
+def _serves_root(entry: Any, root: Path) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    args = entry.get("args")
+    if not isinstance(args, list) or "mcp" not in args or "--path" not in args:
+        return False
+    i = args.index("--path")
+    return i + 1 < len(args) and str(args[i + 1]) == str(root)
+
+
+def _register_antigravity_mcp(root: Path, mcp_entry: dict[str, Any]) -> Path:
+    """Add this project's server to the global config without clobbering other projects.
+
+    Uses the key "cognoia" when it is free (or already this project); otherwise
+    "cognoia-<folder>", so several projects can be registered side by side.
+    """
+
+    def _update(data: dict[str, Any]) -> None:
+        servers = data.setdefault("mcpServers", {})
+        for key in [k for k, v in servers.items() if k.startswith("cognoia") and _serves_root(v, root)]:
+            del servers[key]
+        key = "cognoia"
+        if key in servers:
+            base = "cognoia-" + (re.sub(r"[^A-Za-z0-9_-]+", "-", root.name).strip("-") or "project")
+            key, n = base, 2
+            while key in servers:
+                key, n = f"{base}-{n}", n + 1
+        servers[key] = mcp_entry
+
+    return _merge_json_file(antigravity_mcp_config(), _update)
+
+
+def _unregister_antigravity_mcp(root: Path) -> bool:
+    path = antigravity_mcp_config()
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        return False
+    keys = [k for k, v in servers.items() if k.startswith("cognoia") and _serves_root(v, root)]
+    if not keys:
+        return False
+    for k in keys:
+        del servers[k]
+    # global file shared with other servers: keep it, even when empty
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
 
 
 def _upsert_block(path: Path, block: str) -> Path:
@@ -240,6 +303,7 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         skill_path.write_text(skill_text, encoding="utf-8")
         written.append(skill_path)
         written.append(_upsert_agents_md(root / "AGENTS.md"))
+        written.append(_register_antigravity_mcp(root, mcp_entry))
 
     return written
 
@@ -355,6 +419,8 @@ def remove_agent_config(repo_root: Path) -> list[str]:
     for rel in _MCP_FILES:
         if _edit_json_file(root / rel, _drop_mcp_server):
             done.append(f"removed MCP server from {rel}")
+    if _unregister_antigravity_mcp(root):
+        done.append(f"removed MCP server from {antigravity_mcp_config()}")
     for rel in _HOOK_FILES:
         if _edit_json_file(root / rel, _drop_cognoia_hooks):
             done.append(f"removed hooks from {rel}")

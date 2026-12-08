@@ -169,7 +169,7 @@ Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,
 | Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
 |---|---|---|---|---|---|
 | Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
-| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | configurar à mão | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | configurar à mão |
+| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | configurar à mão | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `~/.gemini/antigravity/mcp_config.json` |
 | Hook de início de sessão (status + handoff) | ✓ | — | — | ✓ | — |
 | Recall automático a cada prompt | ✓ | — | — | — | — |
 | Guarda antes de Grep/Read | ✓ | — | — | ✓ | — |
@@ -177,6 +177,8 @@ Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,
 | Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Onde está "configurar à mão", registre no agente um servidor MCP com o comando `cognoia mcp --path /caminho/do/projeto`.
+
+O `mcp_config.json` do Antigravity é global (vale para todos os workspaces): o setup preserva os outros servidores, usa a chave `cognoia` (ou `cognoia-<pasta>` se ela já for de outro projeto) e o `cognoia uninstall` remove só a entrada deste projeto. Depois do setup, atualize a lista em **⋯ → MCP Servers → Manage MCP Servers**. Para usar outro arquivo, defina `COGNOIA_ANTIGRAVITY_MCP_CONFIG`.
 
 ### O que o Cognoia altera no projeto
 

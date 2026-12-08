@@ -26,3 +26,12 @@ def _no_real_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_git_hooks_from_init(monkeypatch: pytest.MonkeyPatch) -> None:
     """`cognoia init` installs Git hooks that would spawn the real `cognoia` in temp repos."""
     monkeypatch.setattr("cognoia.cli._install_git_hooks_quietly", lambda _root: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_antigravity_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """`setup antigravity` writes a global file under ~/.gemini; keep tests away from it."""
+    path = tmp_path_factory.mktemp("antigravity") / "mcp_config.json"
+    monkeypatch.setenv("COGNOIA_ANTIGRAVITY_MCP_CONFIG", str(path))
