@@ -1,0 +1,37 @@
+# Task format for run.py. Copy to tasks.toml and point `repo` at projects that are NOT
+# Cognoia (avoids bias); pin them to a fixed commit before copying.
+# Run `python benchmarks/agentic/run.py validate tasks.toml` before spending API.
+#
+# Fields
+#   id, kind        kind: locate | flow | modify | recall (reporting only)
+#   repo            path to a local checkout (relative to this file or absolute)
+#   prompt          what the agent is asked
+#   expect          regexes that must ALL match the final answer
+#   reject          regexes that must NOT match (the plausible wrong answer's tell)
+#   right, wrong    sample answers: validate checks right passes and wrong fails
+#   check_cmd       instead of expect: shell command run in the workspace after the
+#                   session; exit 0 = correct (hidden test for `modify` tasks)
+#   setup_prompt    run first in the same workspace (e.g. `recall`: session 1 records
+#                   a decision, session 2 asks why)
+#
+# The examples below use this repository only to smoke-test the harness.
+
+[[task]]
+id = "smoke-locate-bom"
+kind = "locate"
+repo = "../.."
+prompt = "In which file and function is the JSON payload that agent hooks receive on stdin parsed? Answer with the file path and the function name only."
+expect = ['claude_hooks\.py', '_dispatch_hook']
+reject = ['cli\.py']
+right = "src/cognoia/agents/claude_hooks.py, _dispatch_hook"
+wrong = "src/cognoia/cli.py, hook (reads sys.stdin)"
+
+[[task]]
+id = "smoke-flow-callers"
+kind = "flow"
+repo = "../.."
+prompt = "Which functions call `build_protocol_body`? List each caller with its file."
+expect = ['mcp_server|CognoiaToolService', 'cli']
+reject = ['session_summary']
+right = "CognoiaToolService.remember (mcp_server.py) and remember in cli.py"
+wrong = "CognoiaToolService.remember and session_summary"

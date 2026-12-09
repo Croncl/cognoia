@@ -1,0 +1,300 @@
+"""Agentic benchmark: real Claude Code sessions, with and without Cognoia.
+
+Main metric: tokens per correct answer. Also cost, turns, tool calls, time.
+
+    python benchmarks/agentic/run.py validate tasks.toml        # offline, no API
+    python benchmarks/agentic/run.py run tasks.toml \\
+        --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
+    python benchmarks/agentic/run.py summary runs/<stamp>
+
+Arms: `baseline` (no Cognoia) or `NAME` / `NAME=BIN_DIR`, where BIN_DIR holds the
+`cognoia` executable to test (e.g. a venv's bin of a candidate commit); it is put
+first on PATH so the MCP server and the hooks of that arm use that version.
+
+Isolation (an unfair baseline makes every number meaningless):
+- each run works on a fresh copy of the repo with a new one-commit Git history;
+- only project settings load (`--setting-sources project`): no user settings, hooks
+  or plugins; MCP servers only from the arm (`--strict-mcp-config`);
+- auto-memory is turned off; the session is not persisted.
+Limit: the user-level ~/.claude/CLAUDE.md may still be read by Claude Code. Use
+`--bare` (needs ANTHROPIC_API_KEY) for full isolation; under --bare hooks do not
+run, so the Cognoia arm gets only MCP + its CLAUDE.md rules.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# Agent config, caches and the benchmark's own scratch never enter a workspace.
+IGNORE = shutil.ignore_patterns(".git", ".cognoia", ".claude", ".mcp.json", "CLAUDE.md", "AGENTS.md",
+                                ".agent", ".agents", ".gemini", ".cursor", ".work", "runs",
+                                "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache",
+                                ".mypy_cache")
+
+
+# ---------- tasks ----------
+
+def load_tasks(path: Path) -> list[dict]:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    tasks = data.get("task", [])
+    for t in tasks:
+        repo = Path(t["repo"]).expanduser()
+        t["repo"] = str(repo if repo.is_absolute() else (path.parent / repo).resolve())
+    return tasks
+
+
+def is_correct(task: dict, answer: str, workdir: Path | None = None) -> bool:
+    if "check_cmd" in task:
+        if workdir is None:
+            return False
+        return subprocess.run(task["check_cmd"], shell=True, cwd=workdir,
+                              capture_output=True, timeout=600, check=False).returncode == 0
+    if not all(re.search(p, answer, re.IGNORECASE | re.DOTALL) for p in task.get("expect", [])):
+        return False
+    return not any(re.search(p, answer, re.IGNORECASE | re.DOTALL) for p in task.get("reject", []))
+
+
+def validate(tasks: list[dict]) -> int:
+    """Each task must accept its sample right answer and refuse its plausible wrong one."""
+    bad = 0
+    ids = set()
+    for t in tasks:
+        problems = []
+        if t["id"] in ids:
+            problems.append("duplicate id")
+        ids.add(t["id"])
+        if not Path(t["repo"]).is_dir():
+            problems.append(f"repo not found: {t['repo']}")
+        if "check_cmd" not in t:
+            if not t.get("expect"):
+                problems.append("needs `expect` patterns or `check_cmd`")
+            if "right" not in t or "wrong" not in t:
+                problems.append("needs sample `right` and plausible `wrong` answers")
+            else:
+                if not is_correct(t, t["right"]):
+                    problems.append("sample `right` answer is judged wrong")
+                if is_correct(t, t["wrong"]):
+                    problems.append("plausible `wrong` answer is judged right: check cannot tell them apart")
+        print(f"{'FAIL' if problems else 'ok  '} {t['id']}" + "".join(f"\n     - {p}" for p in problems))
+        bad += bool(problems)
+    print(f"\n{len(tasks) - bad}/{len(tasks)} tasks valid")
+    return 1 if bad else 0
+
+
+# ---------- workspaces ----------
+
+def sh(cmd: list[str], cwd: Path, env: dict | None = None) -> None:
+    subprocess.run(cmd, cwd=cwd, env=env, check=True, capture_output=True, text=True)
+
+
+def arm_env(bin_dir: str | None) -> dict:
+    env = dict(os.environ)
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    if bin_dir:
+        env["PATH"] = str(Path(bin_dir).expanduser().resolve()) + os.pathsep + env["PATH"]
+    return env
+
+
+def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: list[str] = ()) -> Path:
+    """Repo copy prepared once per (repo, arm): indexing is not part of the measurement."""
+    dst = cache / f"{Path(repo).name}-{arm}"
+    if dst.exists():
+        return dst
+    shutil.copytree(repo, dst, ignore=IGNORE)
+    sh(["git", "init", "-q"], dst)
+    sh(["git", "add", "-A"], dst)
+    sh(["git", "-c", "user.name=bench", "-c", "user.email=bench@localhost",
+        "commit", "-qm", "snapshot"], dst)
+    if arm != "baseline":
+        sh(["cognoia", "init", "--path", str(dst), "--agent", "claudecode", "--no-git-hooks",
+            *init_args],
+           dst, arm_env(bin_dir))
+    return dst
+
+
+def workspace(tpl: Path, dst: Path, arm: str, bin_dir: str | None) -> None:
+    shutil.copytree(tpl, dst, symlinks=True)
+    if arm != "baseline":  # absolute paths in .mcp.json/settings must point at the copy
+        sh(["cognoia", "setup", "claudecode", "--path", str(dst)], dst, arm_env(bin_dir))
+
+
+# ---------- one session ----------
+
+def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argparse.Namespace) -> dict:
+    mcp = wd / ".mcp.json"
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
+           "--no-session-persistence", "--strict-mcp-config",
+           "--mcp-config", str(mcp) if mcp.exists() else '{"mcpServers": {}}',
+           "--permission-mode", "bypassPermissions"]
+    if a.bare:
+        cmd.append("--bare")
+        if (wd / "CLAUDE.md").exists():
+            cmd += ["--append-system-prompt-file", str(wd / "CLAUDE.md")]
+    else:
+        cmd += ["--setting-sources", "project"]
+    if a.model:
+        cmd += ["--model", a.model]
+    if a.max_usd:
+        cmd += ["--max-budget-usd", str(a.max_usd)]
+
+    t0 = time.monotonic()
+    p = subprocess.run(cmd, cwd=wd, env=arm_env(bin_dir), capture_output=True, text=True, check=False,
+                       timeout=a.timeout)
+    out = {"seconds": round(time.monotonic() - t0, 1), "tool_calls": 0, "tools": {},
+           "answer": "", "exit": p.returncode}
+    for line in p.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "assistant":
+            for block in ev.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use":
+                    out["tool_calls"] += 1
+                    out["tools"][block["name"]] = out["tools"].get(block["name"], 0) + 1
+        elif ev.get("type") == "result":
+            u = ev.get("usage", {})
+            out.update(
+                answer=ev.get("result") or "",
+                cost_usd=ev.get("total_cost_usd", 0.0),
+                turns=ev.get("num_turns", 0),
+                input_tokens=u.get("input_tokens", 0),
+                cache_creation_tokens=u.get("cache_creation_input_tokens", 0),
+                cache_read_tokens=u.get("cache_read_input_tokens", 0),
+                output_tokens=u.get("output_tokens", 0),
+                is_error=ev.get("is_error", False),
+            )
+    out["tokens"] = sum(out.get(k, 0) for k in
+                        ("input_tokens", "cache_creation_tokens", "cache_read_tokens", "output_tokens"))
+    if p.returncode and not out["answer"]:
+        out["stderr"] = p.stderr[-2000:]
+    return out
+
+
+def run(tasks: list[dict], a: argparse.Namespace) -> Path:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out_dir = HERE / "runs" / stamp
+    out_dir.mkdir(parents=True)
+    scratch = Path(a.workdir or (HERE / ".work")) / stamp
+    arms = [(s.split("=", 1) + [None])[:2] for s in a.arm]
+    (out_dir / "meta.json").write_text(json.dumps({
+        "model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare, "init_args": a.init_arg,
+        "tasks": [t["id"] for t in tasks], "started": stamp}, indent=2))
+
+    results = out_dir / "results.jsonl"
+    total = len(tasks) * len(arms) * a.reps
+    n = 0
+    for rep in range(a.reps):           # interleave arms so drift hits all of them alike
+        for t in tasks:
+            for arm, bin_dir in arms:
+                n += 1
+                tpl = template(scratch / "templates", t["repo"], arm, bin_dir, a.init_arg or [])
+                wd = scratch / f"{t['id']}-{arm}-{rep}"
+                workspace(tpl, wd, arm, bin_dir)
+                rec = {"task": t["id"], "kind": t.get("kind", ""), "arm": arm, "rep": rep}
+                if t.get("setup_prompt"):   # e.g. session 1 saves a decision, session 2 asks why
+                    rec["setup"] = claude_session(t["setup_prompt"], wd, arm, bin_dir, a)
+                rec.update(claude_session(t["prompt"], wd, arm, bin_dir, a))
+                rec["correct"] = is_correct(t, rec["answer"], wd)
+                with results.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                print(f"[{n}/{total}] {t['id']} {arm} rep{rep}: "
+                      f"{'OK ' if rec['correct'] else 'BAD'} {rec['tokens']} tok "
+                      f"${rec.get('cost_usd', 0):.3f} {rec['tool_calls']} tools", flush=True)
+                if not a.keep:
+                    shutil.rmtree(wd, ignore_errors=True)
+    summary(out_dir)
+    return out_dir
+
+
+# ---------- report ----------
+
+def _stats(rows: list[dict]) -> dict:
+    ok = [r for r in rows if r["correct"]]
+    tok = [r["tokens"] + r.get("setup", {}).get("tokens", 0) for r in rows]
+    return {
+        "runs": len(rows),
+        "correct": f"{len(ok)}/{len(rows)}",
+        "tok/correct": round(sum(tok) / len(ok)) if ok else None,
+        "tok mean": round(statistics.mean(tok)),
+        "tok sd": round(statistics.stdev(tok)) if len(tok) > 1 else 0,
+        "usd/correct": round(sum(r.get("cost_usd", 0) for r in rows) / len(ok), 4) if ok else None,
+        "tools mean": round(statistics.mean(r["tool_calls"] for r in rows), 1),
+        "sec mean": round(statistics.mean(r["seconds"] for r in rows), 1),
+    }
+
+
+def _table(title: str, groups: dict[str, list[dict]]) -> str:
+    rows = {k: _stats(v) for k, v in groups.items()}
+    cols = list(next(iter(rows.values())).keys())
+    lines = [f"### {title}", "", "| | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+    lines += [f"| {k} | " + " | ".join(str(s[c]) for c in cols) + " |" for k, s in rows.items()]
+    return "\n".join(lines) + "\n"
+
+
+def summary(out_dir: Path) -> None:
+    recs = [json.loads(line) for line in (out_dir / "results.jsonl").read_text().splitlines() if line]
+    meta = json.loads((out_dir / "meta.json").read_text())
+    by_arm: dict[str, list[dict]] = {}
+    for r in recs:
+        by_arm.setdefault(r["arm"], []).append(r)
+    md = [f"# Agentic benchmark {meta['started']}", "",
+          f"model={meta['model']} reps={meta['reps']} bare={meta['bare']} arms={', '.join(meta['arms'])}", "",
+          "tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is better.", "",
+          _table("All tasks", by_arm)]
+    for task in dict.fromkeys(r["task"] for r in recs):
+        md.append(_table(task, {arm: [r for r in rs if r["task"] == task] for arm, rs in by_arm.items()}))
+    text = "\n".join(md)
+    (out_dir / "summary.md").write_text(text, encoding="utf-8")
+    print("\n" + text)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("validate")
+    v.add_argument("tasks", type=Path)
+    r = sub.add_parser("run")
+    r.add_argument("tasks", type=Path)
+    r.add_argument("--arm", action="append", required=True)
+    r.add_argument("--reps", type=int, default=5)
+    r.add_argument("--model")
+    r.add_argument("--max-usd", type=float, help="per-session spend cap")
+    r.add_argument("--timeout", type=int, default=900)
+    r.add_argument("--only", action="append", help="task ids to run")
+    r.add_argument("--workdir", help="scratch dir (default benchmarks/agentic/.work)")
+    r.add_argument("--keep", action="store_true", help="keep each run's workspace")
+    r.add_argument("--bare", action="store_true")
+    r.add_argument("--init-arg", action="append", help="extra `cognoia init` arg, e.g. --init-arg=--no-vec")
+    s = sub.add_parser("summary")
+    s.add_argument("run_dir", type=Path)
+    a = ap.parse_args()
+
+    if a.cmd == "summary":
+        summary(a.run_dir)
+        return 0
+    tasks = load_tasks(a.tasks)
+    if a.cmd == "validate":
+        return validate(tasks)
+    if a.only:
+        tasks = [t for t in tasks if t["id"] in a.only]
+    if validate(tasks):
+        print("fix the tasks before spending API", file=sys.stderr)
+        return 1
+    run(tasks, a)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
