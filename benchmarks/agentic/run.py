@@ -37,6 +37,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -61,6 +62,15 @@ def load_tasks(path: Path) -> list[dict]:
     return tasks
 
 
+def _inherited_instructions(path: Path) -> Path | None:
+    """First instruction file Claude Code would pick up from a parent of `path`."""
+    for parent in path.resolve().parents:
+        for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude"):
+            if (parent / name).exists() and not (name == ".claude" and parent == Path.home()):
+                return parent / name
+    return None
+
+
 def is_correct(task: dict, answer: str, workdir: Path | None = None) -> bool:
     if "check_cmd" in task:
         if workdir is None:
@@ -74,7 +84,6 @@ def is_correct(task: dict, answer: str, workdir: Path | None = None) -> bool:
 
 def _check_cmd_problems(t: dict) -> list[str]:
     """check_cmd must fail on the untouched repo and pass once `solution_cmd` is applied."""
-    import tempfile
     problems = []
     with tempfile.TemporaryDirectory() as tmp:
         wd = Path(tmp) / "repo"
@@ -238,7 +247,11 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         meta = {"model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare,
                 "init_args": a.init_arg, "tasks": [t["id"] for t in tasks], "started": stamp}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
-    scratch = Path(a.workdir or (HERE / ".work")) / meta["started"]
+    scratch = Path(a.workdir or (Path(tempfile.gettempdir()) / "cognoia-bench")) / meta["started"]
+    leak = _inherited_instructions(scratch)
+    if leak:
+        sys.exit(f"workdir {scratch} sits under {leak}: Claude Code would load it into every arm. "
+                 "Use a --workdir outside any project.")
     arms = [(s.split("=", 1) + [None])[:2] for s in a.arm]
 
     results = out_dir / "results.jsonl"
@@ -337,7 +350,7 @@ def main() -> int:
     r.add_argument("--max-usd", type=float, help="per-session spend cap")
     r.add_argument("--timeout", type=int, default=900)
     r.add_argument("--only", action="append", help="task ids to run")
-    r.add_argument("--workdir", help="scratch dir (default benchmarks/agentic/.work)")
+    r.add_argument("--workdir", help="scratch dir (default <tmp>/cognoia-bench; must not sit under a project)")
     r.add_argument("--keep", action="store_true", help="keep each run's workspace")
     r.add_argument("--bare", action="store_true")
     r.add_argument("--init-arg", action="append", help="extra `cognoia init` arg, e.g. --init-arg=--no-vec")
