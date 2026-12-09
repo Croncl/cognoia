@@ -794,36 +794,32 @@ def create_mcp_server(repo_root: Path):
     def remember(
         kind: str,
         title: str,
-        what: str | None = None,
-        why: str | None = None,
-        where: str | None = None,
-        learned: str | None = None,
+        what: str = "",
+        why: str = "",
+        where: str = "",
+        learned: str = "",
         targets: list[str] | None = None,
-        topic_key: str | None = None,
+        topic_key: str = "",
         scope: str = "symbol",
-        supersedes_id: str | None = None,
+        supersedes_id: str = "",
         body: str = "",
     ) -> dict[str, Any]:
-        """Save knowledge anchored to code using the Memory Protocol.
-
-        kind: decision | bugfix | gotcha | constraint | notebook_finding.
-        Fill what (what was done), why (why it was needed), where (files/symbols),
-        learned (the reusable lesson). topic_key (e.g. 'architecture/auth-model') groups an
-        evolving subject: re-saving with the same key supersedes the previous version.
-        Unsure of the key? call memory_ops(action='suggest_topic', query=title) first.
-        """
+        """Save a memory anchored to code (targets = node ids).
+        kind: decision|bugfix|gotcha|constraint|notebook_finding. Fill what, why (not visible
+        in code), where, learned (reusable lesson). Same topic_key = new version of a subject;
+        unsure? memory_ops(action='suggest_topic')."""
         return svc.remember(
             kind=kind,
             title=title,
             body=body,
             targets=targets,
             scope=scope,
-            supersedes_id=supersedes_id,
-            topic_key=topic_key,
-            what=what,
-            why=why,
-            where=where,
-            learned=learned,
+            supersedes_id=supersedes_id or None,
+            topic_key=topic_key or None,
+            what=what or None,
+            why=why or None,
+            where=where or None,
+            learned=learned or None,
         )
 
     @mcp.tool()
@@ -835,10 +831,7 @@ def create_mcp_server(repo_root: Path):
         next_steps: list[str] | None = None,
         files: list[str] | None = None,
     ) -> dict[str, Any]:
-        """End-of-session handoff for the next session (or after context compaction).
-
-        Call before finishing a long task or when the context is getting full.
-        """
+        """Handoff for the next session. Call before ending long work or when context is full."""
         return svc.session_summary(
             goal=goal,
             discoveries=discoveries,
@@ -851,26 +844,24 @@ def create_mcp_server(repo_root: Path):
     @functools.partial(_tolerant, repo_root)
     def memory_ops(
         action: str,
-        memory_id: str | None = None,
-        other_id: str | None = None,
-        verdict: str | None = None,
-        query: str | None = None,
-        topic_key: str | None = None,
-        reason: str | None = None,
+        memory_id: str = "",
+        other_id: str = "",
+        verdict: str = "",
+        query: str = "",
+        topic_key: str = "",
+        reason: str = "",
     ) -> dict[str, Any]:
-        """Memory lifecycle & curation. action:
-        history|confirm|supersede (memory_id) · topics · suggest_topic (query) ·
+        """action: history|confirm|supersede (memory_id) · topics · suggest_topic (query) ·
         compare (memory_id, other_id) · judge (memory_id=winner, other_id=loser,
-        verdict=supersedes|duplicate|related|unrelated).
-        """
+        verdict=supersedes|duplicate|related|unrelated)."""
         return svc.memory_ops(
             action=action,
-            memory_id=memory_id,
-            reason=reason,
-            other_id=other_id,
-            verdict=verdict,
-            query=query,
-            topic_key=topic_key,
+            memory_id=memory_id or None,
+            reason=reason or None,
+            other_id=other_id or None,
+            verdict=verdict or None,
+            query=query or None,
+            topic_key=topic_key or None,
         )
 
     return mcp

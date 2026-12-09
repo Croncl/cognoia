@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cognoia.agents.mcp_server import create_mcp_server
 
-TOOLS_CEILING_CHARS = 5499  # 7 tool schemas, measured 2026-12-09
+TOOLS_CEILING_CHARS = 4832  # 7 tool schemas; was 5499 before 2026-12-09 trim
 SKILL_CEILING_CHARS = 5155  # SKILL.md, measured 2026-12-09
 
 SKILL = Path(__file__).resolve().parents[1] / "src" / "cognoia" / "agents" / "SKILL.md"
@@ -28,3 +28,18 @@ def test_tool_schemas_fit_ceiling(tmp_path: Path) -> None:
 
 def test_skill_fits_ceiling() -> None:
     assert len(SKILL.read_text(encoding="utf-8")) <= SKILL_CEILING_CHARS
+
+
+def test_omitted_optional_strings_reach_service_as_none(tmp_path: Path, monkeypatch) -> None:
+    """Tools expose `str = ""` (smaller schema) but the service still gets None."""
+    from cognoia.agents import mcp_server
+
+    seen: dict[str, dict] = {}
+    monkeypatch.setattr(mcp_server.CognoiaToolService, "remember", lambda self, **kw: seen.setdefault("r", kw) and {})
+    monkeypatch.setattr(mcp_server.CognoiaToolService, "memory_ops", lambda self, **kw: seen.setdefault("m", kw) and {})
+    mcp = create_mcp_server(tmp_path)
+    asyncio.run(mcp.call_tool("remember", {"kind": "decision", "title": "t", "what": "w"}))
+    asyncio.run(mcp.call_tool("memory_ops", {"action": "topics"}))
+    assert seen["r"]["what"] == "w"
+    assert all(seen["r"][k] is None for k in ("why", "where", "learned", "topic_key", "supersedes_id"))
+    assert all(v is None for k, v in seen["m"].items() if k != "action")
