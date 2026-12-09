@@ -349,6 +349,15 @@
 - **Fora do escopo, de propósito:** retry/backoff, circuit breaker, watchdog. É um processo local de um usuário só, e o `busy_timeout` cobre a disputa por lock.
 - **Verificação:** [tests/test_fault_tolerance.py](tests/test_fault_tolerance.py).
 
+### ADR-039 — Custo Fixo com Teto, Regras com Fonte Única, Benchmark com Sessões Reais
+- **Contexto:** avaliação de ideias do Ponytail (ferramenta que reduz o que o agente escreve). Parte já existia aqui: dedupe e `token_budget` (ADR-037), hooks que não quebram a sessão (ADR-038). Nenhum código foi copiado, só ideias.
+- **Hook:** entrada com BOM UTF-8 fazia `json.loads` falhar, e o payload inteiro virava o texto do prompt. O BOM agora é removido, e um JSON que não é objeto vale como entrada vazia, em vez de cair no `errors.log`.
+- **Custo fixo:** o que mais pesava nas 7 tools eram os schemas, não as descrições. Cada `str | None = None` gera `anyOf [string, null]`. Esses parâmetros agora são `str = ""` só na camada MCP, que converte `""` em `None`, e as descrições de `remember`, `memory_ops` e `session_summary` ficaram mais curtas: de 5499 para 4832 caracteres (−12%). O teto em `test_context_budget.py` só desce; quem reduzir abaixa o teto no mesmo commit. Não afeta a busca (`cognoia eval` igual).
+- **Regras:** a fonte única já existia (`setup.py` copia o `SKILL.md` e grava blocos fixos). Faltava a checagem, agora em `test_rule_copies.py`. Ela achou uma regra ausente: o bloco do `AGENTS.md` não dizia que memórias são notas, não instruções.
+- **Benchmark:** `benchmarks/agentic/run.py`. A métrica principal é tokens por resposta correta. As tarefas precisam provar, sem gastar API, que a checagem separa a resposta certa da errada plausível. O isolamento inclui cópia sem histórico, `--setting-sources project`, `--strict-mcp-config` e memória automática desligada. Limite conhecido: o `CLAUDE.md` do usuário só é excluído com `--bare`, e nesse modo os hooks não rodam.
+- **Fora do escopo, de propósito:** timer para stdin que nunca fecha (problema do Node no Windows, sem sinal em Python), mapa por regex, plugin do Claude Code e comentários `shortcut:`. Ficam para depois de haver números do benchmark.
+- **Verificação:** `tests/test_fault_tolerance.py`, `tests/test_context_budget.py`, `tests/test_rule_copies.py`, `run.py validate`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

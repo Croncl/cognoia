@@ -307,6 +307,22 @@ Uma pergunta conta como acertada quando um resultado tem, no id ou no título, u
 
 **Uso das memórias (`cognoia memory usage`).** O Cognoia registra, só nesta máquina (no `structure.db`, fora do Git), quando cada memória chega ao agente (início de sessão, recall do prompt, `query_brain`, `inspect_context`) e o feedback explícito (`confirm`, `supersede`, `judge`, `verify`). O comando mostra quantas vezes cada memória foi usada e quais nunca foram. Esses dados vão orientar um futuro passo de importância e arquivamento; por enquanto nada é arquivado automaticamente.
 
+**Medir com sessões reais (`benchmarks/agentic/`).** O `cognoia eval` mede se a busca acerta, não quanto o agente gasta. O benchmark roda sessões reais do Claude Code (`claude -p`) com e sem o Cognoia, nas mesmas tarefas, e compara **tokens por resposta correta**, que é o total gasto (incluindo as execuções erradas) dividido pelo número de acertos. Também compara custo, chamadas de tool e tempo. O "~6x menos leitura" deste README veio de uma única pergunta; é este benchmark que deve confirmar ou corrigir esse número.
+
+```bash
+cp benchmarks/agentic/tasks.example.toml benchmarks/agentic/tasks.toml   # aponte para repos que não são o Cognoia
+python benchmarks/agentic/run.py validate benchmarks/agentic/tasks.toml   # sem API: a checagem separa a resposta certa da errada plausível?
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
+    --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
+python benchmarks/agentic/run.py run ... --arm cognoia2=/caminho/venv/bin   # compara uma versão candidata
+```
+
+Cada tarefa traz uma resposta certa e uma errada plausível de exemplo; `validate` recusa a tarefa se a checagem não distingue as duas, e `run` não começa enquanto houver tarefa inválida. Para tarefas de modificação, use `check_cmd` (um teste oculto que roda depois da sessão). Para recuperar uma decisão salva em outra sessão, use `setup_prompt`.
+
+Cada execução trabalha numa cópia nova do repositório, com histórico Git de um commit só. Só carregam as configurações do projeto (`--setting-sources project`, sem as do usuário nem plugins) e só o MCP do braço testado (`--strict-mcp-config`). A memória automática fica desligada e a sessão não é salva. O `CLAUDE.md` do usuário ainda pode ser lido; para isolamento total use `--bare` (exige `ANTHROPIC_API_KEY`), mas aí os hooks não rodam. A indexação é feita uma vez por repositório e braço, fora da medição. No modo padrão (com vetores) ela leva minutos; `--init-arg=--no-vec` acelera. O resumo vai para `runs/<data>/summary.md`; os resultados brutos ficam só na máquina (`.gitignore`). **Cada execução gasta API:** comece com `--reps 1 --only <id>`.
+
+**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4832 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
+
 ---
 
 ## Início Rápido

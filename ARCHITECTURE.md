@@ -23,6 +23,7 @@
 | **Graphify** (Graphify-Labs) | AST determinístico via Tree-sitter (~40 linguagens), grafo NetworkX com comunidades, análise topológica (god nodes, caminhos, subsistemas), hooks `SessionStart`/`PreToolUse` como guarda | memória episódica, versionamento de decisões, staleness por diff, embeddings locais |
 | **Graft** (AEndrix03) | SQLite com FTS5 (BM25) + sqlite-vec, fusão por Reciprocal Rank Fusion, confidence gating (`STRONG`/`WEAK`/`MISS`), ciclo de vida `recall`/`store`/`supersede`, auto-recall no `UserPromptSubmit` | compilador AST multi-linguagem, análise topológica, invalidação de memória ancorada no AST |
 | **Engram** (Gentleman-Programming) | Memory Protocol (What/Why/Where/Learned), handoff de sessão, `topic_key`, sugestão de tópico, curadoria (`compare`/`judge`), doctor operacional | integração com grafo de código |
+| **Ponytail** | ideias, sem código copiado: benchmark com sessões reais e cuidados de isolamento, robustez de hooks (BOM, entrada inesperada), checagem de que as cópias das regras por agente não divergem da fonte | grafo de código e memória (o Ponytail reduz o que o agente escreve; o Cognoia, o que ele lê) |
 
 A especificação inicial completa (`primeiro.md`) foi removida por estar superada por este documento, pelo README e pelo código; ela continua no histórico do Git: `git show 096bbd2:primeiro.md`.
 
@@ -123,6 +124,14 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 7. `memory_ops(action, ...)` — `history` | `confirm` | `supersede` | `topics` | `suggest_topic` | `compare` | `judge`
 
 Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028; só em mensagens do usuário, com nota mínima e sem repetir o que a sessão já recebeu — ADR-037), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
+
+O hook aceita entrada com BOM UTF-8. Um JSON que não é objeto (`null`, lista, número) vale como entrada vazia (ADR-039).
+
+**Custo fixo de contexto.** Schemas e descrições das tools entram em toda sessão. Por isso parâmetros opcionais de texto aparecem como `str = ""`, sem o `anyOf [string, null]`; a camada MCP converte `""` em `None` antes de chamar o `CognoiaToolService`, que não mudou. O `tests/test_context_budget.py` mantém um teto que só desce: 4832 caracteres para as 7 tools e 5155 para o SKILL.md.
+
+**Fonte única das regras.** `setup.py` gera a skill de cada agente copiando `src/cognoia/agents/SKILL.md`, e os blocos do `CLAUDE.md` e do `AGENTS.md` saem de `_CLAUDE_MD_BLOCK` e `_AGENTS_MD_BLOCK`. O `tests/test_rule_copies.py` falha se uma cópia divergir ou se uma regra essencial sumir.
+
+**Medição ponta a ponta.** `benchmarks/agentic/run.py` roda sessões reais do Claude Code por braço (`baseline`, `cognoia`, versões candidatas por `NOME=BIN_DIR`) em cópias isoladas do repositório e reporta tokens por resposta correta, custo, tools e tempo. Complementa o `cognoia eval`, que mede só a busca.
 
 ---
 
