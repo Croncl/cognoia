@@ -311,7 +311,9 @@ def summary(out_dir: Path) -> None:
         by_arm.setdefault(r["arm"], []).append(r)
     md = [f"# Agentic benchmark {meta['started']}", "",
           f"model={meta['model']} reps={meta['reps']} bare={meta['bare']} arms={', '.join(meta['arms'])}", "",
-          "tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is better.", "",
+          "tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is better.",
+          "Tokens count cache reads too, so they do not depend on run order. usd does: the first",
+          "session of a part pays to write the prompt cache, the next ones read it cheaply.", "",
           _table("All tasks", by_arm)]
     for task in dict.fromkeys(r["task"] for r in recs):
         md.append(_table(task, {arm: [r for r in rs if r["task"] == task] for arm, rs in by_arm.items()}))

@@ -1,0 +1,18 @@
+{
+  "model": "sonnet",
+  "reps": 1,
+  "arms": [
+    "baseline",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "tasks": [
+    "rumen-locate-repair",
+    "rumen-flow-pause",
+    "rumen-callers",
+    "rumen-modify-overlap",
+    "rumen-recall-repair"
+  ],
+  "started": "20261209-081120"
+}
