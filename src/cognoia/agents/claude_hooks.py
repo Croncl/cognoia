@@ -559,11 +559,13 @@ def dispatch_hook_stdin(repo_root: Path, event: str, raw_stdin: str) -> str:
 
 def _dispatch_hook(repo_root: Path, event: str, raw_stdin: str) -> str:
     payload: dict[str, Any] = {}
-    if raw_stdin.strip():
+    raw = raw_stdin.lstrip("\ufeff")  # some shells/editors prepend a UTF-8 BOM
+    if raw.strip():
         try:
-            payload = json.loads(raw_stdin)
+            parsed = json.loads(raw)
         except json.JSONDecodeError:
-            payload = {"prompt": raw_stdin}
+            parsed = {"prompt": raw}
+        payload = parsed if isinstance(parsed, dict) else {}
 
     if event == "session-start":
         res = handle_session_start(

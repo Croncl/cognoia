@@ -81,3 +81,20 @@ def test_broken_embedder_falls_back_to_fts(tmp_path: Path) -> None:
         assert retriever.embedder is None
     assert "embedder:encode_query" in _log(tmp_path)
     assert "embedder:encode_memories" in _log(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", "   ", "﻿", "not json at all", "[1, 2]", "42", "null", '﻿{"source": "startup"}'],
+)
+def test_session_start_survives_odd_stdin(tmp_path: Path, raw: str) -> None:
+    out = json.loads(dispatch_hook_stdin(tmp_path, "session-start", raw))
+    assert isinstance(out, dict)
+    assert not (tmp_path / ".cognoia" / "errors.log").exists()
+
+
+def test_bom_prefixed_prompt_is_parsed_as_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(claude_hooks, "handle_prompt_submit", lambda root, prompt, *a, **k: seen.append(prompt) or {})
+    dispatch_hook_stdin(tmp_path, "prompt-submit", '﻿{"prompt": "onde fica X?"}')
+    assert seen == ["onde fica X?"]
