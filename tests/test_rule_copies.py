@@ -41,7 +41,7 @@ def test_essential_rules_present(source: str) -> None:
 
 @pytest.mark.parametrize("agent", SUPPORTED_AGENTS)
 def test_generated_copies_match_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str) -> None:
-    monkeypatch.setattr(setup, "antigravity_mcp_config", lambda: tmp_path / "global_mcp.json")
+    monkeypatch.setenv("COGNOIA_ANTIGRAVITY_MCP_CONFIG", str(tmp_path / "legacy_mcp.json"))
     written = setup_agent(tmp_path, agent)
     skills = [p for p in written if p.name == "SKILL.md"]
     for p in skills:
