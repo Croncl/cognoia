@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 # Agent config, caches and the benchmark's own scratch never enter a workspace.
 IGNORE = shutil.ignore_patterns(".git", ".cognoia", ".claude", ".mcp.json", "CLAUDE.md", "AGENTS.md",
                                 ".agent", ".agents", ".gemini", ".cursor", ".work", "runs",
+                                "graphify-out",  # another tool's precomputed graph would help the baseline
                                 "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache",
                                 ".mypy_cache")
 
@@ -65,8 +66,26 @@ def is_correct(task: dict, answer: str, workdir: Path | None = None) -> bool:
     return not any(re.search(p, answer, re.IGNORECASE | re.DOTALL) for p in task.get("reject", []))
 
 
+def _check_cmd_problems(t: dict) -> list[str]:
+    """check_cmd must fail on the untouched repo and pass once `solution_cmd` is applied."""
+    import tempfile
+    problems = []
+    with tempfile.TemporaryDirectory() as tmp:
+        wd = Path(tmp) / "repo"
+        shutil.copytree(t["repo"], wd, ignore=IGNORE)
+        if is_correct(t, "", wd):
+            problems.append("check_cmd already passes on the untouched repo")
+        if "solution_cmd" not in t:
+            problems.append("needs `solution_cmd` (reference fix) to prove check_cmd can pass")
+        else:
+            subprocess.run(t["solution_cmd"], shell=True, cwd=wd, capture_output=True, check=False)
+            if not is_correct(t, "", wd):
+                problems.append("check_cmd fails even after solution_cmd")
+    return problems
+
+
 def validate(tasks: list[dict]) -> int:
-    """Each task must accept its sample right answer and refuse its plausible wrong one."""
+    """Each task must tell a right answer from a plausible wrong one, before any API spend."""
     bad = 0
     ids = set()
     for t in tasks:
@@ -76,6 +95,8 @@ def validate(tasks: list[dict]) -> int:
         ids.add(t["id"])
         if not Path(t["repo"]).is_dir():
             problems.append(f"repo not found: {t['repo']}")
+        if "check_cmd" in t and Path(t["repo"]).is_dir():
+            problems += _check_cmd_problems(t)
         if "check_cmd" not in t:
             if not t.get("expect"):
                 problems.append("needs `expect` patterns or `check_cmd`")

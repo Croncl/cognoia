@@ -1,0 +1,107 @@
+# Benchmark tasks on two projects that are not Cognoia. Answers checked by hand against:
+#   git clone https://github.com/Croncl/Rumen .repos/Rumen && git -C .repos/Rumen checkout 21da38f
+#   git clone -b correicional https://github.com/Croncl/previdIA_MBA .repos/previdIA_MBA \
+#     && git -C .repos/previdIA_MBA checkout c4bd040
+# If you move to newer commits, run `run.py validate` and re-check every answer.
+
+# ---------------------------------------------------------------- Rumen (PDF/notebook extraction)
+
+[[task]]
+id = "rumen-locate-repair"
+kind = "locate"
+repo = ".repos/Rumen"
+prompt = "Neste projeto, onde um PDF com estrutura danificada (erro \"No /Root object\") é reparado antes de o pdfplumber lê-lo? Responda com arquivo e função."
+expect = ['pdf\.py', 'abrir_pdfplumber']
+right = "app/extracao/pdf.py, função abrir_pdfplumber (regrava uma cópia com PyMuPDF)"
+wrong = "app/ingest.py, na função ingerir, que adiciona o aviso de PDF reparado"
+
+[[task]]
+id = "rumen-flow-pause"
+kind = "flow"
+repo = ".repos/Rumen"
+prompt = "Quando um provedor de LLM externo responde com erro de cota (limite de uso), por quanto tempo no máximo ele fica em pausa e em qual função isso é decidido?"
+expect = ['gerar_json', '3600|1 ?h\b|uma hora|60 min|one hour']
+right = "Em gerar_json (app/llm.py): pausa de e.espera segundos, limitada a 3600 s (1 hora)."
+wrong = "Em chat_json_externo: o provedor é pulado por 60 segundos."
+
+[[task]]
+id = "rumen-callers"
+kind = "flow"
+repo = ".repos/Rumen"
+prompt = "Quais funções do projeto chamam abrir_pdfplumber? Liste cada uma com o arquivo."
+expect = ['diagnosticar', 'extrair_tabelas']
+right = "diagnosticar (app/extracao/pdf.py) e extrair_tabelas (app/extracao/tabelas.py)"
+wrong = "diagnosticar (app/extracao/pdf.py) e extrair_texto (app/extracao/texto.py)"
+
+[[task]]
+id = "rumen-modify-overlap"
+kind = "modify"
+repo = ".repos/Rumen"
+prompt = "Mude o padrão de sobreposição entre chunks (overlap) de 100 para 150 tokens. O padrão está em app/chunking.py. Não altere README nem testes."
+# hidden: the same default also lives in ingest.py, extractor.py (CLI) and two API routes
+check_cmd = '''! grep -rnE "overlap_tokens: int = 100|overlap_tokens=100 if|Form\(100" app \
+  && [ "$(grep -rnE "overlap_tokens: int = 150|overlap_tokens=150 if|Form\(150" app | wc -l)" -ge 6 ] \
+  && python3 -m compileall -q app >/dev/null'''
+solution_cmd = '''grep -rlE "overlap_tokens: int = 100|overlap_tokens=100 if|Form\(100" app \
+  | xargs sed -i -E "s/overlap_tokens: int = 100/overlap_tokens: int = 150/; s/overlap_tokens=100 if/overlap_tokens=150 if/; s/Form\(100/Form(150/"'''
+
+[[task]]
+id = "rumen-recall-repair"
+kind = "recall"
+repo = ".repos/Rumen"
+setup_prompt = "Registre esta decisão do projeto para que uma sessão futura a encontre, do jeito que este projeto guarda decisões entre sessões. Não altere código. Decisão: o reparo de PDFs danificados fica no PyMuPDF (abrir_pdfplumber) e não no pikepdf, porque o pikepdf falhou nos PDFs do sistema do tribunal que dão \"No /Root object\" e exigia uma dependência em C que quebrava o instalador do Windows."
+prompt = "Por que este projeto repara PDFs danificados com o PyMuPDF e não com o pikepdf?"
+expect = ['tribunal|Root', 'Windows|instalador|installer']
+right = "O pikepdf falhou nos PDFs do tribunal (No /Root object) e exigia dependência em C que quebrava o instalador do Windows."
+wrong = "Porque o PyMuPDF é mais rápido e já era dependência do projeto."
+
+# ---------------------------------------------------------------- previdIA_MBA, branch correicional (RAG jurídico)
+
+[[task]]
+id = "previdia-locate-struck"
+kind = "locate"
+repo = ".repos/previdIA_MBA"
+prompt = "Onde e como o texto revogado (riscado) das leis compiladas do Planalto é identificado e descartado na ingestão? Diga o arquivo e quais marcações são reconhecidas."
+expect = ['corpus\.py', 'line-through|text-decoration', 'strike|<s>|\bdel\b']
+right = "src/previdia/corpus.py (_riscado / extrair_html): tags <strike>, <s>, <del> e estilo CSS text-decoration: line-through."
+wrong = "src/previdia/ingestao.py remove as tags <strike> antes de fatiar."
+
+[[task]]
+id = "previdia-flow-limits"
+kind = "flow"
+repo = ".repos/previdIA_MBA"
+prompt = "Quantas requisições por minuto o cliente do Portal da Transparência se permite fazer nas rotas restritas e nas rotas normais durante o dia (fora da madrugada)?"
+expect = ['\b162\b', '\b360\b']
+right = "162/min nas restritas e 360/min nas normais de dia (90% de 180 e de 400)."
+wrong = "180 por minuto nas restritas e 400 por minuto nas normais."
+
+[[task]]
+id = "previdia-flow-abstain"
+kind = "flow"
+repo = ".repos/previdIA_MBA"
+prompt = "Em que condição o RAG se abstém de responder sem chamar o LLM, e qual é a exceção a essa regra?"
+expect = ['limiar|threshold|similaridade|similarity', 'cit']
+right = "Quando a similaridade máxima fica abaixo do limiar calibrado; exceção: se a busca achou a norma/artigo citados (citacao_explicita)."
+wrong = "Quando a busca não retorna nenhum trecho; não há exceção."
+
+[[task]]
+id = "previdia-modify-margin"
+kind = "modify"
+repo = ".repos/previdIA_MBA"
+prompt = "Reduza a folga de uso da API do Portal da Transparência: em vez de 90% dos limites oficiais, use 80%. Mantenha o projeto consistente."
+# hidden: tests/test_transparencia.py pins 360/630/162 and must become 320/560/144
+check_cmd = '''grep -qE "^FOLGA = 0\.8\b" src/previdia/transparencia.py \
+  && grep -q "== 320" tests/test_transparencia.py && grep -q "== 560" tests/test_transparencia.py \
+  && grep -q "== 144" tests/test_transparencia.py && ! grep -qE "== (360|630|162)\b" tests/test_transparencia.py'''
+solution_cmd = '''sed -i "s/^FOLGA = 0.9/FOLGA = 0.8/" src/previdia/transparencia.py \
+  && sed -i "s/== 360/== 320/; s/== 630/== 560/; s/== 162/== 144/" tests/test_transparencia.py'''
+
+[[task]]
+id = "previdia-recall-margin"
+kind = "recall"
+repo = ".repos/previdIA_MBA"
+setup_prompt = "Registre esta decisão do projeto para que uma sessão futura a encontre, do jeito que este projeto guarda decisões entre sessões. Não altere código. Decisão: a folga do cliente do Portal da Transparência fica em 90% (FOLGA = 0.9) porque a mesma chave da API é usada pelo robô noturno da equipe, e em novembro de 2026, usando 100%, a chave ficou bloqueada por 24 horas."
+prompt = "Por que o cliente do Portal da Transparência usa só 90% do limite da API?"
+expect = ['rob[oô]|crawler|noturno|nightly', '24 ?h|24 horas|bloque|blocked']
+right = "A mesma chave é usada pelo robô noturno da equipe; com 100% a chave foi bloqueada por 24 horas em nov/2026."
+wrong = "Para ter folga contra diferenças de relógio e outros usos da mesma chave."

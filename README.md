@@ -310,14 +310,15 @@ Uma pergunta conta como acertada quando um resultado tem, no id ou no título, u
 **Medir com sessões reais (`benchmarks/agentic/`).** O `cognoia eval` mede se a busca acerta, não quanto o agente gasta. O benchmark roda sessões reais do Claude Code (`claude -p`) com e sem o Cognoia, nas mesmas tarefas, e compara **tokens por resposta correta**, que é o total gasto (incluindo as execuções erradas) dividido pelo número de acertos. Também compara custo, chamadas de tool e tempo. O "~6x menos leitura" deste README veio de uma única pergunta; é este benchmark que deve confirmar ou corrigir esse número.
 
 ```bash
-cp benchmarks/agentic/tasks.example.toml benchmarks/agentic/tasks.toml   # aponte para repos que não são o Cognoia
+# tasks.toml: 10 tarefas em dois projetos que não são o Cognoia (Rumen e previdIA_MBA@correicional);
+# o cabeçalho do arquivo traz os comandos de clone e os commits fixados
 python benchmarks/agentic/run.py validate benchmarks/agentic/tasks.toml   # sem API: a checagem separa a resposta certa da errada plausível?
 python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
     --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
 python benchmarks/agentic/run.py run ... --arm cognoia2=/caminho/venv/bin   # compara uma versão candidata
 ```
 
-Cada tarefa traz uma resposta certa e uma errada plausível de exemplo; `validate` recusa a tarefa se a checagem não distingue as duas, e `run` não começa enquanto houver tarefa inválida. Para tarefas de modificação, use `check_cmd` (um teste oculto que roda depois da sessão). Para recuperar uma decisão salva em outra sessão, use `setup_prompt`.
+Cada tarefa traz uma resposta certa e uma errada plausível de exemplo; `validate` recusa a tarefa se a checagem não distingue as duas, e `run` não começa enquanto houver tarefa inválida. Para tarefas de modificação, use `check_cmd` (um teste oculto que roda depois da sessão) e `solution_cmd` (uma correção de referência): `validate` confere que a checagem falha no repositório intacto e passa depois da correção. Para recuperar uma decisão salva em outra sessão, use `setup_prompt`.
 
 Cada execução trabalha numa cópia nova do repositório, com histórico Git de um commit só. Só carregam as configurações do projeto (`--setting-sources project`, sem as do usuário nem plugins) e só o MCP do braço testado (`--strict-mcp-config`). A memória automática fica desligada e a sessão não é salva. O `CLAUDE.md` do usuário ainda pode ser lido; para isolamento total use `--bare` (exige `ANTHROPIC_API_KEY`), mas aí os hooks não rodam. A indexação é feita uma vez por repositório e braço, fora da medição. No modo padrão (com vetores) ela leva minutos; `--init-arg=--no-vec` acelera. O resumo vai para `runs/<data>/summary.md`; os resultados brutos ficam só na máquina (`.gitignore`). **Cada execução gasta API:** comece com `--reps 1 --only <id>`.
 

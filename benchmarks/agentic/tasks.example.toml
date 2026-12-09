@@ -11,6 +11,7 @@
 #   right, wrong    sample answers: validate checks right passes and wrong fails
 #   check_cmd       instead of expect: shell command run in the workspace after the
 #                   session; exit 0 = correct (hidden test for `modify` tasks)
+#   solution_cmd    reference fix: validate checks check_cmd fails before it, passes after
 #   setup_prompt    run first in the same workspace (e.g. `recall`: session 1 records
 #                   a decision, session 2 asks why)
 #
