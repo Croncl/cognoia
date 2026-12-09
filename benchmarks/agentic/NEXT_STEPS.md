@@ -1,0 +1,68 @@
+# Próximos passos (pausa em 2026-12-09, retomar na semana de 2026-12-14)
+
+Estado: otimizações do roteiro Ponytail feitas (BOM no hook, regras com fonte única, teto de
+custo fixo, schemas −12%), benchmark agêntico rodando limpo em `/tmp/cognoia-bench`
+(run `runs/20261209-084126`, sonnet, 5 repetições por braço). Run `20261209-081120` é
+inválido (CLAUDE.md do cognoia vazou para os dois braços).
+
+## Resultados até agora (Rumen, 5 tarefas)
+
+| Tarefa | sem Cognoia | com Cognoia |
+|---|---|---|
+| localizar reparo de PDF | 5/5 · 109k | 5/5 · 135k |
+| pausa após erro de cota (fluxo) | 2/5 · 446k por acerto | 5/5 · 167k |
+| quem chama `abrir_pdfplumber` | 5/5 · 108k | 5/5 · 111k |
+| mudar overlap padrão (prompt v2) | 5/5 · 136k | 5/5 · 165k |
+| lembrar decisão do pikepdf | 0/5 | 5/5 · 358k |
+
+Leitura: em busca de nome óbvio ou valor literal o grep basta e o Cognoia custa 3–24% a mais;
+ganha em fluxo entre funções e em memória entre sessões.
+
+## Resultados previdIA (5 tarefas)
+
+| Tarefa | sem Cognoia | com Cognoia |
+|---|---|---|
+| localizar texto riscado | 5/5 · 165k | 5/5 · 195k |
+| limites da API (fluxo) | 5/5 · 116k | 5/5 · 143k |
+| condição de abstenção (fluxo) | 5/5 · 150k | 5/5 · 152k |
+| reduzir folga para 80% (+ testes) | 5/5 · 230k | 5/5 · 307k |
+| lembrar motivo dos 90% | 5/5 · 326k | 5/5 · 310k |
+
+Total das 10 tarefas: sem Cognoia 42/50 · 224k por acerto; com Cognoia 50/50 · 204k por acerto.
+No previdIA o Cognoia não trouxe acerto a mais e custou mais (até +33% no modify), e é mais
+lento (17s vs 10s em média). O baseline acertou o recall do previdIA: conferir onde a sessão
+de setup gravou a decisão (provavelmente um arquivo de decisões do próprio repo).
+
+## 1. Benchmark (fazer primeiro)
+
+1. Conferir onde o baseline gravou a decisão no recall do previdIA (acertou 5/5 sem Cognoia).
+2. Adicionar 2 tarefas de construção de código, onde o grep sozinho não basta:
+   - mudar a assinatura de uma função com chamadores em vários arquivos (incluindo indiretos);
+   - acrescentar uma funcionalidade que segue um padrão existente e toca várias camadas
+     (ex.: nova rota de API + serviço + registro).
+   Validar com `run.py validate` (check_cmd + solution_cmd) antes de rodar.
+3. Investigar o custo extra nas tarefas simples (locate, modify literal): por que o braço
+   Cognoia usa mais ferramentas/tokens ali; avaliar se query_brain pode resolver em 1 chamada.
+4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.
+
+Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml
+--resume benchmarks/agentic/runs/<stamp> --only <prefixo> --max-usd 1`. Se o limite do Pro acabar,
+o run para sem registrar e continua com o mesmo comando.
+
+## 2. Avaliar a análise effort-router + RAG-Anything (semana que vem, depois do item 1)
+
+Arquivo local (não versionado): `cognoia-analise-effort-router-e-rag-anything.md` na raiz.
+Objetivo: avaliar o que implementar como complemento do Cognoia, em passos seguros, e medir
+cada mudança com este benchmark. Pontos de partida (seção 0.2 do arquivo):
+
+- Medir tokens reais por turno (entrada, cache, saída, ferramentas) — parte já existe no
+  benchmark; avaliar telemetria fora dele.
+- `/cg` com `effort` no frontmatter (único caminho automático para esforço).
+- Orçamento estrutural no `inspect_context`; vetores por `body_hash` com cache por conteúdo;
+  indexação em duas fases (grafo/FTS já, vetores em segundo plano).
+- Effort Advisor (`advise` → `gate` opt-in) com sinais do grafo; texto de embedding
+  contextualizado; hooks mais baratos; subagente explorador barato.
+- Conferir o Apêndice B ("o que validar antes de decidir") e o Apêndice C (descartes) antes
+  de escolher.
+
+Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do benchmark antes/depois.

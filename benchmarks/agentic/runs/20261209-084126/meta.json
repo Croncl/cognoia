@@ -1,0 +1,23 @@
+{
+  "model": "sonnet",
+  "reps": 5,
+  "arms": [
+    "baseline",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "tasks": [
+    "rumen-locate-repair",
+    "rumen-flow-pause",
+    "rumen-callers",
+    "rumen-modify-overlap",
+    "rumen-recall-repair",
+    "previdia-locate-struck",
+    "previdia-flow-limits",
+    "previdia-flow-abstain",
+    "previdia-modify-margin",
+    "previdia-recall-margin"
+  ],
+  "started": "20261209-084126"
+}

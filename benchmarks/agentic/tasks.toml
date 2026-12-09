@@ -37,8 +37,9 @@ wrong = "diagnosticar (app/extracao/pdf.py) e extrair_texto (app/extracao/texto.
 id = "rumen-modify-overlap"
 kind = "modify"
 repo = ".repos/Rumen"
-prompt = "Mude o padrão de sobreposição entre chunks (overlap) de 100 para 150 tokens. O padrão está em app/chunking.py. Não altere README nem testes."
-# hidden: the same default also lives in ingest.py, extractor.py (CLI) and two API routes
+prompt = "Mude o padrão de sobreposição entre chunks (overlap) do projeto de 100 para 150 tokens, de modo que quem não informa o overlap passe a usar 150 em qualquer ponto de entrada. Não altere README nem testes."
+# hidden: the same default also lives in ingest.py, extractor.py (CLI) and two API routes.
+# v1 named app/chunking.py in the prompt; every arm then changed only that file on purpose.
 check_cmd = '''! grep -rnE "overlap_tokens: int = 100|overlap_tokens=100 if|Form\(100" app \
   && [ "$(grep -rnE "overlap_tokens: int = 150|overlap_tokens=150 if|Form\(150" app | wc -l)" -ge 6 ] \
   && python3 -m compileall -q app >/dev/null'''
