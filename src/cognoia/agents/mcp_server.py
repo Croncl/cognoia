@@ -184,6 +184,27 @@ class CognoiaToolService:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    @staticmethod
+    def _memory_detail(db: CognoiaDB, m: Any) -> dict[str, Any]:
+        """Full memory for `inspect_context(<memory id>)`: query_brain only gives one line."""
+        verified = load_trust(db).is_trusted(m)
+        out: dict[str, Any] = {
+            "memory": {
+                "id": m.id,
+                "kind": m.kind,
+                "title": m.title,
+                "body": m.body if verified else WITHHELD,
+                "status": m.status,
+                "topic_key": m.topic_key,
+                "targets": [link["target_id"] for link in m.links],
+            }
+        }
+        if verified:
+            db.record_memory_events([m.id], "surfaced", "inspect_context")
+        else:
+            out["memory"]["verified"] = False
+        return out
+
     def inspect_context(
         self, target: str, depth: int = 1, token_budget: int | None = None
     ) -> dict[str, Any]:
@@ -199,6 +220,9 @@ class CognoiaToolService:
         depth = max(1, min(depth, 3))
 
         with self._open_db() as db:
+            memory = db.get_memory(target.strip())
+            if memory is not None:  # a memory id from query_brain: give its full body
+                return self._memory_detail(db, memory)
             refresh = self._refresh(db, git_ctx.branch)
             nodes = self._resolve_target_nodes(db, git_ctx.branch, target)
             if not nodes:
@@ -765,7 +789,7 @@ def create_mcp_server(repo_root: Path):
     def inspect_context(target: str, depth: int = 1, token_budget: int | None = None) -> dict[str, Any]:
         """Symbol or file details: signature, `lines` (start-end), callers/callees grouped by
         file ("->CALLS name 12-30" outgoing, "<-" incoming) and anchored memories with bodies.
-        `target`: a name, a hit id ("path::Name") or a file path."""
+        `target`: name, file path or query_brain hit id."""
         return svc.inspect_context(target=target, depth=depth, token_budget=token_budget)
 
     @mcp.tool()
@@ -774,7 +798,7 @@ def create_mcp_server(repo_root: Path):
         question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None
     ) -> dict[str, Any]:
         """Hybrid search over code and memories. Hits: code {id, lines, sig}, memory
-        {id, memory, summary}. Pass a hit id to inspect_context for details and memory bodies."""
+        {id, memory, summary}. inspect_context(hit id): details, full memory body."""
         return svc.query_brain(question=question, scope=scope, limit=limit, token_budget=token_budget)
 
     @mcp.tool()

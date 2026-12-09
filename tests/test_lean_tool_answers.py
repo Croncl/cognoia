@@ -51,3 +51,24 @@ def test_inspect_context_groups_neighbors_and_respects_budget(tmp_path: Path) ->
     assert len(json.dumps(small, ensure_ascii=False)) // 4 <= 150
     assert "neighbors over token_budget=150" in small["omitted"]
     assert small["target"]["id"] == "core.py::hub"  # the target itself is never cut
+
+
+def test_inspect_context_with_memory_id_returns_full_body(tmp_path):
+    """query_brain gives a memory one line; its id passed to inspect_context gives the body,
+    also for a memory anchored to no symbol (benchmark: the agent could not read the why)."""
+    import subprocess
+
+    from cognoia.agents.mcp_server import CognoiaToolService
+
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"], cwd=tmp_path, check=True)
+    svc = CognoiaToolService(tmp_path)
+    why = "the other library failed on the court PDFs and broke the Windows installer " * 3
+    mid = svc.remember(kind="decision", title="keep PyMuPDF", what="repair with PyMuPDF", why=why)["memory_id"]
+
+    out = svc.inspect_context(mid)
+    assert out["memory"]["id"] == mid
+    assert why.strip() in out["memory"]["body"]
+    assert out["memory"]["targets"] == []

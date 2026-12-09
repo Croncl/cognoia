@@ -35,7 +35,7 @@ SOURCES = {
 def test_essential_rules_present(source: str) -> None:
     text = SOURCES[source]
     rules = ESSENTIAL + (SKILL_ONLY if source == "SKILL.md" else [])
-    missing = [name for name, pat in rules if not re.search(pat, text, re.I | re.S)]
+    missing = [name for name, pat in rules if not re.search(pat, text, re.IGNORECASE | re.DOTALL)]
     assert not missing, f"{source} lost: {missing}"
 
 
