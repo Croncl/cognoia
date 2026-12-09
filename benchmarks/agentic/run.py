@@ -5,7 +5,13 @@ Main metric: tokens per correct answer. Also cost, turns, tool calls, time.
     python benchmarks/agentic/run.py validate tasks.toml        # offline, no API
     python benchmarks/agentic/run.py run tasks.toml \\
         --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
+    python benchmarks/agentic/run.py run tasks.toml --resume runs/<stamp> [--only rumen-] [--max-sessions 4]
     python benchmarks/agentic/run.py summary runs/<stamp>
+
+Work in parts: each finished session is saved at once; --resume skips what is done and
+can add tasks (--only) or reps. If a session does not really run (usage limit of the
+Pro plan, auth, network), the run stops, records nothing for it, and tells how to resume.
+Sessions use the Claude Code login (Pro plan usage); only --bare needs a paid API key.
 
 Arms: `baseline` (no Cognoia) or `NAME` / `NAME=BIN_DIR`, where BIN_DIR holds the
 `cognoia` executable to test (e.g. a venv's bin of a candidate commit); it is put
@@ -203,39 +209,72 @@ def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argp
     return out
 
 
+class Stop(Exception):
+    """The session never really ran (usage limit, auth, network): stop, record nothing."""
+
+
+def _checked(out: dict) -> dict:
+    if out["tokens"] == 0:
+        why = (out.get("answer") or out.get("stderr") or f"exit {out['exit']}").strip()[:300]
+        raise Stop(why)
+    return out
+
+
 def run(tasks: list[dict], a: argparse.Namespace) -> Path:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    out_dir = HERE / "runs" / stamp
-    out_dir.mkdir(parents=True)
-    scratch = Path(a.workdir or (HERE / ".work")) / stamp
+    """Run (or resume) a benchmark. Every finished session is appended to results.jsonl at
+    once, so stopping at any point loses at most the session in progress."""
+    if a.resume:
+        out_dir = a.resume.resolve()
+        meta = json.loads((out_dir / "meta.json").read_text())
+        a.arm, a.model, a.bare, a.init_arg = meta["arms"], meta["model"], meta["bare"], meta["init_args"]
+        meta["tasks"] = list(dict.fromkeys(meta["tasks"] + [t["id"] for t in tasks]))
+        meta["reps"] = max(meta["reps"], a.reps)
+    else:
+        if not a.arm:
+            raise SystemExit("--arm is required for a new run (or use --resume)")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out_dir = HERE / "runs" / stamp
+        out_dir.mkdir(parents=True)
+        meta = {"model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare,
+                "init_args": a.init_arg, "tasks": [t["id"] for t in tasks], "started": stamp}
+    (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+    scratch = Path(a.workdir or (HERE / ".work")) / meta["started"]
     arms = [(s.split("=", 1) + [None])[:2] for s in a.arm]
-    (out_dir / "meta.json").write_text(json.dumps({
-        "model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare, "init_args": a.init_arg,
-        "tasks": [t["id"] for t in tasks], "started": stamp}, indent=2))
 
     results = out_dir / "results.jsonl"
-    total = len(tasks) * len(arms) * a.reps
-    n = 0
-    for rep in range(a.reps):           # interleave arms so drift hits all of them alike
-        for t in tasks:
-            for arm, bin_dir in arms:
-                n += 1
-                tpl = template(scratch / "templates", t["repo"], arm, bin_dir, a.init_arg or [])
-                wd = scratch / f"{t['id']}-{arm}-{rep}"
-                workspace(tpl, wd, arm, bin_dir)
-                rec = {"task": t["id"], "kind": t.get("kind", ""), "arm": arm, "rep": rep}
-                if t.get("setup_prompt"):   # e.g. session 1 saves a decision, session 2 asks why
-                    rec["setup"] = claude_session(t["setup_prompt"], wd, arm, bin_dir, a)
-                rec.update(claude_session(t["prompt"], wd, arm, bin_dir, a))
-                rec["correct"] = is_correct(t, rec["answer"], wd)
-                with results.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                print(f"[{n}/{total}] {t['id']} {arm} rep{rep}: "
-                      f"{'OK ' if rec['correct'] else 'BAD'} {rec['tokens']} tok "
-                      f"${rec.get('cost_usd', 0):.3f} {rec['tool_calls']} tools", flush=True)
-                if not a.keep:
-                    shutil.rmtree(wd, ignore_errors=True)
-    summary(out_dir)
+    done = set()
+    if results.exists():
+        done = {(r["task"], r["arm"], r["rep"]) for r in map(json.loads, results.read_text().splitlines()) if r}
+    todo = [(rep, t, arm, b) for rep in range(a.reps) for t in tasks for arm, b in arms  # arms interleaved
+            if (t["id"], arm, rep) not in done]
+    if a.max_sessions:
+        todo = todo[:a.max_sessions]
+    print(f"{out_dir.name}: {len(done)} done, running {len(todo)} now", flush=True)
+
+    for n, (rep, t, arm, bin_dir) in enumerate(todo, 1):
+        tpl = template(scratch / "templates", t["repo"], arm, bin_dir, a.init_arg or [])
+        wd = scratch / f"{t['id']}-{arm}-{rep}"
+        shutil.rmtree(wd, ignore_errors=True)   # leftover of an interrupted session
+        workspace(tpl, wd, arm, bin_dir)
+        rec = {"task": t["id"], "kind": t.get("kind", ""), "arm": arm, "rep": rep}
+        try:
+            if t.get("setup_prompt"):   # e.g. session 1 saves a decision, session 2 asks why
+                rec["setup"] = _checked(claude_session(t["setup_prompt"], wd, arm, bin_dir, a))
+            rec.update(_checked(claude_session(t["prompt"], wd, arm, bin_dir, a)))
+        except Stop as e:
+            print(f"\nSTOPPED before {t['id']} {arm} rep{rep}: {e}\n"
+                  f"Nothing was recorded for it. Continue later with: --resume {out_dir}", flush=True)
+            break
+        rec["correct"] = is_correct(t, rec["answer"], wd)
+        with results.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        print(f"[{n}/{len(todo)}] {t['id']} {arm} rep{rep}: "
+              f"{'OK ' if rec['correct'] else 'BAD'} {rec['tokens']} tok "
+              f"~${rec.get('cost_usd', 0):.3f} {rec['tool_calls']} tools {rec['seconds']} s", flush=True)
+        if not a.keep:
+            shutil.rmtree(wd, ignore_errors=True)
+    if results.exists():
+        summary(out_dir)
     return out_dir
 
 
@@ -288,7 +327,9 @@ def main() -> int:
     v.add_argument("tasks", type=Path)
     r = sub.add_parser("run")
     r.add_argument("tasks", type=Path)
-    r.add_argument("--arm", action="append", required=True)
+    r.add_argument("--arm", action="append", help="required for a new run")
+    r.add_argument("--resume", type=Path, help="runs/<stamp> to continue (keeps its arms/model)")
+    r.add_argument("--max-sessions", type=int, help="run at most N sessions now, then stop")
     r.add_argument("--reps", type=int, default=5)
     r.add_argument("--model")
     r.add_argument("--max-usd", type=float, help="per-session spend cap")
@@ -308,8 +349,8 @@ def main() -> int:
     tasks = load_tasks(a.tasks)
     if a.cmd == "validate":
         return validate(tasks)
-    if a.only:
-        tasks = [t for t in tasks if t["id"] in a.only]
+    if a.only:  # exact ids or prefixes, e.g. --only rumen-
+        tasks = [t for t in tasks if any(t["id"] == o or t["id"].startswith(o) for o in a.only)]
     if validate(tasks):
         print("fix the tasks before spending API", file=sys.stderr)
         return 1
