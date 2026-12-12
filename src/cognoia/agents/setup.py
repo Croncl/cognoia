@@ -73,9 +73,8 @@ _CLAUDE_MD_BLOCK = """
 
 To find, explore or explain code in this project, use the Cognoia MCP tools **before** `grep`, `sed`, `cat`, Grep or Read:
 
-1. Load them once if deferred: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`.
-2. `mcp__cognoia__query_brain(question)` to find where something is handled; `mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers and callees.
-3. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
+1. `mcp__cognoia__query_brain(question)` to find where something is handled; `mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers and callees.
+2. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
 
 When the user starts a message with `/cg`, they explicitly want this graph-first workflow.
 
@@ -156,7 +155,7 @@ model: sonnet
 <!-- {CG_COMMAND_MARK} -->
 Answer this question about the code using the Cognoia graph: $ARGUMENTS
 
-1. If deferred, load the tools: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`. Then call `mcp__cognoia__query_brain(question, limit=4)`.
+1. Call `mcp__cognoia__query_brain(question, limit=4)`.
 2. `mcp__cognoia__inspect_context` only for the 1-2 symbols that answer the question; read at most 3 of the line ranges returned. No grep/sed unless the graph returns nothing.
 3. Answer briefly, citing file:line.
 """

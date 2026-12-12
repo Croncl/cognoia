@@ -140,7 +140,8 @@ def test_guard_refuses_once_then_advises_on_shell_code_exploration(tmp_path: Pat
     bash = lambda cmd: handle_pre_tool_use(tmp_path, "Bash", {"command": cmd})
     assert bash("git status")["decision"] == "allow"
     refused, first, second, third = (bash("grep -rn compute app.py") for _ in range(4))
-    assert refused["decision"] == "deny" and "ToolSearch" in refused["reason"]
+    assert refused["decision"] == "deny" and "mcp__cognoia__query_brain" in refused["reason"]
+    assert "ToolSearch" not in start["text"] + refused["reason"]  # the two tools load upfront
     assert first["decision"] == second["decision"] == "advise" and third["decision"] == "allow"
     assert "mcp__cognoia__inspect_context" in first["reason"]
 

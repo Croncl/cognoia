@@ -138,7 +138,7 @@ def handle_session_start(
         lines.append(
             "To explore or explain code, ask the graph before grep/sed/cat: mcp__cognoia__query_brain "
             "(where/how something works) and mcp__cognoia__inspect_context (symbol lines, callers), "
-            "then read only those lines. Load them with ToolSearch if deferred."
+            "then read only those lines."
         )
     if s["memories_stale"] > 0:
         lines.append(
@@ -425,15 +425,13 @@ GRAPH_FIRST_ADVICE = (
     "Cognoia: before reading code with grep/sed/cat, ask the graph. "
     "`mcp__cognoia__inspect_context(target)` returns a symbol's signature, exact line range, "
     "callers/callees and anchored memories; `mcp__cognoia__query_brain(question)` finds where "
-    "something is handled (semantic search). Then read only the returned lines. "
-    "If these tools are not loaded yet: ToolSearch "
-    "`select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`."
+    "something is handled (semantic search). Then read only the returned lines."
 )
 GRAPH_FIRST_DENY = (
     "Cognoia (once per session): this project has a code graph; query it before grep/sed/cat. "
-    "1) Load the tools: ToolSearch `select:mcp__cognoia__query_brain,mcp__cognoia__inspect_context`. "
-    "2) `query_brain(question)` to find where something is handled; `inspect_context(symbol)` for its "
-    "exact lines, signature, callers/callees. 3) Read only those lines. "
+    "1) `mcp__cognoia__query_brain(question)` to find where something is handled; "
+    "`mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers/callees. "
+    "2) Read only those lines. "
     "After this one reminder the shell is not blocked again in this session."
 )
 _SEARCH_CMD = re.compile(r"^(grep|rg|ag|ack|git\s+grep|find|fd)\s")
