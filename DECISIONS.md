@@ -371,6 +371,14 @@
 - **Sem duplicar:** o SessionStart grava `hook_session_start_at` em `session_state.json`; se um hook rodou até 120 s antes do servidor subir, o servidor não manda nada. Limite: duas sessões simultâneas no mesmo repo (uma com hooks, outra sem) podem fazer a sem hooks perder o handoff.
 - **Verificação:** `tests/test_mcp_first_call.py`.
 
+### ADR-042 — Alternativa Rejeitada na Memória e Resumo de Recall sem Marcação
+- **Origem:** ideia de robrain/shadowgraph (só a ideia, sem código; NEXT_STEPS item 4.1).
+- **Problema:** a memória guardava o que foi decidido, mas não o que foi descartado; uma sessão nova podia voltar a propor o mesmo beco sem saída. E o resumo de recall era `body[:240]`, cortado para 100 caracteres no hook e 120 no `query_brain`, com `**What**:` gastando espaço: qualquer seção depois de What sumia.
+- **Decisão 1:** campo opcional `rejected` (seção **Rejected**) no `remember` do MCP e no `--rejected` do CLI. Não entra em `protocol_gaps` (não é obrigatório).
+- **Decisão 2:** `memory_summary(body, limit)` monta o resumo em uma linha sem marcação: What (ou Goal, ou o corpo) + ` | Rejected: ...`. Quando falta espaço, encurta o What primeiro, até metade da linha, para a alternativa rejeitada sobreviver aos cortes de 100/120. Usado no retriever, no hook por mensagem e no `query_brain`.
+- **Custo fixo:** schemas 4564 → 4617 caracteres (teto 4809 → 4617); SKILL.md compensado com texto mais curto (teto 5155 → 5149).
+- **Verificação:** `tests/test_memory_protocol.py::test_rejected_is_optional_and_survives_short_summaries`, `::test_recall_shows_rejected_alternative`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

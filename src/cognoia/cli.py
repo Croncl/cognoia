@@ -317,6 +317,9 @@ def remember(
     why: Annotated[str | None, typer.Option("--why", help="Protocol: why it was needed.")] = None,
     where: Annotated[str | None, typer.Option("--where", help="Protocol: where in the code.")] = None,
     learned: Annotated[str | None, typer.Option("--learned", help="Protocol: the reusable lesson.")] = None,
+    rejected: Annotated[
+        str | None, typer.Option("--rejected", help="Optional: alternative discarded and why.")
+    ] = None,
     topic: Annotated[
         str | None, typer.Option("--topic", help="Stable topic key, e.g. architecture/auth-model.")
     ] = None,
@@ -341,8 +344,8 @@ def remember(
     path: RepoPathOption = Path("."),
 ) -> None:
     """Store a memory (Memory Protocol: --what/--why/--where/--learned) anchored to code."""
-    if any((what, why, where, learned)):
-        structured = build_protocol_body(what, why, where, learned)
+    if any((what, why, where, learned, rejected)):
+        structured = build_protocol_body(what, why, where, learned, rejected)
         body = f"{structured}\n\n{body.strip()}" if body.strip() else structured
     if not body.strip():
         raise typer.BadParameter("Provide --body or the protocol fields --what/--why/--where/--learned.")

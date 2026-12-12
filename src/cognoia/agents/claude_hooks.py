@@ -14,7 +14,7 @@ from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context, get_working_dirty_paths
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.lifecycle import latest_session_summary
-from cognoia.memory_engine.protocol import SESSION_KIND
+from cognoia.memory_engine.protocol import SESSION_KIND, memory_summary
 from cognoia.memory_engine.retriever import HybridRetriever, extract_identifiers
 from cognoia.memory_engine.safety import frame_as_data, load_trust, split_by_trust
 from cognoia.storage.db import CognoiaDB
@@ -412,7 +412,9 @@ def _prompt_recall(
         lines = ["[Cognoia Recall]"]
         for hit in hits[:3]:
             loc = f" ({hit.file_path}:{hit.start_line}-{hit.end_line})" if hit.file_path else ""
-            lines.append(f"- [{hit.entity_type}] {hit.title}{loc}: {hit.summary[:100]}")
+            mem = db.get_memory(hit.entity_id) if hit.entity_type == "memory" else None
+            summary = memory_summary(mem.body, 100) if mem else hit.summary[:100]
+            lines.append(f"- [{hit.entity_type}] {hit.title}{loc}: {summary}")
 
         text = frame_as_data(truncate_to_token_budget("\n".join(lines), cfg.token_budget_prompt))
         tok = estimate_tokens(text)

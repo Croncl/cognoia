@@ -156,7 +156,7 @@ Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do bench
 Só ideias, sem copiar código (descrições não verificadas, licenças desconhecidas); registrar a
 origem como foi feito com o Ponytail. Ordem:
 
-1. Campo de alternativa rejeitada no `remember` (robrain, shadowgraph): o que foi descartado e
+1. ~~Campo de alternativa rejeitada no `remember`~~ (feito 2026-12-12, ADR-042) (robrain, shadowgraph): o que foi descartado e
    por quê, mostrado no recall. Barato e reforça onde o Cognoia já ganha (memória). Cuidar do
    teto de caracteres das tools (ou usar o próprio `why`).
 2. Guard de existência de símbolo (runecho) no PreToolUse, só em modo aviso: edição que cita

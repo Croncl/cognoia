@@ -22,7 +22,15 @@ from typing import Any
 from cognoia.storage.db import CognoiaDB, MemoryRecord
 
 PROTOCOL_FIELDS: tuple[str, ...] = ("what", "why", "where", "learned")
-PROTOCOL_LABELS = {"what": "What", "why": "Why", "where": "Where", "learned": "Learned"}
+# `rejected` is optional: the alternative that was discarded and why. It is the part most
+# likely to stop a later session from re-proposing a dead end, so recall always shows it.
+PROTOCOL_LABELS = {
+    "what": "What",
+    "why": "Why",
+    "rejected": "Rejected",
+    "where": "Where",
+    "learned": "Learned",
+}
 
 SESSION_FIELDS: tuple[str, ...] = ("goal", "discoveries", "completed", "next_steps", "files")
 SESSION_LABELS = {
@@ -85,10 +93,12 @@ def build_protocol_body(
     why: str | None = None,
     where: str | list[str] | None = None,
     learned: str | None = None,
+    rejected: str | None = None,
 ) -> str:
-    """Render a canonical `What / Why / Where / Learned` memory body."""
+    """Render a canonical `What / Why / [Rejected] / Where / Learned` memory body."""
     return _render_sections(
-        PROTOCOL_LABELS, {"what": what, "why": why, "where": where, "learned": learned}
+        PROTOCOL_LABELS,
+        {"what": what, "why": why, "rejected": rejected, "where": where, "learned": learned},
     )
 
 
@@ -125,6 +135,33 @@ def parse_sections(body: str) -> dict[str, str]:
         elif current is not None:
             out[current] = (out[current] + "\n" + line).strip()
     return out
+
+
+def _clip(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def memory_summary(body: str, limit: int = 240) -> str:
+    """One-line recall summary: the What (or first section, or raw body) + the Rejected option.
+
+    Markdown labels are dropped (they cost characters and say nothing). When the line must
+    be cut, the lead is shortened first, down to half the line, so the rejected alternative
+    survives the 100-120 character cuts of the prompt hook and `query_brain`.
+    """
+    sections = {k: " ".join(v.split()) for k, v in parse_sections(body).items() if v.strip()}
+    if not sections:
+        return _clip(" ".join(body.split()), limit)
+    rejected = sections.pop("rejected", "")
+    lead = sections.get("what") or sections.get("goal") or next(iter(sections.values()), "")
+    if not rejected:
+        return _clip(lead, limit)
+    tail = f"Rejected: {rejected}"
+    if not lead:
+        return _clip(tail, limit)
+    lead = _clip(lead, max(limit // 2, limit - len(tail) - 3))
+    return lead + _clip(f" | {tail}", limit - len(lead))
 
 
 def protocol_gaps(body: str, kind: str) -> list[str]:

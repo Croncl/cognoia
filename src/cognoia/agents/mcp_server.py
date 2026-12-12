@@ -32,6 +32,7 @@ from cognoia.memory_engine.protocol import (
     build_protocol_body,
     compare_memories,
     judge_memories,
+    memory_summary,
     protocol_gaps,
     suggest_topic_key,
 )
@@ -151,6 +152,12 @@ def _lines(start: int | None, end: int | None) -> str | None:
 def _one_line(text: str | None, limit: int = SUMMARY_CHARS) -> str:
     flat = " ".join((text or "").split())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _memory_line(db: CognoiaDB, hit: Any) -> str:
+    """Memory summary cut to SUMMARY_CHARS keeping the Rejected option (see memory_summary)."""
+    mem = db.get_memory(hit.entity_id)
+    return memory_summary(mem.body, SUMMARY_CHARS) if mem else _one_line(hit.summary)
 
 
 def _compact_code(entry: dict[str, Any], branch: str) -> dict[str, Any]:
@@ -462,7 +469,7 @@ class CognoiaToolService:
                     mem: dict[str, Any] = {
                         "id": h.entity_id,
                         "memory": _one_line(h.title),
-                        "summary": WITHHELD if unverified else _one_line(h.summary),
+                        "summary": WITHHELD if unverified else _memory_line(db, h),
                     }
                     if unverified:
                         mem["verified"] = False
@@ -640,10 +647,11 @@ class CognoiaToolService:
         why: str | None = None,
         where: str | None = None,
         learned: str | None = None,
+        rejected: str | None = None,
     ) -> dict[str, Any]:
         """Persist a memory following the Memory Protocol (What / Why / Where / Learned)."""
-        if any((what, why, where, learned)):
-            structured = build_protocol_body(what, why, where, learned)
+        if any((what, why, where, learned, rejected)):
+            structured = build_protocol_body(what, why, where, learned, rejected)
             body = f"{structured}\n\n{body.strip()}" if body.strip() else structured
         if not body.strip():
             return {"error": "Provide `body` or the protocol fields what/why/where/learned."}
@@ -874,6 +882,7 @@ def create_mcp_server(repo_root: Path):
         why: str = "",
         where: str = "",
         learned: str = "",
+        rejected: str = "",
         targets: list[str] | None = None,
         topic_key: str = "",
         scope: str = "symbol",
@@ -881,9 +890,9 @@ def create_mcp_server(repo_root: Path):
         body: str = "",
     ) -> dict[str, Any]:
         """Save a memory anchored to code (targets = node ids).
-        kind: decision|bugfix|gotcha|constraint|notebook_finding. Fill what, why (not visible
-        in code), where, learned (reusable lesson). Same topic_key = new version of a subject;
-        unsure? memory_ops(action='suggest_topic')."""
+        kind: decision|bugfix|gotcha|constraint|notebook_finding. Fill what, why (not in
+        code), where, learned (lesson); rejected: option discarded and why. Same topic_key =
+        new version; unsure? memory_ops(action='suggest_topic')."""
         return svc.remember(
             kind=kind,
             title=title,
@@ -896,6 +905,7 @@ def create_mcp_server(repo_root: Path):
             why=why or None,
             where=where or None,
             learned=learned or None,
+            rejected=rejected or None,
         )
 
     @mcp.tool()

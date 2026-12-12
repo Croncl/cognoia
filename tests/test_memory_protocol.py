@@ -18,6 +18,7 @@ from cognoia.memory_engine.protocol import (
     build_protocol_body,
     compare_memories,
     judge_memories,
+    memory_summary,
     normalize_topic_key,
     parse_sections,
     protocol_gaps,
@@ -44,6 +45,32 @@ def test_protocol_body_roundtrip_and_gaps() -> None:
     assert protocol_gaps(body, "bugfix") == []
     assert protocol_gaps("tentei refatorar auth", "bugfix") == ["what", "why", "where", "learned"]
     assert normalize_topic_key("Architecture / Auth Model!") == "architecture/auth-model"
+
+
+def test_rejected_is_optional_and_survives_short_summaries() -> None:
+    long_what = "Kept pdfplumber for table extraction in every OCR path of the pipeline " * 3
+    body = build_protocol_body(long_what, "why", "pdf.py", "lesson", rejected="pikepdf: drops encrypted xref")
+    assert parse_sections(body)["rejected"] == "pikepdf: drops encrypted xref"
+    assert protocol_gaps(body, "decision") == []  # rejected is not required
+    for limit in (100, 120, 240):
+        line = memory_summary(body, limit)
+        assert len(line) <= limit and "**" not in line
+        assert line.startswith("Kept pdfplumber") and line.endswith("Rejected: pikepdf: drops encrypted xref")
+    assert memory_summary(build_protocol_body("Short what", "w", "x", "l"), 100) == "Short what"
+    assert memory_summary("free   text\nbody", 100) == "free text body"
+
+
+def test_recall_shows_rejected_alternative(tmp_path: Path) -> None:
+    _repo(tmp_path)
+    svc = CognoiaToolService(tmp_path)
+    svc.remember(
+        kind="decision", title="Token refresh keeps tenant check",
+        what="refresh_token validates the tenant before signing " + "x" * 150,
+        why="tokens crossed tenants", where="auth.py", learned="validate first",
+        rejected="caching tokens per user: leaks across tenants",
+    )
+    hits = svc.query_brain("token refresh tenant", scope="memory")["hits"]
+    assert hits and hits[0]["summary"].endswith("Rejected: caching tokens per user: leaks across tenants")
 
 
 def test_topic_key_groups_and_auto_supersedes(tmp_path: Path) -> None:

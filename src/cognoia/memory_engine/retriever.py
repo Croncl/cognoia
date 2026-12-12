@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from cognoia.fault import log_error
 from cognoia.memory_engine.embeddings import EmbedderProtocol
+from cognoia.memory_engine.protocol import memory_summary
 from cognoia.storage.db import CognoiaDB
 
 ConfidenceLevel = Literal["STRONG", "WEAK", "MISS"]
@@ -118,7 +119,7 @@ class HybridRetriever:
             entity_type="memory",
             entity_id=entity_id,
             title=mem.title,
-            summary=mem.body[:240],
+            summary=memory_summary(mem.body, 240),
             score=score,
             match_reason=reason,
             status=mem.status,
