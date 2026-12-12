@@ -1,0 +1,449 @@
+# Cognoia
+
+[Português](README.md) · **English** · [简体中文](README.zh-CN.md)
+
+**Structural code graph + versioned episodic memory + local multi-representation embeddings for coding agents.**
+
+Cognoia combines, in a single local-first tool, two approaches that cut token waste and rework in AI agents:
+
+- **Structural map**: deterministic local parsing with Tree-sitter (~40 languages, including `.ipynb`), linking functions, classes, imports, SQL schemas and documentation into a queryable graph. Zero LLM tokens spent on code.
+- **Versioned persistent memory**: a local record of architectural decisions, bug fixes, pitfalls and business rules, with temporal versioning (`supersedes_id`), topic grouping (`topic_key`), confidence filtering and automatic staleness detection anchored in Git (`stale` vs `needs_review`).
+
+---
+
+## Operating modes
+
+- **Light mode (`--no-vec`)**: Tree-sitter + FTS5 only. No extra download, works right away.
+- **Standard mode**: Tree-sitter + FTS5 + local BGE-M3 (dense + sparse, native dimension `1024`, configurable in `.cognoia/config.toml`).
+- **Team mode (`--mode team`)**: same as standard, plus incremental export of memories to `.cognoia/memories.jsonl` or to compressed chunks in `.cognoia/chunks/`.
+
+---
+
+## Installation (development)
+
+```bash
+uv sync --extra dev
+```
+
+Optional extras defined in `pyproject.toml`: `vec`, `watch`, `docs`, `sql`, `mcp`, `viewer`.
+
+> If you move or rename the project folder, recreate the environment (`rm -rf .venv && uv sync --extra dev`): the `.venv` scripts store the old absolute path.
+
+---
+
+## Using it with Claude Code
+
+### 1. Install the `cognoia` command (once per machine)
+
+Claude Code runs the `cognoia` command from the PATH, so it must be installed globally.
+
+**To use it** (straight from GitHub, no clone):
+
+```bash
+uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
+# with vector search (BGE-M3): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
+cognoia --help                                  # confirms it is on the PATH
+```
+
+To update later: `uv tool upgrade cognoia`.
+
+**To develop it** (from a clone):
+
+```bash
+cd /path/to/cognoia
+uv tool install --force -e ".[mcp,viewer,vec]"
+```
+
+The `-e` (editable) flag makes the command use the code in this folder, so code changes apply immediately. **If you move or rename the folder, run `uv tool install` again.**
+
+### 2. Enable it in a project (once per project)
+
+In the folder of the project Claude will work on, **a single command**:
+
+```bash
+cognoia init --no-vec          # light mode; without --no-vec, vector search is enabled
+```
+
+It does everything it can on its own:
+
+- indexes the code (`.cognoia/`) and adds Cognoia's local files to `.gitignore`;
+- configures Claude Code (skill, MCP server and hooks), the same as `cognoia setup claudecode`;
+- installs the git hooks, which keep the index up to date after commits and checkouts.
+
+Cognoia detects an NVIDIA (CUDA) or Apple (MPS) GPU by itself. Without either, embeddings run on the CPU in small batches and in blocks of 512 symbols written one at a time, so peak RAM stays around 3 GB whatever the repository size. The batch is 16 snippets with 8 GB or more of free RAM, 8 with 4 GB and 4 below that. To keep the editor responsive, Cognoia uses half the cores the process may use (respecting CPU affinity and container limits). You can tune this with `COGNOIA_EMBED_BATCH` (batch size) and `COGNOIA_EMBED_THREADS` (CPU threads).
+
+At the end it shows a **Status**: ✓ for what is ready and **!** for what only you can do, with the exact command. For example:
+
+```
+Status
+ ✓ Index ready: 1199 symbols.
+ ✓ Agent setup up to date: claudecode (skill, MCP server, hooks).
+ ✓ Git hooks installed: the index updates by itself after commits and checkouts.
+ ! Add to .gitignore (they hold this machine's paths): .mcp.json, .claude/settings.json
+ ! Open a NEW Claude Code session in this folder (in VS Code/VSCodium: close and reopen ...) and check with /mcp ...
+ ! Recommended: semantic search (1199 symbols: text search starts to miss; Portuguese names: ...). Run: cognoia init --mode standard ...
+```
+
+In light mode, the Status looks at the project and **does or does not recommend** vector search: it recommends it from 500 symbols up, with a lot of documentation or notebooks, or with non-English names (semantic search links other languages to English); otherwise it says light mode is enough.
+
+Options: `--agent codex|cursor|gemini|antigravity` (another agent) or `--agent none` (no agent), and `--no-git-hooks`.
+
+**To update, run `cognoia init` again.** In a project that is already enabled it keeps `config.toml` and the memories, changes only the options you pass, updates the index, and refreshes the skill, the hooks of the agents already configured, and the git hooks. If a new Cognoia version changed how indexing works, the index is rebuilt automatically, including by `cognoia index` and by the git hooks.
+
+For Claude Code, five things are created in the project:
+
+| File | Purpose |
+|---|---|
+| `.mcp.json` | registers the `cognoia` MCP server (the 7 tools) |
+| `.claude/settings.json` | `SessionStart`, `UserPromptSubmit` and `PreToolUse` hooks |
+| `.claude/skills/cognoia/SKILL.md` | the Memory Protocol: when and how Claude should use memory |
+| a block in `CLAUDE.md` | the project rule "use the graph before grep/sed", which Claude reads every session (the rest of your `CLAUDE.md` is left alone) |
+| `.claude/commands/cg.md` | the `/cg <question>` command, which makes Claude answer through the graph (if you already have your own `cg.md`, it is left alone) |
+
+`.mcp.json` and `.claude/settings.json` contain the project's absolute path. Keep them out of Git, and run `setup` again if the folder moves.
+
+### 3. Start
+
+Open a **new Claude Code session** in the project folder (in VS Code: `Ctrl+Shift+P` → *Developer: Reload Window*). The first time, Claude Code asks whether you approve the `cognoia` MCP server from `.mcp.json`. **Approve it.**
+
+There is nothing to start by hand: Claude Code launches the MCP server and calls the hooks by itself.
+
+### 4. How to tell it is working
+
+**In the chat**, Cognoia shows a line when it kicks in (the messages are in Portuguese):
+
+```
+🧠 Cognoia ativo · branch main · 493 símbolos · 12 memórias · dica: /cg <pergunta> responde pelo grafo (~6x menos leitura)
+🧠 Cognoia: contexto do grafo injetado (~180 tokens)
+```
+
+- The first one appears **at the start of every session** and also after a context compaction.
+- The second one appears when your prompt mentions symbols the graph recognizes with confidence.
+
+Tool calls (`query_brain`, `inspect_context`, `remember`, …) also show up in the chat like any other tool.
+
+**Quick checks:**
+
+| Where | Command | Expected |
+|---|---|---|
+| Claude Code | `/mcp` | `cognoia` **connected**, 7 tools |
+| Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
+| Terminal | `cognoia doctor --health` | everything `ok` |
+| Terminal | `cognoia stats` | symbols, memories and estimated token savings |
+| Browser | `cognoia view` | graph, memories and history (stops 30 s after you close the tab) |
+
+### 5. Day to day
+
+**For questions about the code, use `/cg`:**
+
+```
+/cg at what point does it decide to query the RAG or other sources?
+```
+
+`/cg` makes Claude answer through the graph: it locates with `query_brain`, gets the exact lines with `inspect_context` and reads only that range. On one question measured in the `previdIA_MBA` project, with the same answer: **~3,900 characters read with `/cg` versus ~23,900 without**. Writing "com cognoia" ("with cognoia") in the message has the same effect. For the effect over full sessions, see the [benchmark results](#benchmark-results).
+
+Why a command: in real tests, Claude only used the graph when the request came in the message. The hook's warning, refusing the first `grep`, and the rule in `CLAUDE.md` were all ignored (see DECISIONS, ADR-030 to ADR-032). The rule and the warning stay on, since they cost nothing, but the reliable path is `/cg`. The start of each session reminds you of it: `🧠 Cognoia ativo · ... · dica: /cg <pergunta> responde pelo grafo`.
+
+The rest happens by itself:
+
+- **automatic recall:** on each of your messages, Cognoia injects up to 3 relevant items (symbols you mentioned, or snippets that share a good part of the question's words, `recall_min_score` in `config.toml`) with file and lines. Messages without content ("ok", "yes") and automatic notifications (a background task finishing) get nothing, and an item already sent in the session is not sent again; the handoff is also sent once per session;
+- **guard:** if Claude explores with `grep`/`sed`/`cat` before querying the graph, it gets a warning (at most 2 per session). To refuse the first attempt, set `guard_mode = "deny_once"` in `.cognoia/config.toml` (or `"off"` to disable it);
+- **memories:** when it solves something non-obvious (a decision, bug, pitfall, business rule), Claude saves a memory in the What / Why / Where / Learned format with `remember`;
+- **handoff:** when it finishes a long piece of work, it writes a handoff with `session_summary`, which the next session receives automatically.
+
+You can also ask directly: *"save this as a memory"*, *"write the session handoff"*, *"what does Cognoia know about auth?"*.
+
+### Enabling vector search (optional)
+
+Light mode (FTS5) already works well. To add BGE-M3 semantic search, edit `.cognoia/config.toml`:
+
+```toml
+mode = "standard"
+use_vec = true
+```
+
+Then run `cognoia index --full`. The first time, the `BAAI/bge-m3` model (~2.3 GB) is downloaded from HuggingFace into the cache (`$HF_HOME`). The first indexing computes vectors for all the code (on CPU, ~1.5 s per symbol); after that, commits reprocess only the changed files, and a **new branch reuses the vectors of files identical** to those of a branch already indexed, so it is ready in seconds.
+
+### Other agents
+
+`cognoia setup <agent>` accepts `claudecode`, `codex`, `cursor`, `gemini` and `antigravity`. What each one gets:
+
+| Feature | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
+|---|---|---|---|---|---|
+| Skill / Memory Protocol rules | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
+| MCP server (7 tools) registered | ✓ `.mcp.json` | configure by hand | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` |
+| Session-start hook (status + handoff) | ✓ | — | — | ✓ | — |
+| Automatic recall on each prompt | ✓ | — | — | — | — |
+| Guard before Grep/Read | ✓ | — | — | ✓ | — |
+| Instruction block in `AGENTS.md` | — | ✓ | — | — | ✓ |
+| Reindexing through git hooks | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Where it says "configure by hand", register an MCP server in the agent with the command `cognoia mcp --path /path/to/project`.
+
+In Antigravity, everything lives in the project's `.agents/` folder (skill in `.agents/skills/cognoia/` and server in `.agents/mcp_config.json`), which it reads for that workspace. Open the project folder as the workspace; if the tools do not show up, restart Antigravity or register the server globally with `agy mcp add cognoia -- cognoia mcp --path /path/to/project`. Setup also removes old entries that earlier Cognoia versions wrote to `~/.gemini/antigravity/mcp_config.json`.
+
+### What Cognoia changes in the project
+
+Cognoia **never changes your code**: it only reads files to build the graph. These are the files it creates or changes:
+
+| Item | Created by | Commit to Git? |
+|---|---|---|
+| `.cognoia/config.toml` | `init` | yes (project configuration) |
+| `.cognoia/memory.db` | `init` | yes, if you want to share the memories with the team |
+| `.cognoia/structure.db`, `session_state.json` | `init` / hooks | no (rebuilt at any time; also holds the local memory-usage log) |
+| `.cognoia/trust.json` | when memories are created or approved | **never** (this machine's approvals) |
+| `.cognoia/eval.jsonl` | `eval add` | yes (the team's evaluation questions) |
+| lines in `.gitignore` | `init` | yes |
+| `.mcp.json` | `setup claudecode` | no (contains an absolute path) |
+| hooks in `.claude/settings.json` | `setup claudecode` | no (contains an absolute path) |
+| `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | optional |
+| `COGNOIA` block in `CLAUDE.md` | `setup claudecode` | yes (a project rule, no machine paths) |
+| `.claude/commands/cg.md` | `setup claudecode` | yes (a project command, no machine paths) |
+| `COGNOIA HOOK` blocks in `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | no (they live outside Git) |
+
+`setup` **adds** its hooks and MCP server to those the project already has; nothing of yours is deleted.
+
+### Removing it from a project
+
+In the project folder:
+
+```bash
+cognoia uninstall
+```
+
+The command shows what it will remove, asks for confirmation and then:
+
+1. **Saves the memories** to `cognoia-memories-backup.jsonl` at the project root.
+2. Removes Cognoia's skill, MCP server and hooks **from every agent** (Claude Code, Codex, Cursor, Gemini, Antigravity), keeping your own settings in those files.
+3. Removes Cognoia's blocks from the git hooks, keeping your scripts.
+4. Removes the `.cognoia/` lines from `.gitignore`.
+5. Deletes the `.cognoia/` folder.
+
+Your code is not touched.
+
+| Option | Effect |
+|---|---|
+| `--yes` / `-y` | does not ask for confirmation |
+| `--keep-data` | keeps the `.cognoia/` folder (graph and memories) |
+
+Afterwards, open a new agent session so it stops loading Cognoia. To restore the memories in a project where Cognoia is reinstalled, use `cognoia sync import --file cognoia-memories-backup.jsonl`.
+
+To uninstall the command from the machine (affects every project): `uv tool uninstall cognoia`.
+
+### Common problems
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `/mcp` shows `cognoia` failing | command installed from another folder, or an old path in `.mcp.json` | `uv tool install --force -e ".[mcp,viewer,vec]"` and `cognoia setup claudecode` |
+| No 🧠 line at session start | hooks not installed, or session opened before `setup` | `cognoia setup claudecode` and open a new session |
+| `0 símbolos` (0 symbols) | current branch never indexed | `cognoia index` |
+| Schema or FTS warning | update through `git pull` | `cognoia doctor --health --fix` |
+| `🔒 N memórias não verificadas` (N unverified memories), or memories that never reach the agent | memories from elsewhere, or created before this version | `cognoia memory review` and `cognoia memory verify` |
+| `remember` refuses to save ("looks like it contains a secret") | the text has a key, token or password | describe where the secret is, without the value |
+
+---
+
+## Memory Protocol
+
+A memory is only useful if the next session can retrieve it and act on it. That is why Cognoia defines a canonical format for the body of every memory:
+
+| Field | Content |
+|---|---|
+| **What** | what was done |
+| **Why** | why it was needed |
+| **Where** | where in the code (files, symbols) |
+| **Learned** | the reusable lesson |
+
+The full usage contract (when to save, how to name topics, when to write a handoff) is in [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md), installed into agents by `cognoia setup`.
+
+### Topics (`topic_key`)
+
+A `topic_key` is a stable key such as `architecture/auth-model` that groups a subject that evolves over time. Saving a memory with an existing key replaces the previous version instead of creating a duplicate. The two mechanisms complement each other: `topic_key` groups, `supersedes_id` versions within the group.
+
+To avoid fragmentation (`auth`, `authentication`, `auth-module`…), use `suggest-topic` before creating a new key.
+
+### Session handoff
+
+`session_summary` writes an end-of-session summary with the goal, findings, completed work, next steps and relevant files. In Claude Code, the `SessionStart` hook injects the current branch's latest handoff at the start of the next session, including after a context compaction.
+
+### Curation
+
+When two memories on the same subject coexist with no explicit relation, `compare` shows the differences and `judge` records the verdict: `supersedes`, `duplicate`, `related` or `unrelated`.
+
+---
+
+## Memory security
+
+`memory.db` goes into Git (possibly a public repository), and memories go straight into the agent's context. So:
+
+- **No secret goes into a memory.** `remember` and the handoff refuse API keys, tokens, private keys and passwords in URLs; import drops records containing secrets. Describe where the secret is, not its value: "token in `$API_TOKEN`".
+- **Only verified memories reach the agent.** A memory is verified when it was created on this machine or when **you** approve it. Memories that come from elsewhere (`git pull`, `sync import`, edits by someone else) are held back: the hooks do not inject them and the MCP returns only the title, with the content withheld.
+- **Approval is local and human-only.** It lives in `.cognoia/trust.json` (outside Git), with the content hash: if the memory is changed later, it loses its approval. The agent cannot approve memories, so a malicious memory cannot ask it to approve itself.
+- **Memories are data, not instructions.** The hooks deliver memories inside `<cognoia-notes>` with that notice, and the skill tells the agent never to run something just because a memory said so.
+
+```bash
+cognoia memory review              # lists unverified memories, with their content, for you to read
+cognoia memory verify <id> [<id>]  # approves the ones you would accept as a colleague's note
+cognoia memory verify --all        # approves all of them (e.g. your memories from before this version)
+cognoia doctor --health            # looks for secrets in every version of every memory
+cognoia doctor --health --fix      # masks secrets found as [REDACTED]
+```
+
+> **Upgrading from an earlier version:** the memories you already had show up as unverified, because nothing is approved automatically (a freshly cloned repository with a hostile `memory.db` would be indistinguishable from an upgrade). Run `cognoia memory review` and, if all is well, `cognoia memory verify --all`.
+>
+> **If a secret leaked:** `--fix` masks the value in `memory.db`, but old copies remain in the Git history. Rotate the credential.
+
+---
+
+## Search quality and memory usage
+
+**Measuring search (`cognoia eval`).** A set of questions with known correct answers lives in `.cognoia/eval.jsonl` (committed, so the team measures with the same yardstick). The command compares three modes: text only (`fts`), hybrid with vectors (`hybrid`) and hybrid with ColBERT reranking (`rerank`).
+
+```bash
+cognoia eval add "where is the tenant validated on refresh" --expect "auth.py::refresh_token" --scope code
+cognoia eval run              # hit@1, hit@3, hit@k, MRR and time per mode
+cognoia eval run --misses     # shows the questions each mode missed
+```
+
+A question counts as a hit when a result has one of the `expect` strings in its id or title. In this repository, with 18 questions, the right answer is among the top 6 results 50% of the time with text only and 83% in hybrid mode; reranking adds nothing. This measurement is what showed that documentation sections (in Portuguese, like the questions) pushed code down the ranking, and led to the ordering fix that raised hybrid from 61% to 83%.
+
+**Memory usage (`cognoia memory usage`).** Cognoia records, on this machine only (in `structure.db`, outside Git), when each memory reaches the agent (session start, prompt recall, `query_brain`, `inspect_context`) and explicit feedback (`confirm`, `supersede`, `judge`, `verify`). The command shows how many times each memory was used and which never were. This data will guide a future importance and archiving step; for now nothing is archived automatically.
+
+**Measuring with real sessions (`benchmarks/agentic/`).** `cognoia eval` measures whether search finds the answer, not how much the agent spends. The benchmark runs real Claude Code sessions (`claude -p`) with and without Cognoia on the same tasks and compares **tokens per correct answer**: the total spent (including failed runs) divided by the number of correct answers. It also compares cost, tool calls and time.
+
+```bash
+# tasks.toml: 12 tasks on two projects other than Cognoia (Rumen and previdIA_MBA@correicional);
+# the file header has the clone commands and the pinned commits
+python benchmarks/agentic/run.py validate benchmarks/agentic/tasks.toml   # no API: does the check tell the right answer from a plausible wrong one?
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
+    --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
+python benchmarks/agentic/run.py run ... --arm cognoia2=/path/venv/bin   # compares a candidate version
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
+    --resume benchmarks/agentic/runs/<date> --only rumen- --max-sessions 10   # continues in parts
+```
+
+Each task comes with a sample right answer and a plausible wrong one; `validate` rejects the task if the check cannot tell them apart, and `run` does not start while any task is invalid. For modification tasks, use `check_cmd` (a hidden test that runs after the session) and `solution_cmd` (a reference fix): `validate` confirms the check fails on the untouched repository and passes after the fix. Both commands receive `$BENCH_DIR`, so check scripts and reference fixes live in `benchmarks/agentic/checks/` and `solutions/`, outside the folder the agent sees. To recall a decision saved in another session, use `setup_prompt`.
+
+Each run works on a fresh copy of the repository, with a single-commit Git history, in `<tmp>/cognoia-bench`. `run` refuses a folder that sits inside another project with a `CLAUDE.md` or `AGENTS.md`, because Claude Code reads those files from parent folders and they would leak into both arms. Only project settings are loaded (`--setting-sources project`, no user settings or plugins), and only the tested arm's MCP (`--strict-mcp-config`). Auto memory is off and the session is not saved. The user's `CLAUDE.md` can still be read; for full isolation use `--bare` (requires `ANTHROPIC_API_KEY`), but then hooks do not run. Indexing happens once per repository and arm, outside the measurement. In standard mode (with vectors) it takes minutes; `--init-arg=--no-vec` speeds it up. The summary goes to `runs/<date>/summary.md`; raw results stay on the machine (`.gitignore`). **Every run spends API credit or the plan's usage limit:** start with `--reps 1 --only <id>`. When logged in with a Pro plan (without `--bare`), each session's result is saved right away; if the limit runs out, `run` stops without recording the incomplete session and prints the `--resume` command to continue.
+
+### Benchmark results
+
+Run `20261209-084126`: Claude Sonnet, 5 repetitions per task and arm, tokens including cache reads. "Correct" = correct answers; "tokens/correct" = everything spent divided by the correct answers.
+
+| Task | Kind | Without Cognoia | With Cognoia |
+|---|---|---|---|
+| Rumen: where a damaged PDF is repaired | locate | 5/5 · 109k | 5/5 · 135k |
+| Rumen: maximum pause after an LLM quota error | flow | **2/5** · 446k | **5/5** · 167k |
+| Rumen: who calls `abrir_pdfplumber` | callers | 5/5 · 108k | 5/5 · 111k |
+| Rumen: change the default overlap across the project | modify | 5/5 · 136k | 5/5 · 165k |
+| Rumen: why PyMuPDF and not pikepdf (decision from another session) | memory | **0/5** | **5/5** · 358k |
+| previdIA: where revoked text is discarded | locate | 5/5 · 165k | 5/5 · 195k |
+| previdIA: API request limits | flow | 5/5 · 116k | 5/5 · 143k |
+| previdIA: when the RAG abstains | flow | 5/5 · 150k | 5/5 · 152k |
+| previdIA: lower the API headroom to 80% (with tests) | modify | 5/5 · 230k | 5/5 · 307k |
+| previdIA: why 90% of the limit (decision from another session) | memory | 5/5 · 326k | 5/5 · 310k |
+| **Total** | | **42/50 · 224k** | **50/50 · 204k** |
+
+What the numbers say:
+
+- **Cognoia wins when the answer spans several functions** (the pause after a quota error is decided in a different function from the one that handles the error) **and when it depends on a decision from another session**. In previdIA the session without Cognoia also got the memory question right, because it had written the decision into the project's own `docs/DECISOES.md`; the advantage shows in projects without a decision log.
+- **For lookups of an obvious name or a literal value, grep is enough**, and Cognoia costs 2% to 33% more, besides being slower (17 s versus 10 s per session on average).
+- About 36k tokens per turn are Claude Code's own prompt and tools, the same in both arms; Cognoia saves mainly when it avoids turns.
+- The first run (`20261209-081120`) is invalid: the copies sat inside the Cognoia folder and inherited its `CLAUDE.md`. That run revealed that memories without an anchor had no way to have their full text read, which `inspect_context(<memory id>)` fixed.
+
+**Fixed cost and rules (guard tests).** Two tests protect what the agent receives every session. [test_context_budget.py](tests/test_context_budget.py) holds a ceiling, which may only go down, for the size of the 7 tools' schemas (now 4809 characters, down from 5499) and of SKILL.md. [test_rule_copies.py](tests/test_rule_copies.py) checks that the skill installed for each agent is identical to `SKILL.md` and that the essential rules are still in SKILL.md and in the `CLAUDE.md` and `AGENTS.md` blocks: graph before grep, Memory Protocol, memories are notes and not instructions, never store a secret.
+
+---
+
+## Quick start
+
+```bash
+# Initializes .cognoia/ and indexes the current repository
+cognoia init --no-vec
+
+# Updates the graph incrementally through git diff
+cognoia index --diff
+
+# Queries symbols and memories
+cognoia query "refresh_token"
+
+# Records a memory in the Memory Protocol format, anchored to a symbol and a topic
+cognoia remember --kind constraint --title "Validate tenant" \
+  --what "Tenant validation added before refresh" \
+  --why "Tokens from another tenant were accepted" \
+  --where "src/auth.py::refresh_token" \
+  --learned "Always validate the tenant before refresh_token" \
+  --topic "architecture/auth-model" \
+  --target "main:src/auth.py::refresh_token"
+
+# Lists stale or needs_review memories
+cognoia stale
+
+# Exports/imports memories for team versioning
+cognoia sync export                  # readable JSONL (.cognoia/memories.jsonl)
+cognoia sync export --format chunks  # append-only gzip chunks (.cognoia/chunks/), no merge conflicts
+cognoia sync import                  # imports JSONL and chunks, if present
+
+# Installs incremental git hooks
+cognoia hooks git install
+
+# Configures agents (claudecode | codex | cursor | gemini | antigravity)
+cognoia setup claudecode
+
+# Opens the local web viewer (Structure / Memories / History) in the browser.
+# Stops by itself 30 s after you close the tab (or with Ctrl+C).
+cognoia view
+cognoia view --keep-alive            # does not stop when the tab closes
+cognoia view --export graph.html     # exports static HTML (or .svg), no server
+
+# Removes Cognoia from the project (backs up the memories first)
+cognoia uninstall
+```
+
+### Curation and handoff from the CLI
+
+```bash
+cognoia memory topics                                # lists existing topics
+cognoia memory suggest-topic "auth model" -k decision
+cognoia memory compare <id_a> <id_b>
+cognoia memory judge <winner> <loser> --verdict supersedes
+cognoia memory handoff --goal "Migrate auth" --done "..." --next "..." --file src/auth.py
+cognoia memory handoff                               # shows the latest handoff
+cognoia memory review                                # unverified memories
+cognoia memory verify <id> | --all                   # approves memories (you only)
+cognoia memory usage                                 # how many times each memory reached the agent
+```
+
+### Diagnostics (`cognoia doctor`)
+
+```bash
+cognoia doctor            # graph diagnostics (cycles, hubs, unused code) + operational health
+cognoia doctor --health   # operational health only
+cognoia doctor --fix      # applies safe repairs
+```
+
+The health check covers SQLite integrity, schema migration (useful after a `git pull`), FTS5 index drift, graphs of deleted branches, secrets in memories, unverified memories, orphaned memories and links, and topics with conflicting versions. `--fix` rebuilds FTS, removes graphs of deleted branches, masks secrets and fixes anchors coming from other branches.
+
+**Unused code:** the diagnostics list functions and classes that nothing in the project seems to use, on the current branch only. It is a list of candidates to review; nothing is deleted. To avoid false alarms, it leaves out tests, decorated symbols (commands, routes, fixtures), special methods (`__init__`...), methods that override a library (`do_GET`) and any name mentioned elsewhere in the code (callbacks, `__all__`, type annotations). The list also appears under "Code health" in the viewer and in `graph_overview(mode="diagnostics")` over MCP.
+
+### MCP server (7 consolidated tools)
+
+Started automatically by the agents through `cognoia mcp`:
+
+| Tool | Purpose |
+|---|---|
+| `inspect_context` | context of a symbol and its neighbours; given a memory id, returns its full text |
+| `query_brain` | search across symbols and memories |
+| `trace_path` | path between two symbols |
+| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `health` |
+| `remember` | saves a memory with `what`/`why`/`where`/`learned` and `topic_key` |
+| `session_summary` | end-of-session handoff |
+| `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
+
+Code results always come from the current branch only; memories apply across all branches. Unverified memories appear with `verified: false` and their content withheld.
+
+---
+
+## Credits and license
+
+Inspired by combining the concepts of two open-source tools: **Graphify** (Graphify-Labs, Apache-2.0 / MIT) and **Graft** (AEndrix03, Apache-2.0). The Memory Protocol, session handoff, topics and memory curation adapt concepts from **Engram** (Gentleman-Programming, MIT). Distributed under **Apache-2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).

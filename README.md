@@ -1,5 +1,7 @@
 # Cognoia
 
+**Português** · [English](README.en.md) · [简体中文](README.zh-CN.md)
+
 **Grafo estrutural de código + Memória episódica versionada + Embeddings locais multi-representação para agentes de código.**
 
 O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
@@ -138,7 +140,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 /cg em que momento ele decide consultar o RAG ou outras fontes?
 ```
 
-O `/cg` faz o Claude responder pelo grafo: localiza com `query_brain`, pega as linhas exatas com `inspect_context` e lê só esse trecho. Medido no projeto `previdIA_MBA`, na mesma pergunta e com a mesma resposta: **~3.900 caracteres lidos com `/cg` contra ~23.900 sem** (cerca de 6 vezes menos). Escrever "com cognoia" na mensagem tem o mesmo efeito.
+O `/cg` faz o Claude responder pelo grafo: localiza com `query_brain`, pega as linhas exatas com `inspect_context` e lê só esse trecho. Numa pergunta medida no projeto `previdIA_MBA`, com a mesma resposta: **~3.900 caracteres lidos com `/cg` contra ~23.900 sem**. Escrever "com cognoia" na mensagem tem o mesmo efeito. Para o efeito em sessões completas, veja os [resultados do benchmark](#resultados-do-benchmark).
 
 Por que um comando: nos testes reais, o Claude só usou o grafo quando o pedido veio na mensagem. Aviso do hook, recusa do primeiro `grep` e a regra no `CLAUDE.md` foram ignorados (ver DECISIONS, ADR-030 a ADR-032). A regra e o aviso continuam ativos, porque não custam nada, mas o caminho garantido é o `/cg`. O início de cada sessão lembra disso: `🧠 Cognoia ativo · ... · dica: /cg <pergunta> responde pelo grafo`.
 
@@ -307,22 +309,49 @@ Uma pergunta conta como acertada quando um resultado tem, no id ou no título, u
 
 **Uso das memórias (`cognoia memory usage`).** O Cognoia registra, só nesta máquina (no `structure.db`, fora do Git), quando cada memória chega ao agente (início de sessão, recall do prompt, `query_brain`, `inspect_context`) e o feedback explícito (`confirm`, `supersede`, `judge`, `verify`). O comando mostra quantas vezes cada memória foi usada e quais nunca foram. Esses dados vão orientar um futuro passo de importância e arquivamento; por enquanto nada é arquivado automaticamente.
 
-**Medir com sessões reais (`benchmarks/agentic/`).** O `cognoia eval` mede se a busca acerta, não quanto o agente gasta. O benchmark roda sessões reais do Claude Code (`claude -p`) com e sem o Cognoia, nas mesmas tarefas, e compara **tokens por resposta correta**, que é o total gasto (incluindo as execuções erradas) dividido pelo número de acertos. Também compara custo, chamadas de tool e tempo. O "~6x menos leitura" deste README veio de uma única pergunta; é este benchmark que deve confirmar ou corrigir esse número.
+**Medir com sessões reais (`benchmarks/agentic/`).** O `cognoia eval` mede se a busca acerta, não quanto o agente gasta. O benchmark roda sessões reais do Claude Code (`claude -p`) com e sem o Cognoia, nas mesmas tarefas, e compara **tokens por resposta correta**, que é o total gasto (incluindo as execuções erradas) dividido pelo número de acertos. Também compara custo, chamadas de tool e tempo.
 
 ```bash
-# tasks.toml: 10 tarefas em dois projetos que não são o Cognoia (Rumen e previdIA_MBA@correicional);
+# tasks.toml: 12 tarefas em dois projetos que não são o Cognoia (Rumen e previdIA_MBA@correicional);
 # o cabeçalho do arquivo traz os comandos de clone e os commits fixados
 python benchmarks/agentic/run.py validate benchmarks/agentic/tasks.toml   # sem API: a checagem separa a resposta certa da errada plausível?
 python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
     --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
 python benchmarks/agentic/run.py run ... --arm cognoia2=/caminho/venv/bin   # compara uma versão candidata
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
+    --resume benchmarks/agentic/runs/<data> --only rumen- --max-sessions 10   # continua em partes
 ```
 
-Cada tarefa traz uma resposta certa e uma errada plausível de exemplo; `validate` recusa a tarefa se a checagem não distingue as duas, e `run` não começa enquanto houver tarefa inválida. Para tarefas de modificação, use `check_cmd` (um teste oculto que roda depois da sessão) e `solution_cmd` (uma correção de referência): `validate` confere que a checagem falha no repositório intacto e passa depois da correção. Para recuperar uma decisão salva em outra sessão, use `setup_prompt`.
+Cada tarefa traz uma resposta certa e uma errada plausível de exemplo; `validate` recusa a tarefa se a checagem não distingue as duas, e `run` não começa enquanto houver tarefa inválida. Para tarefas de modificação, use `check_cmd` (um teste oculto que roda depois da sessão) e `solution_cmd` (uma correção de referência): `validate` confere que a checagem falha no repositório intacto e passa depois da correção. Os dois comandos recebem `$BENCH_DIR`, para que scripts de checagem e correções de referência fiquem em `benchmarks/agentic/checks/` e `solutions/`, fora da pasta que o agente vê. Para recuperar uma decisão salva em outra sessão, use `setup_prompt`.
 
-Cada execução trabalha numa cópia nova do repositório, com histórico Git de um commit só. Só carregam as configurações do projeto (`--setting-sources project`, sem as do usuário nem plugins) e só o MCP do braço testado (`--strict-mcp-config`). A memória automática fica desligada e a sessão não é salva. O `CLAUDE.md` do usuário ainda pode ser lido; para isolamento total use `--bare` (exige `ANTHROPIC_API_KEY`), mas aí os hooks não rodam. A indexação é feita uma vez por repositório e braço, fora da medição. No modo padrão (com vetores) ela leva minutos; `--init-arg=--no-vec` acelera. O resumo vai para `runs/<data>/summary.md`; os resultados brutos ficam só na máquina (`.gitignore`). **Cada execução gasta API:** comece com `--reps 1 --only <id>`.
+Cada execução trabalha numa cópia nova do repositório, com histórico Git de um commit só, em `<tmp>/cognoia-bench`. O `run` se recusa a usar uma pasta que esteja dentro de outro projeto com `CLAUDE.md` ou `AGENTS.md`, porque o Claude Code lê esses arquivos das pastas-pai e eles vazariam para os dois braços. Só carregam as configurações do projeto (`--setting-sources project`, sem as do usuário nem plugins) e só o MCP do braço testado (`--strict-mcp-config`). A memória automática fica desligada e a sessão não é salva. O `CLAUDE.md` do usuário ainda pode ser lido; para isolamento total use `--bare` (exige `ANTHROPIC_API_KEY`), mas aí os hooks não rodam. A indexação é feita uma vez por repositório e braço, fora da medição. No modo padrão (com vetores) ela leva minutos; `--init-arg=--no-vec` acelera. O resumo vai para `runs/<data>/summary.md`; os resultados brutos ficam só na máquina (`.gitignore`). **Cada execução gasta API ou o limite do plano:** comece com `--reps 1 --only <id>`. Com o login do plano Pro (sem `--bare`), o resultado de cada sessão é salvo na hora; se o limite acabar, o `run` para sem registrar a sessão incompleta e mostra o comando `--resume` para continuar.
 
-**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4832 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
+### Resultados do benchmark
+
+Run `20261209-084126`: Claude Sonnet, 5 repetições por tarefa e braço, tokens incluindo leituras de cache. "Acertos" = respostas corretas; "tokens/acerto" = tudo o que foi gasto dividido pelos acertos.
+
+| Tarefa | Tipo | Sem Cognoia | Com Cognoia |
+|---|---|---|---|
+| Rumen: onde um PDF danificado é reparado | localizar | 5/5 · 109k | 5/5 · 135k |
+| Rumen: pausa máxima após erro de cota do LLM | fluxo | **2/5** · 446k | **5/5** · 167k |
+| Rumen: quem chama `abrir_pdfplumber` | chamadores | 5/5 · 108k | 5/5 · 111k |
+| Rumen: mudar o overlap padrão em todo o projeto | modificar | 5/5 · 136k | 5/5 · 165k |
+| Rumen: por que PyMuPDF e não pikepdf (decisão de outra sessão) | memória | **0/5** | **5/5** · 358k |
+| previdIA: onde o texto revogado é descartado | localizar | 5/5 · 165k | 5/5 · 195k |
+| previdIA: limites de requisição da API | fluxo | 5/5 · 116k | 5/5 · 143k |
+| previdIA: quando o RAG se abstém | fluxo | 5/5 · 150k | 5/5 · 152k |
+| previdIA: reduzir a folga da API para 80% (com testes) | modificar | 5/5 · 230k | 5/5 · 307k |
+| previdIA: por que 90% do limite (decisão de outra sessão) | memória | 5/5 · 326k | 5/5 · 310k |
+| **Total** | | **42/50 · 224k** | **50/50 · 204k** |
+
+O que os números dizem:
+
+- **O Cognoia ganha quando a resposta atravessa várias funções** (a pausa por erro de cota é decidida numa função diferente da que trata o erro) **e quando depende de uma decisão de outra sessão**. No previdIA a sessão sem Cognoia também acertou a pergunta de memória porque gravou a decisão no `docs/DECISOES.md` do próprio projeto; a vantagem aparece em projetos sem registro de decisões.
+- **Em buscas por um nome óbvio ou um valor literal, o grep basta** e o Cognoia custa de 2% a 33% a mais, além de ser mais lento (17 s contra 10 s em média por sessão).
+- Cerca de 36 mil tokens por turno são o prompt e as tools do próprio Claude Code, iguais nos dois braços; o Cognoia economiza principalmente quando evita turnos.
+- O primeiro run (`20261209-081120`) é inválido: as cópias ficavam dentro da pasta do Cognoia e herdavam o `CLAUDE.md` dele. Foi ele que revelou que memórias sem âncora não tinham como ter o texto completo lido, o que o `inspect_context(<id da memória>)` corrigiu.
+
+**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4809 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
 
 ---
 
@@ -403,7 +432,7 @@ Iniciado automaticamente pelos agentes via `cognoia mcp`:
 
 | Tool | Função |
 |---|---|
-| `inspect_context` | contexto de um símbolo e seus vizinhos |
+| `inspect_context` | contexto de um símbolo e seus vizinhos; com o id de uma memória, devolve o texto completo dela |
 | `query_brain` | busca em símbolos e memórias |
 | `trace_path` | caminho entre dois símbolos |
 | `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `health` |
