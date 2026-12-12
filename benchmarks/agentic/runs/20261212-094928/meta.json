@@ -1,0 +1,14 @@
+{
+  "model": "sonnet",
+  "reps": 5,
+  "arms": [
+    "baseline",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "tasks": [
+    "rumen-build-senha"
+  ],
+  "started": "20261212-094928"
+}

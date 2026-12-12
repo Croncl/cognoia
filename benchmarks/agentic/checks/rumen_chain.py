@@ -108,8 +108,12 @@ def check_senha(trees: dict) -> None:
     opens = [n for n in ast.walk(opener) if isinstance(n, ast.Call) and call_name(n) == "open"
              and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
              and n.func.value.id == "pdfplumber"]
-    if not opens or any(not any(k.arg == "password" for k in c.keywords) for c in opens):
-        fail("every pdfplumber.open in abrir_pdfplumber must pass password=")
+    decrypts_copy = any(isinstance(n, ast.Attribute) and n.attr == "PDF_ENCRYPT_NONE"
+                        for n in ast.walk(opener))   # repaired copy saved unencrypted: no password needed
+    if not opens or not any(k.arg == "password" for k in opens[0].keywords) or (
+            not decrypts_copy and any(not any(k.arg == "password" for k in c.keywords) for c in opens)):
+        fail("every pdfplumber.open in abrir_pdfplumber must pass password= "
+             "(or the repaired copy must be saved with encryption=fitz.PDF_ENCRYPT_NONE)")
     for path, c in calls(trees, {"abrir_pdfplumber", "diagnosticar", "extrair_tabelas", "_ingerir_pdf"}):
         if not call_mentions(c, "senha"):
             fail(f"{path}:{c.lineno} {call_name(c)}(...) does not pass senha")

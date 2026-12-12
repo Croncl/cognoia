@@ -21,9 +21,19 @@ SKILL = Path(__file__).resolve().parents[1] / "src" / "cognoia" / "agents" / "SK
 
 def test_tool_schemas_fit_ceiling(tmp_path: Path) -> None:
     tools = asyncio.run(create_mcp_server(tmp_path).list_tools())
-    sizes = {t.name: len(json.dumps(t.to_mcp_tool().model_dump(exclude_none=True))) for t in tools}
+    # `meta` (_meta) goes to the client, not to the model: it is not part of the fixed cost.
+    sizes = {t.name: len(json.dumps(t.to_mcp_tool().model_dump(exclude_none=True, exclude={"meta"})))
+             for t in tools}
     assert len(sizes) == 7
     assert sum(sizes.values()) <= TOOLS_CEILING_CHARS, sizes
+
+
+def test_only_first_call_tools_load_upfront(tmp_path: Path) -> None:
+    """Claude Code defers MCP tools behind ToolSearch (one extra ~30k-token turn per session).
+    query_brain and inspect_context skip that; the rest stay deferred to keep the fixed cost low."""
+    tools = asyncio.run(create_mcp_server(tmp_path).list_tools())
+    upfront = {t.name for t in tools if (t.to_mcp_tool().meta or {}).get("anthropic/alwaysLoad")}
+    assert upfront == {"query_brain", "inspect_context"}
 
 
 def test_skill_fits_ceiling() -> None:

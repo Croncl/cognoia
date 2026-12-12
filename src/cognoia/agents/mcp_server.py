@@ -777,6 +777,11 @@ class CognoiaToolService:
             return {"error": f"Unknown action: {action}"}
 
 
+# Claude Code defers MCP tools behind ToolSearch; each session then spends a ~30k-token turn
+# loading them (benchmark run 20261209-084126). The two tools used first load upfront instead.
+UPFRONT = {"anthropic/alwaysLoad": True}
+
+
 def create_mcp_server(repo_root: Path):
     """Build a FastMCP server exposing the 7 consolidated Cognoia tools."""
     from fastmcp import FastMCP  # type: ignore[import-not-found]
@@ -784,7 +789,7 @@ def create_mcp_server(repo_root: Path):
     mcp = FastMCP("cognoia")
     svc = CognoiaToolService(repo_root)
 
-    @mcp.tool()
+    @mcp.tool(meta=UPFRONT)
     @functools.partial(_tolerant, repo_root)
     def inspect_context(target: str, depth: int = 1, token_budget: int | None = None) -> dict[str, Any]:
         """Symbol or file details: signature, `lines` (start-end), callers/callees grouped by
@@ -792,7 +797,7 @@ def create_mcp_server(repo_root: Path):
         `target`: name, file path or query_brain hit id."""
         return svc.inspect_context(target=target, depth=depth, token_budget=token_budget)
 
-    @mcp.tool()
+    @mcp.tool(meta=UPFRONT)
     @functools.partial(_tolerant, repo_root)
     def query_brain(
         question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None

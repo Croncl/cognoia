@@ -54,8 +54,18 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
    chamador esquecido, é exatamente o caso em que `inspect_context` (callers) deveria ajudar, e
    a skill precisa mandar usá-lo antes de editar. Se for detalhe da checagem, corrigir a
    checagem.
-3. Investigar o custo extra nas tarefas simples (locate, modify literal): por que o braço
-   Cognoia usa mais ferramentas/tokens ali; avaliar se query_brain pode resolver em 1 chamada.
+3. ~~Custo extra nas tarefas simples~~ (diagnosticado 2026-12-12): toda sessão do braço Cognoia
+   gasta 1 turno num `ToolSearch` para carregar os schemas das tools MCP, que o Claude Code
+   adia por padrão. Um turno custa ~30k tokens (o prompt do próprio Claude Code), o que bate
+   com o custo extra: locate Rumen +26k (+0,6 turno), flow-limits +27k (+0,8), locate previdIA
+   +30k (+0,8), modify Rumen +29k (+1,0). No modify do Rumen a sessão carrega as tools e nem
+   as usa. **Correção planejada:** marcar `query_brain` e `inspect_context` com
+   `_meta: {"anthropic/alwaysLoad": true}` (fastmcp `@mcp.tool(meta=...)`; Claude Code
+   ≥ 2.1.285 as carrega de início, sem busca). Custo: ~1,5k caracteres de schema por turno,
+   contra ~30k tokens de um turno. As outras 5 tools continuam adiadas. Medir antes/depois nas
+   tarefas simples. **Só aplicar depois que o rerun de `rumen-build-senha` terminar**: o braço
+   Cognoia usa a instalação editável desta pasta, então mudar o código no meio do run mistura
+   versões.
 4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.
 
 Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml
