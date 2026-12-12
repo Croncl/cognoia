@@ -31,3 +31,4 @@ build/
 benchmarks/agentic/.work/
 benchmarks/agentic/.repos/
 benchmarks/agentic/runs/*/results.jsonl*
+benchmarks/agentic/runs/*/diffs/

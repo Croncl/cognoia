@@ -17,7 +17,9 @@
     "previdia-flow-limits",
     "previdia-flow-abstain",
     "previdia-modify-margin",
-    "previdia-recall-margin"
+    "previdia-recall-margin",
+    "rumen-build-senha",
+    "rumen-build-dpi"
   ],
   "started": "20261209-084126"
 }

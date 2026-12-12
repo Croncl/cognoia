@@ -1,4 +1,4 @@
-# Próximos passos (pausa em 2026-12-09, retomar na semana de 2026-12-14)
+# Próximos passos (pausa em 2026-12-12, retomar na semana de 2026-12-14)
 
 Estado: otimizações do roteiro Ponytail feitas (BOM no hook, regras com fonte única, teto de
 custo fixo, schemas −12%), benchmark agêntico rodando limpo em `/tmp/cognoia-bench`
@@ -38,11 +38,22 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
 1. ~~Recall do previdIA no baseline~~ (feito 2026-12-12): a sessão de setup gravou a decisão em
    `docs/DECISOES.md` (D-69), o registro de decisões do próprio repo. Justo: a vantagem de memória
    do Cognoia aparece em repos sem log de decisões (Rumen 0/5 vs 5/5); com log, empata.
-2. Adicionar 2 tarefas de construção de código, onde o grep sozinho não basta:
-   - mudar a assinatura de uma função com chamadores em vários arquivos (incluindo indiretos);
-   - acrescentar uma funcionalidade que segue um padrão existente e toca várias camadas
-     (ex.: nova rota de API + serviço + registro).
-   Validar com `run.py validate` (check_cmd + solution_cmd) antes de rodar.
+2. ~~2 tarefas de construção~~ (feito 2026-12-12, checagem AST oculta em `checks/rumen_chain.py`):
+
+   | Tarefa | sem Cognoia | com Cognoia |
+   |---|---|---|
+   | `rumen-build-senha`: senha até `abrir_pdfplumber` por chamadores de chamadores | 4/5 · 684k | **1/5** · 3.36M |
+   | `rumen-build-dpi`: DPI do OCR de tabelas por todas as camadas | 5/5 · 240k | 5/5 · 269k |
+
+   Resultado contrário ao esperado. No braço Cognoia o grafo quase não foi usado (1
+   `inspect_context` e 9 a 13 Bash por sessão), e as respostas descrevem as mesmas mudanças
+   que as do baseline. Com 5 repetições, 4/5 contra 1/5 não é significativo (Fisher p≈0,2).
+   A saída da checagem não era guardada, então não dá para saber qual regra falhou. O
+   `run.py` agora grava `check_note` (motivo da falha) e `runs/<stamp>/diffs/*.diff`.
+   **Próximo:** rodar de novo só `rumen-build-senha` (10 sessões) para ver o motivo. Se for
+   chamador esquecido, é exatamente o caso em que `inspect_context` (callers) deveria ajudar, e
+   a skill precisa mandar usá-lo antes de editar. Se for detalhe da checagem, corrigir a
+   checagem.
 3. Investigar o custo extra nas tarefas simples (locate, modify literal): por que o braço
    Cognoia usa mais ferramentas/tokens ali; avaliar se query_brain pode resolver em 1 chamada.
 4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.

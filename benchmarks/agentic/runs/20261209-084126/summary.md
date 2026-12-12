@@ -10,8 +10,8 @@ session of a part pays to write the prompt cache, the next ones read it cheaply.
 
 | | runs | correct | tok/correct | tok mean | tok sd | usd/correct | tools mean | sec mean |
 |---|---|---|---|---|---|---|---|---|
-| baseline | 50 | 42/50 | 224086 | 188232 | 90253 | 0.0663 | 2.8 | 10.0 |
-| cognoia | 50 | 50/50 | 204280 | 204280 | 88051 | 0.0637 | 3.8 | 16.8 |
+| baseline | 60 | 51/60 | 261770 | 222505 | 131116 | 0.0926 | 3.5 | 13.7 |
+| cognoia | 60 | 56/60 | 266376 | 248618 | 160872 | 0.091 | 4.8 | 20.7 |
 
 ### rumen-locate-repair
 
@@ -82,3 +82,17 @@ session of a part pays to write the prompt cache, the next ones read it cheaply.
 |---|---|---|---|---|---|---|---|---|
 | baseline | 5 | 5/5 | 326025 | 326025 | 45996 | 0.0455 | 1.6 | 7.3 |
 | cognoia | 5 | 5/5 | 310272 | 310272 | 50649 | 0.0572 | 4 | 17.5 |
+
+### rumen-build-senha
+
+| | runs | correct | tok/correct | tok mean | tok sd | usd/correct | tools mean | sec mean |
+|---|---|---|---|---|---|---|---|---|
+| baseline | 5 | 4/5 | 684470 | 547576 | 63961 | 0.3579 | 9.6 | 45.5 |
+| cognoia | 5 | 1/5 | 3356467 | 671293 | 189804 | 1.3865 | 13.4 | 54.6 |
+
+### rumen-build-dpi
+
+| | runs | correct | tok/correct | tok mean | tok sd | usd/correct | tools mean | sec mean |
+|---|---|---|---|---|---|---|---|---|
+| baseline | 5 | 5/5 | 240159 | 240159 | 50355 | 0.1017 | 4.8 | 18.5 |
+| cognoia | 5 | 5/5 | 269319 | 269319 | 47962 | 0.105 | 6.2 | 26.6 |

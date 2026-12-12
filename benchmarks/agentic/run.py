@@ -284,6 +284,16 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
                   f"Nothing was recorded for it. Continue later with: --resume {out_dir}", flush=True)
             break
         rec["correct"] = is_correct(t, rec["answer"], wd)
+        if "check_cmd" in t:   # keep why a build/modify run failed, and what it changed
+            if not rec["correct"]:
+                p = subprocess.run(t["check_cmd"], shell=True, cwd=wd, env=_cmd_env(),
+                                   capture_output=True, text=True, timeout=600, check=False)
+                rec["check_note"] = (p.stdout + p.stderr).strip()[-500:]
+            diffs = out_dir / "diffs"
+            diffs.mkdir(exist_ok=True)
+            (diffs / f"{wd.name}.diff").write_text(
+                subprocess.run(["git", "diff"], cwd=wd, capture_output=True, text=True).stdout,
+                encoding="utf-8")
         with results.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         print(f"[{n}/{len(todo)}] {t['id']} {arm} rep{rep}: "
