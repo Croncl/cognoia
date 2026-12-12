@@ -75,6 +75,36 @@ def _session_entry(state: dict[str, Any], session_id: str | None) -> dict[str, A
 HANDOFF_TOKEN_BUDGET = 300
 
 
+def context_notes(db: CognoiaDB, branch: str, header: str | None = None) -> tuple[str, list[str], bool]:
+    """Global rules (if fewer than 5) and the latest handoff, framed as data; their ids; and
+    whether a handoff is among them.
+
+    Shared by the SessionStart hook and the MCP server's first call (clients without hooks).
+    Only memories verified on this machine reach the agent automatically.
+    """
+    globals_active = [
+        m
+        for m in db.list_memories(statuses=["active"], branch=branch)
+        if m.scope == "global" and m.kind != SESSION_KIND
+    ]
+    globals_active, _ = split_by_trust(db, globals_active)
+    handoff = latest_session_summary(db, branch)
+    if handoff is not None and not load_trust(db).is_trusted(handoff):
+        handoff = None
+    notes: list[str] = []
+    delivered: list[str] = []
+    if 0 < len(globals_active) < 5:
+        notes.append("Global rules:")
+        notes.extend(f"- {mem.title}: {mem.body[:80]}" for mem in globals_active)
+        delivered += [m.id for m in globals_active]
+    if handoff is not None:
+        when = handoff.created_at[:16].replace("T", " ")
+        notes.append(truncate_to_token_budget(
+            f"{header or 'Last session handoff'} ({when} UTC):\n{handoff.body}", HANDOFF_TOKEN_BUDGET))
+        delivered.append(handoff.id)
+    return (frame_as_data("\n".join(notes)) if notes else ""), delivered, handoff is not None
+
+
 def handle_session_start(
     repo_root: Path, source: str = "startup", session_id: str | None = None
 ) -> dict[str, Any]:
@@ -112,25 +142,15 @@ def handle_session_start(
         entry["sent"] = []
         entry["context_sent"] = True
 
+    header = "Context restored after compaction — last handoff" if source == "compact" else None
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
-        globals_active = [
-            m
-            for m in db.list_memories(statuses=["active"], branch=git_ctx.branch)
-            if m.scope == "global" and m.kind != SESSION_KIND
-        ]
-        handoff = latest_session_summary(db, git_ctx.branch)
-        # Only memories verified on this machine reach the agent automatically.
-        globals_active, _ = split_by_trust(db, globals_active)
-        if handoff is not None and not load_trust(db).is_trusted(handoff):
-            handoff = None
+        notes, delivered, has_handoff = context_notes(db, git_ctx.branch, header) if deliver else ("", [], False)
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
-        if not deliver:
-            globals_active, handoff = [], None
-        delivered = [m.id for m in globals_active] if 0 < len(globals_active) < 5 else []
-        delivered += [handoff.id] if handoff else []
         db.record_memory_events(delivered, "surfaced", "session_start")
     entry["sent"] = list(dict.fromkeys(entry.get("sent", []) + delivered))
+    # A client with hooks handles session context; the MCP server then skips its first-call copy.
+    state["hook_session_start_at"] = time.time()
     _save_session_state(root, state)
 
     lines = [f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}"]
@@ -151,22 +171,8 @@ def handle_session_start(
         )
 
     text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_session)
-    notes: list[str] = []
-    if 0 < len(globals_active) < 5:
-        notes.append("Global rules:")
-        notes.extend(f"- {mem.title}: {mem.body[:80]}" for mem in globals_active)
-    if handoff is not None:
-        when = handoff.created_at[:16].replace("T", " ")
-        header = (
-            "Context restored after compaction — last handoff"
-            if source == "compact"
-            else "Last session handoff"
-        )
-        notes.append(
-            truncate_to_token_budget(f"{header} ({when} UTC):\n{handoff.body}", HANDOFF_TOKEN_BUDGET)
-        )
     if notes:
-        text += "\n" + frame_as_data("\n".join(notes))
+        text += "\n" + notes
     tok = estimate_tokens(text)
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         db.record_telemetry("session_start", tokens_delivered=tok, baseline_tokens=tok, tokens_saved_est=0)
@@ -176,7 +182,7 @@ def handle_session_start(
     )
     if s["memories_stale"] > 0:
         notice += f" · ⚠ {s['memories_stale']} para revisar"
-    if handoff is not None:
+    if has_handoff:
         notice += " · handoff da última sessão restaurado"
     if unverified:
         notice += f" · 🔒 {len(unverified)} memórias não verificadas (cognoia memory review)"

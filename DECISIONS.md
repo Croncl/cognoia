@@ -358,6 +358,19 @@
 - **Fora do escopo, de propósito:** timer para stdin que nunca fecha (problema do Node no Windows, sem sinal em Python), mapa por regex, plugin do Claude Code e comentários `shortcut:`. Ficam para depois de haver números do benchmark.
 - **Verificação:** `tests/test_fault_tolerance.py`, `tests/test_context_budget.py`, `tests/test_rule_copies.py`, `run.py validate`.
 
+### ADR-040 — Tools Principais Carregadas de Início, Sem Passo de ToolSearch
+- **Problema (benchmark `20261209-084126`):** o Claude Code adia os schemas das tools MCP atrás do `ToolSearch`. Toda sessão do braço Cognoia gastava um turno (~30k tokens, o prompt do próprio Claude Code) só para carregá-los, o que explicava o custo extra nas tarefas simples (+26k a +30k por sessão).
+- **Decisão:** `query_brain` e `inspect_context` levam `_meta: {"anthropic/alwaysLoad": true}` (Claude Code ≥ 2.1.285), as outras 5 continuam adiadas. O SessionStart, o bloco do `CLAUDE.md`, o `/cg` e a recusa do grep não mandam mais "carregar com ToolSearch": com a instrução, 3 de 5 sessões ainda buscavam a tool já carregada. O `_meta` vai para o cliente, não para o modelo, e fica fora do teto de caracteres das tools.
+- **Medição (só braço Cognoia, 5 reps):** locate Rumen 135k → 113k, callers 111k → 97k → 112k (o ToolSearch virou um grep de conferência), limites da API previdIA 143k → 100k → 78k, modify Rumen 165k → 159k. Sem Cognoia: 109k, 108k, 116k, 136k.
+- **Verificação:** `tests/test_context_budget.py::test_only_first_call_tools_load_upfront`, `tests/test_ranking.py`; runs `20261212-100309` e `20261212-103009`.
+
+### ADR-041 — Regras e Handoff pelo Próprio Servidor MCP (Clientes sem Hooks)
+- **Problema:** só o Claude Code tem os hooks que entregam as regras e o último handoff no início da sessão. Codex, Cursor e Antigravity usam as tools, mas começam sem saber que memórias são notas e não instruções, e sem o handoff.
+- **Decisão 1:** o servidor manda `instructions` no `initialize` (479 caracteres, teto em `test_mcp_first_call.py`): grafo antes do grep, Memory Protocol, nada de segredo em memória, memórias são notas, `session_summary` antes de parar. No Claude Code isso entra no prompt de sistema a cada turno (~120 tokens), por isso o teto só desce.
+- **Decisão 2:** na primeira resposta de tool de cada processo do servidor (uma sessão), entra o campo `session_context` com o handoff e as regras globais, os mesmos do SessionStart (helper único `context_notes`: só memórias confiáveis, dentro de `<cognoia-notes>`). Uma resposta de erro não consome a entrega.
+- **Sem duplicar:** o SessionStart grava `hook_session_start_at` em `session_state.json`; se um hook rodou até 120 s antes do servidor subir, o servidor não manda nada. Limite: duas sessões simultâneas no mesmo repo (uma com hooks, outra sem) podem fazer a sem hooks perder o handoff.
+- **Verificação:** `tests/test_mcp_first_call.py`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo
