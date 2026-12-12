@@ -99,6 +99,10 @@ o run para sem registrar e continua com o mesmo comando.
 Custo no Claude Code (run `20261212-104555`, só braço Cognoia, 10/10 corretas): callers
 112,3k → 112,9k, limites da API 77,8k → 78,0k (+0,3 a 0,5%, ~120–190 tokens por turno). O
 ganho (handoff sem hooks) só aparece em cliente sem hooks: medir quando houver braço Codex.
+**Hooks de Codex/Antigravity/Cursor (2.2): em espera.** Nenhum dos três está instalado nesta
+máquina, então a configuração não pode ser testada. Com o 2.1 eles já recebem regras e handoff
+pelo MCP; os hooks somariam só o recall por mensagem e o aviso antes do grep. Fazer quando um
+deles estiver instalado, começando pelo Codex (mesmo formato do Claude Code).
 
 1. Levar o essencial dos hooks para o próprio servidor MCP, para valer em qualquer agente
    (Antigravity, Codex, Cursor, clientes genéricos): regras no campo `instructions` do
