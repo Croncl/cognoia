@@ -35,7 +35,9 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
 
 ## 1. Benchmark (fazer primeiro)
 
-1. Conferir onde o baseline gravou a decisão no recall do previdIA (acertou 5/5 sem Cognoia).
+1. ~~Recall do previdIA no baseline~~ (feito 2026-12-12): a sessão de setup gravou a decisão em
+   `docs/DECISOES.md` (D-69), o registro de decisões do próprio repo. Justo: a vantagem de memória
+   do Cognoia aparece em repos sem log de decisões (Rumen 0/5 vs 5/5); com log, empata.
 2. Adicionar 2 tarefas de construção de código, onde o grep sozinho não basta:
    - mudar a assinatura de uma função com chamadores em vários arquivos (incluindo indiretos);
    - acrescentar uma funcionalidade que segue um padrão existente e toca várias camadas

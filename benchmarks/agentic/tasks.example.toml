@@ -3,7 +3,7 @@
 # Run `python benchmarks/agentic/run.py validate tasks.toml` before spending API.
 #
 # Fields
-#   id, kind        kind: locate | flow | modify | recall (reporting only)
+#   id, kind        kind: locate | flow | modify | build | recall (reporting only)
 #   repo            path to a local checkout (relative to this file or absolute)
 #   prompt          what the agent is asked
 #   expect          regexes that must ALL match the final answer
@@ -12,6 +12,8 @@
 #   check_cmd       instead of expect: shell command run in the workspace after the
 #                   session; exit 0 = correct (hidden test for `modify` tasks)
 #   solution_cmd    reference fix: validate checks check_cmd fails before it, passes after
+#                   Both see $BENCH_DIR (this folder): keep check scripts and reference
+#                   patches in checks/ and solutions/, out of the agent's workspace.
 #   setup_prompt    run first in the same workspace (e.g. `recall`: session 1 records
 #                   a decision, session 2 asks why)
 #

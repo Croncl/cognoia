@@ -56,6 +56,26 @@ expect = ['tribunal|Root', 'Windows|instalador|installer']
 right = "O pikepdf falhou nos PDFs do tribunal (No /Root object) e exigia dependência em C que quebrava o instalador do Windows."
 wrong = "Porque o PyMuPDF é mais rápido e já era dependência do projeto."
 
+[[task]]
+id = "rumen-build-senha"
+kind = "build"
+repo = ".repos/Rumen"
+prompt = "Adicione suporte a PDFs protegidos por senha. `abrir_pdfplumber` deve aceitar `senha` (padrão None) e repassá-la ao pdfplumber como `password`. Propague o parâmetro `senha` por todo o código que chega a essa função, direta ou indiretamente, até os pontos de entrada: a CLI ganha a opção `--senha` e as rotas da API que leem PDF ganham o campo de formulário `senha`. Não altere README nem testes."
+# hidden: callers of callers (diagnosticar, extrair_tabelas -> extractor.main, ingest._ingerir_pdf ->
+# ingerir -> /ingest, and 4 routes in rotas/extracao.py through the `ext.` alias)
+check_cmd = 'python3 -I "$BENCH_DIR/checks/rumen_chain.py" senha'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/rumen_chain.py" senha'
+
+[[task]]
+id = "rumen-build-dpi"
+kind = "build"
+repo = ".repos/Rumen"
+prompt = "Hoje o OCR de tabelas (fallback) roda sempre a 200 dpi. Torne esse dpi configurável por um parâmetro `dpi_tabelas` (padrão 200) em todos os lugares que já permitem ligar o OCR de tabelas, repassando-o até `extrair_tabelas` (argumento `dpi`). Na CLI a opção se chama `--dpi-tabelas`. Não altere README nem testes."
+# hidden: follows tabelas_ocr through rotas/ingestao -> ingerir -> _ingerir_pdf, two routes in
+# rotas/extracao.py, four CLI calls, and the CLI's enrichment path (ingest_kwargs dict -> enr.executar)
+check_cmd = 'python3 -I "$BENCH_DIR/checks/rumen_chain.py" dpi'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/rumen_chain.py" dpi'
+
 # ---------------------------------------------------------------- previdIA_MBA, branch correicional (RAG jurídico)
 
 [[task]]

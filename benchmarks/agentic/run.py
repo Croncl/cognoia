@@ -71,11 +71,16 @@ def _inherited_instructions(path: Path) -> Path | None:
     return None
 
 
+def _cmd_env() -> dict[str, str]:
+    """check_cmd / solution_cmd can reach helper files outside the agent's workspace via $BENCH_DIR."""
+    return {**os.environ, "BENCH_DIR": str(HERE)}
+
+
 def is_correct(task: dict, answer: str, workdir: Path | None = None) -> bool:
     if "check_cmd" in task:
         if workdir is None:
             return False
-        return subprocess.run(task["check_cmd"], shell=True, cwd=workdir,
+        return subprocess.run(task["check_cmd"], shell=True, cwd=workdir, env=_cmd_env(),
                               capture_output=True, timeout=600, check=False).returncode == 0
     if not all(re.search(p, answer, re.IGNORECASE | re.DOTALL) for p in task.get("expect", [])):
         return False
@@ -93,7 +98,7 @@ def _check_cmd_problems(t: dict) -> list[str]:
         if "solution_cmd" not in t:
             problems.append("needs `solution_cmd` (reference fix) to prove check_cmd can pass")
         else:
-            subprocess.run(t["solution_cmd"], shell=True, cwd=wd, capture_output=True, check=False)
+            subprocess.run(t["solution_cmd"], shell=True, cwd=wd, env=_cmd_env(), capture_output=True, check=False)
             if not is_correct(t, "", wd):
                 problems.append("check_cmd fails even after solution_cmd")
     return problems
