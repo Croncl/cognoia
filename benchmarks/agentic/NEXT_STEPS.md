@@ -45,15 +45,13 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
    | `rumen-build-senha`: senha até `abrir_pdfplumber` por chamadores de chamadores | 4/5 · 684k | **1/5** · 3.36M |
    | `rumen-build-dpi`: DPI do OCR de tabelas por todas as camadas | 5/5 · 240k | 5/5 · 269k |
 
-   Resultado contrário ao esperado. No braço Cognoia o grafo quase não foi usado (1
-   `inspect_context` e 9 a 13 Bash por sessão), e as respostas descrevem as mesmas mudanças
-   que as do baseline. Com 5 repetições, 4/5 contra 1/5 não é significativo (Fisher p≈0,2).
-   A saída da checagem não era guardada, então não dá para saber qual regra falhou. O
-   `run.py` agora grava `check_note` (motivo da falha) e `runs/<stamp>/diffs/*.diff`.
-   **Próximo:** rodar de novo só `rumen-build-senha` (10 sessões) para ver o motivo. Se for
-   chamador esquecido, é exatamente o caso em que `inspect_context` (callers) deveria ajudar, e
-   a skill precisa mandar usá-lo antes de editar. Se for detalhe da checagem, corrigir a
-   checagem.
+   No 1º run o braço Cognoia quase não usou o grafo e a saída da checagem não era guardada.
+   O `run.py` agora grava `check_note` e `runs/<stamp>/diffs/*.diff`. **Rerun** só de
+   `rumen-build-senha` (run `20261212-094928`, checagem corrigida para aceitar cópia reparada
+   salva sem criptografia): sem Cognoia 2/5 · 1,26M por acerto; com Cognoia **4/5 · 714k**.
+   A falha comum nos dois braços é um bug real e sutil (o PyMuPDF mantém a criptografia ao
+   salvar a cópia reparada); todos acharam todos os chamadores. A tarefa mede mais leitura da
+   semântica do PyMuPDF do que navegação no grafo. Com n=5 nenhuma diferença é significativa.
 3. ~~Custo extra nas tarefas simples~~ (diagnosticado 2026-12-12): toda sessão do braço Cognoia
    gasta 1 turno num `ToolSearch` para carregar os schemas das tools MCP, que o Claude Code
    adia por padrão. Um turno custa ~30k tokens (o prompt do próprio Claude Code), o que bate
@@ -63,9 +61,21 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
    `_meta: {"anthropic/alwaysLoad": true}` (fastmcp `@mcp.tool(meta=...)`; Claude Code
    ≥ 2.1.285 as carrega de início, sem busca). Custo: ~1,5k caracteres de schema por turno,
    contra ~30k tokens de um turno. As outras 5 tools continuam adiadas. Medir antes/depois nas
-   tarefas simples. **Só aplicar depois que o rerun de `rumen-build-senha` terminar**: o braço
-   Cognoia usa a instalação editável desta pasta, então mudar o código no meio do run mistura
-   versões.
+   tarefas simples. **Aplicado (097b36a) e medido** (run `20261212-100309`, só braço Cognoia,
+   5 reps, 20/20 corretas):
+
+   | Tarefa | sem Cognoia | Cognoia antes | Cognoia depois |
+   |---|---|---|---|
+   | locate Rumen | 109k | 135k | **113k** |
+   | callers Rumen | 108k | 111k | **97k** |
+   | modify Rumen | 136k | 165k | 159k |
+   | limites da API previdIA | 116k | 143k | **100k** |
+
+   Restos: (a) em callers, 3 de 5 sessões ainda chamaram `ToolSearch` (+38k cada) mesmo com a
+   tool já carregada: o CLAUDE.md e o SessionStart mandam "carregar com ToolSearch se adiado".
+   Trocar o texto para só citar ToolSearch quando a tool não estiver na lista (item 4).
+   (b) No modify o Cognoia nem usa o grafo (3 Bash); a diferença vem do prompt maior (skill +
+   CLAUDE.md + hook). Isso é o alvo do item 4.
 4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.
 
 Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml
@@ -78,8 +88,26 @@ o run para sem registrar e continua com o mesmo comando.
    (Antigravity, Codex, Cursor, clientes genéricos): regras no campo `instructions` do
    servidor; handoff e memórias relevantes na primeira chamada de tool da sessão. Medir no
    benchmark com os hooks desligados.
-2. Verificar na documentação oficial se o Antigravity (e Codex/Cursor) têm hooks hoje; se
-   tiverem, adaptador por agente para `cognoia hook <evento>`.
+2. ~~Hooks nos outros agentes~~ (pesquisado 2026-12-12): os três têm hooks hoje.
+   - **Codex** (doc oficial, learn.chatgpt.com/docs/hooks): mesmos nomes e formato do Claude
+     Code (`SessionStart`, `UserPromptSubmit`, `PreToolUse`; `matcher` + `hooks`;
+     `hookSpecificOutput.additionalContext`). Arquivo `.codex/hooks.json` ou `[hooks]` no
+     `config.toml`. Só carrega em projeto confiável e cada hook precisa ser aprovado com `/hooks`
+     (a aprovação é por hash: mudar o hook pede nova aprovação). Os comandos `cognoia hook ...`
+     atuais devem servir quase sem mudança; conferir o JSON de entrada.
+   - **Antigravity** (doc oficial, antigravity.google/docs/hooks): `.agents/hooks.json` (onde o
+     Cognoia já grava skill e MCP). Eventos `SessionStart`, `PreInvocation`, `PreToolUse`,
+     `PostToolUse`, `PostInvocation`, `Stop`. Todo evento recebe `lastUserInput` (o prompt).
+     Contexto entra por `injectSteps: [{"systemMessage": {"systemMessage": "..."}}]` em
+     `SessionStart`/`PreInvocation`; `PreToolUse` só tem `decision` + `reason`. Formato do arquivo
+     diferente: grupo nomeado → evento → lista (tools com `matcher`). Precisa de adaptador de saída.
+   - **Cursor** (não verificado: a página oficial redireciona para docs.grok.com e não foi
+     lida; fontes de terceiros): `.cursor/hooks.json` `{"version": 1, "hooks": {...}}`, eventos
+     `sessionStart` (devolve `additional_context`), `beforeSubmitPrompt` (aparentemente só
+     permite/bloqueia), `preToolUse`, `beforeReadFile`, `beforeMCPExecution`. Conferir na doc
+     oficial antes de implementar.
+   Ordem sugerida: Codex (quase de graça), Antigravity (adaptador), Cursor (após verificar).
+   Mesmo com hooks, fazer o item 2.1: vale para qualquer cliente MCP.
 3. Publicar o servidor MCP: primeiro instalável sem clone (PyPI ou `uvx --from git+...`),
    depois listar no ModelScope como servidor local (stdio; não dá para hospedar: precisa do
    repo e do índice locais). Conferir os requisitos atuais do ModelScope. Só com OK explícito
