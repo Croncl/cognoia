@@ -80,7 +80,7 @@ cada mudança com este benchmark. Pontos de partida (seção 0.2 do arquivo):
 
 Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do benchmark antes/depois.
 
-## 4. Ideias de projetos parecidos (`IMP melhorias.md`, depois do item 3)
+## 4. Ideias de projetos parecidos (depois do item 3)
 
 Só ideias, sem copiar código (descrições não verificadas, licenças desconhecidas); registrar a
 origem como foi feito com o Ponytail. Ordem:
@@ -99,3 +99,13 @@ compartilhado entre worktrees (muninn, só o conceito); impacto de diff e testes
 Já existe no Cognoia: obsolescência por hash de assinatura/corpo, abstenção por
 `recall_min_score`, importância adiada (ADR-023). Pedir os links de pstack e termo-nuclear.
 Cada item: ADR, teste de regressão, benchmark antes/depois.
+
+Referências (só nomes no GitHub, não verificadas): concorrentes para comparar desenho:
+cq27-dev/rag-rat, DeusData/codebase-memory-mcp, kage-core/Kage, robo-cortex,
+kyle641320/true-memory-fragments, kamysh/muninn, getdomovoi/osnova, layermap, graphpilot,
+inth3shadows/runecho, adelinamart/robrain, LiLara-AI/shadowgraph, riponcm/projectmem,
+lumayapartners/memini, ThumbGate, MongLong0214/commitlore. Medição: arsentev-ai/contextburn,
+magna-nz/tallybook, token-meter, ondraulehla/mcpcost, KryptosAI/mcp-observatory, mcp-drill,
+Tool Definition Quality Score (TDQS). Visibilidade: depois de publicar, PR numa lista
+"awesome MCP" (seção Knowledge & Memory ou Developer Tools). Outros citados: cursor/plugins
+(pstack), termo-nuclear.
