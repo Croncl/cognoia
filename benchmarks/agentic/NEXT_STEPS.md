@@ -49,7 +49,20 @@ Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchma
 --resume benchmarks/agentic/runs/<stamp> --only <prefixo> --max-usd 1`. Se o limite do Pro acabar,
 o run para sem registrar e continua com o mesmo comando.
 
-## 2. Avaliar a análise effort-router + RAG-Anything (semana que vem, depois do item 1)
+## 2. Injeção pelo servidor MCP e publicação (depois do item 1)
+
+1. Levar o essencial dos hooks para o próprio servidor MCP, para valer em qualquer agente
+   (Antigravity, Codex, Cursor, clientes genéricos): regras no campo `instructions` do
+   servidor; handoff e memórias relevantes na primeira chamada de tool da sessão. Medir no
+   benchmark com os hooks desligados.
+2. Verificar na documentação oficial se o Antigravity (e Codex/Cursor) têm hooks hoje; se
+   tiverem, adaptador por agente para `cognoia hook <evento>`.
+3. Publicar o servidor MCP: primeiro instalável sem clone (PyPI ou `uvx --from git+...`),
+   depois listar no ModelScope como servidor local (stdio; não dá para hospedar: precisa do
+   repo e do índice locais). Conferir os requisitos atuais do ModelScope. Só com OK explícito
+   (publicação é pública).
+
+## 3. Avaliar a análise effort-router + RAG-Anything (semana que vem, depois do item 1)
 
 Arquivo local (não versionado): `cognoia-analise-effort-router-e-rag-anything.md` na raiz.
 Objetivo: avaliar o que implementar como complemento do Cognoia, em passos seguros, e medir
@@ -66,3 +79,23 @@ cada mudança com este benchmark. Pontos de partida (seção 0.2 do arquivo):
   de escolher.
 
 Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do benchmark antes/depois.
+
+## 4. Ideias de projetos parecidos (`IMP melhorias.md`, depois do item 3)
+
+Só ideias, sem copiar código (descrições não verificadas, licenças desconhecidas); registrar a
+origem como foi feito com o Ponytail. Ordem:
+
+1. Campo de alternativa rejeitada no `remember` (robrain, shadowgraph): o que foi descartado e
+   por quê, mostrado no recall. Barato e reforça onde o Cognoia já ganha (memória). Cuidar do
+   teto de caracteres das tools (ou usar o próprio `why`).
+2. Guard de existência de símbolo (runecho) no PreToolUse, só em modo aviso: edição que cita
+   função/constante que o grafo não conhece. Atenção a falso alarme (símbolo criado na mesma
+   edição, bibliotecas externas).
+3. Aviso no commit contra erro repetido (projectmem, memini): git hook consulta memórias de
+   bugfix ancoradas aos símbolos alterados.
+
+Depois, se sobrar tempo: rejeitar memória que cita código inexistente (Kage); índice
+compartilhado entre worktrees (muninn, só o conceito); impacto de diff e testes (osnova).
+Já existe no Cognoia: obsolescência por hash de assinatura/corpo, abstenção por
+`recall_min_score`, importância adiada (ADR-023). Pedir os links de pstack e termo-nuclear.
+Cada item: ADR, teste de regressão, benchmark antes/depois.
