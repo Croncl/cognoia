@@ -94,6 +94,12 @@ o run para sem registrar e continua com o mesmo comando.
 
 ## 2. Injeção pelo servidor MCP e publicação (depois do item 1)
 
+**2.1 feito (1b046e8, ADR-041):** `instructions` no `initialize` (479 chars) e `session_context`
+(handoff + regras globais) na 1ª resposta de tool, pulado se um hook SessionStart já rodou.
+Custo no Claude Code (run `20261212-104555`, só braço Cognoia, 10/10 corretas): callers
+112,3k → 112,9k, limites da API 77,8k → 78,0k (+0,3 a 0,5%, ~120–190 tokens por turno). O
+ganho (handoff sem hooks) só aparece em cliente sem hooks: medir quando houver braço Codex.
+
 1. Levar o essencial dos hooks para o próprio servidor MCP, para valer em qualquer agente
    (Antigravity, Codex, Cursor, clientes genéricos): regras no campo `instructions` do
    servidor; handoff e memórias relevantes na primeira chamada de tool da sessão. Medir no

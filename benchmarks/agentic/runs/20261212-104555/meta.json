@@ -1,0 +1,14 @@
+{
+  "model": null,
+  "reps": 5,
+  "arms": [
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "tasks": [
+    "rumen-callers",
+    "previdia-flow-limits"
+  ],
+  "started": "20261212-104555"
+}
