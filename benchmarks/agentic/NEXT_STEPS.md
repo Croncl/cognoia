@@ -76,6 +76,11 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
    Trocar o texto para só citar ToolSearch quando a tool não estiver na lista (item 4).
    (b) No modify o Cognoia nem usa o grafo (3 Bash); a diferença vem do prompt maior (skill +
    CLAUDE.md + hook). Isso é o alvo do item 4.
+   **(a) aplicado (e6cff60)** e medido (run `20261212-103009`, 10/10 corretas): limites da API
+   100k → **78k** (1 turno, só `Read`); callers 97k → 112k: o `ToolSearch` sumiu, mas as 5
+   sessões passaram a conferir com 1 grep (que achou também o import em `__init__.py`). Soma
+   das duas: 197k → 190k. Mantido: mandar carregar tool já carregada é desperdício certo; o
+   grep de conferência é escolha do modelo.
 4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.
 
 Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml
