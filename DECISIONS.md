@@ -379,6 +379,15 @@
 - **Custo fixo:** schemas 4564 → 4617 caracteres (teto 4809 → 4617); SKILL.md compensado com texto mais curto (teto 5155 → 5149).
 - **Verificação:** `tests/test_memory_protocol.py::test_rejected_is_optional_and_survives_short_summaries`, `::test_recall_shows_rejected_alternative`.
 
+### ADR-043 — Linguagens além de Python/JS: C#, C/C++, Kotlin, Swift, Ruby, PHP, Scala, Lua, Bash, Rust e Go
+- **Problema (medido 2026-12-12 com um arquivo por linguagem):** só 9 linguagens tinham especificação; as outras caíam num padrão genérico. Resultado: C# sem nenhum símbolo (o `tree-sitter-language-pack` 0.9.0 não carrega `c_sharp`), C/C++ sem funções (o nome fica dentro de `declarator`), Ruby sem nada, Kotlin só a classe, PHP e Swift sem nenhuma chamada. Rust criava uma classe duplicada por bloco `impl` (`Store@4`, `Store@9`), e Go deixava métodos soltos, fora do tipo. E uma chamada `parse()` em Ruby era ligada a `parse` em C, Go e Lua pelo palpite por nome no repositório inteiro.
+- **Decisão 1 — gramáticas:** núcleo `tree-sitter` sobe de `<0.25` para `>=0.25,<0.26` (aceita ABI 13–15); o pack continua em 0.9.0, com as 25 gramáticas embutidas (offline, ADR-002 mantido). C# vem do wheel oficial `tree-sitter-c-sharp` (ABI 15) por `load_parser`.
+- **Decisão 2 — especificações:** tabelas próprias para C#, Kotlin, Swift, Scala, Ruby, PHP, Lua e Bash. Nome por `declarator` (C/C++) e por `simple_identifier`/`constant`; nomes qualificados (`Repo::norm`, `M.load`) ficam só com a última parte. Chamadas pelos campos `function`/`name`/`method`, receptor por `object`/`receiver`/`scope`, ou pelo primeiro filho (Kotlin/Swift); `$this`, `static` e `parent` contam como o próprio objeto; `obj:metodo()` do Lua vira `obj.metodo`. `struct x *p` sem corpo é uso do tipo, não definição.
+- **Decisão 3 — Rust e Go:** `impl Tipo` e `impl Trait for Tipo` não criam nó; só colocam os métodos sob `Tipo`. Em Go, `func (r *Repo) Load()` vira `Repo.Load` (método).
+- **Decisão 4 — famílias de linguagem:** o palpite por nome no repositório inteiro (sempre `INFERRED`) só liga arquivos da mesma família: Python + notebooks, JS/TS, C/C++, JVM (Java/Kotlin/Scala), shell; as outras, só a própria extensão. Referências de documentação (`DOCUMENTS`) continuam valendo para qualquer linguagem. Swift e Ruby entram na lista de `this` implícito (chamada sem receptor alcança método do mesmo arquivo).
+- **Limites conhecidos:** chamadas em objeto de tipo desconhecido continuam sem ligação fora do arquivo/imports (regra antiga, evita falso positivo); `require` do Ruby e `use` do Lua não viram `IMPORTS`; Dart, Elixir, Haskell, Zig, Julia e R continuam no padrão genérico.
+- **Verificação:** `tests/test_languages.py` (12 linguagens: símbolos, chamadas e nenhuma ligação entre famílias).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

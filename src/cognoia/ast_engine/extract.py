@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tree_sitter import Node
+from tree_sitter import Language, Node, Parser
 from tree_sitter_language_pack import get_parser
 
 from cognoia.ast_engine.detect import DiscoveredFile
@@ -18,6 +18,16 @@ from cognoia.storage.db import CodeEdgeInput, CodeNodeInput
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_parser(language: str) -> Parser:
+    """Tree-sitter parser for `language`. The offline language pack (ADR-002) ships no
+    usable C# grammar, so C# comes from the official `tree-sitter-c-sharp` wheel."""
+    if language == "c_sharp":
+        import tree_sitter_c_sharp
+
+        return Parser(Language(tree_sitter_c_sharp.language()))
+    return get_parser(language)  # type: ignore[arg-type]
 
 
 def _normalize_ws(text: str) -> str:
@@ -103,7 +113,9 @@ LANGUAGE_SPECS: dict[str, LanguageSpec] = {
         body_types=("block",),
     ),
     "rust": LanguageSpec(
-        class_types=("struct_item", "impl_item"),
+        # `impl Store` / `impl Load for Store` are not definitions: they only put their
+        # methods under `Store` (see _walk); counting them duplicated the struct node.
+        class_types=("struct_item",),
         function_types=("function_item",),
         interface_types=("trait_item",),
         enum_types=("enum_item",),
@@ -136,6 +148,71 @@ LANGUAGE_SPECS: dict[str, LanguageSpec] = {
         call_types=("call_expression",),
         body_types=("compound_statement",),
     ),
+    "c_sharp": LanguageSpec(
+        class_types=("class_declaration", "struct_declaration", "record_declaration"),
+        function_types=("method_declaration", "constructor_declaration", "local_function_statement"),
+        interface_types=("interface_declaration",),
+        enum_types=("enum_declaration",),
+        import_types=("using_directive",),
+        call_types=("invocation_expression",),
+        body_types=("block",),
+    ),
+    "kotlin": LanguageSpec(
+        class_types=("class_declaration", "object_declaration"),
+        function_types=("function_declaration",),
+        import_types=("import_header",),
+        call_types=("call_expression",),
+        body_types=("function_body", "class_body"),
+    ),
+    "swift": LanguageSpec(
+        class_types=("class_declaration",),
+        function_types=("function_declaration",),
+        interface_types=("protocol_declaration",),
+        import_types=("import_declaration",),
+        call_types=("call_expression",),
+        body_types=("function_body", "class_body"),
+    ),
+    "scala": LanguageSpec(
+        class_types=("class_definition", "object_definition"),
+        function_types=("function_definition",),
+        interface_types=("trait_definition",),
+        enum_types=("enum_definition",),
+        import_types=("import_declaration",),
+        call_types=("call_expression",),
+        body_types=("template_body", "block"),
+    ),
+    "ruby": LanguageSpec(
+        class_types=("class", "module"),
+        function_types=("method", "singleton_method"),
+        call_types=("call",),
+        body_types=("body_statement",),
+    ),
+    "php": LanguageSpec(
+        class_types=("class_declaration",),
+        function_types=("function_definition", "method_declaration"),
+        interface_types=("interface_declaration", "trait_declaration"),
+        enum_types=("enum_declaration",),
+        import_types=("namespace_use_declaration",),
+        call_types=(
+            "function_call_expression",
+            "member_call_expression",
+            "nullsafe_member_call_expression",
+            "scoped_call_expression",
+        ),
+        body_types=("compound_statement", "declaration_list"),
+    ),
+    "lua": LanguageSpec(
+        class_types=(),
+        function_types=("function_declaration",),
+        call_types=("function_call",),
+        body_types=("block",),
+    ),
+    "bash": LanguageSpec(
+        class_types=(),
+        function_types=("function_definition",),
+        call_types=("command",),
+        body_types=("compound_statement",),
+    ),
 }
 
 DEFAULT_SPEC = LanguageSpec(
@@ -158,18 +235,42 @@ def _node_text(node: Node, source_bytes: bytes) -> str:
     return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
+_DECLARATOR_NAMES = ("identifier", "field_identifier", "qualified_identifier", "destructor_name", "operator_name")
+_NAME_CHILDREN = ("identifier", "type_identifier", "property_identifier", "simple_identifier", "constant")
+
+
+def _leaf_name(text: str) -> str:
+    """`Foo::bar` (C++), `M.foo` / `M:foo` (Lua) -> the defined name itself."""
+    return re.split(r"::|[.:]", text.strip())[-1].strip()
+
+
 def _extract_name(node: Node, source_bytes: bytes) -> str | None:
     name_node = node.child_by_field_name("name")
     if name_node is not None:
-        return _node_text(name_node, source_bytes).strip()
+        return _leaf_name(_node_text(name_node, source_bytes)) or None
     if node.type == "impl_item":
         type_node = node.child_by_field_name("type")
         if type_node is not None:
             return _node_text(type_node, source_bytes).strip()
+    # C/C++: `int *Foo::bar(int)` keeps the name inside nested declarators
+    decl = node.child_by_field_name("declarator")
+    while decl is not None and decl.type not in _DECLARATOR_NAMES:
+        decl = decl.child_by_field_name("declarator")
+    if decl is not None:
+        return _leaf_name(_node_text(decl, source_bytes)) or None
     for child in node.children:
-        if child.type in ("identifier", "type_identifier", "property_identifier"):
+        if child.type in _NAME_CHILDREN:
             return _node_text(child, source_bytes).strip()
     return None
+
+
+def _go_receiver_type(node: Node, source_bytes: bytes) -> str | None:
+    """Type name of a Go method receiver: `(r *Repo[T])` -> `Repo`. None elsewhere."""
+    receiver = node.child_by_field_name("receiver")
+    if receiver is None:
+        return None
+    m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\)\s*$", _node_text(receiver, source_bytes))
+    return m.group(1) if m else None
 
 
 def _extract_signature_text(node: Node, source_bytes: bytes, spec: LanguageSpec) -> str:
@@ -202,7 +303,7 @@ def _extract_signature_text(node: Node, source_bytes: bytes, spec: LanguageSpec)
     return _normalize_ws(prefix + first_line)
 
 
-_SELF_RECEIVERS = {"self", "this", "cls", "super()", "super", "Self"}
+_SELF_RECEIVERS = {"self", "this", "cls", "super()", "super", "Self", "$this", "static", "parent"}
 
 
 def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[tuple[str, str, str]]:
@@ -213,14 +314,28 @@ def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[
     while stack:
         cur = stack.pop()
         if cur.type in spec.call_types:
-            func_node = cur.child_by_field_name("function") or cur.child_by_field_name("name")
+            func_node = (
+                cur.child_by_field_name("function")
+                or cur.child_by_field_name("name")
+                or cur.child_by_field_name("method")  # Ruby
+            )
+            if func_node is None and cur.named_child_count:
+                # Kotlin/Swift: `callee(args)` has no field; the callee is the first child
+                first = cur.named_children[0]
+                if first.type in ("simple_identifier", "navigation_expression", "identifier"):
+                    func_node = first
             if func_node is not None:
                 raw = _node_text(func_node, source_bytes).strip()
-                # Java keeps the receiver in a separate `object` field
-                obj_node = cur.child_by_field_name("object")
+                # Java/PHP `object`, Ruby `receiver`, PHP `Foo::bar()` `scope`: separate field
+                obj_node = (
+                    cur.child_by_field_name("object")
+                    or cur.child_by_field_name("receiver")
+                    or cur.child_by_field_name("scope")
+                )
                 if obj_node is not None:
                     raw = f"{_node_text(obj_node, source_bytes).strip()}.{raw}"
                 raw = raw.replace("?.", ".").replace("->", ".")
+                raw = re.sub(r"(?<!:):(?!:)", ".", raw)  # Lua `obj:method()`
                 head, _, leaf = raw.rpartition(".")
                 path_qualified = "::" in leaf
                 leaf = leaf.split("::")[-1]
@@ -318,8 +433,8 @@ def extract_code_source(
         )
 
     try:
-        parser = get_parser(language)  # type: ignore[arg-type]
-    except (LookupError, ValueError, RuntimeError):
+        parser = load_parser(language)
+    except (LookupError, ValueError, RuntimeError, ImportError):
         return extraction
 
     tree = parser.parse(source_bytes)
@@ -341,6 +456,12 @@ def extract_code_source(
     seen_ids: set[str] = {file_node_id}
 
     def _walk(node: Node, class_stack: list[str]) -> None:
+        if node.type == "impl_item":
+            owner = _extract_name(node, source_bytes)
+            owner = re.sub(r"<.*", "", owner or "").strip()
+            for child in node.children:
+                _walk(child, [*class_stack, owner] if owner else class_stack)
+            return
         symbol_kind: str | None = None
         if node.type in spec.class_types:
             symbol_kind = "class"
@@ -350,11 +471,21 @@ def extract_code_source(
             symbol_kind = "enum"
         elif node.type in spec.function_types:
             symbol_kind = "method" if class_stack else "function"
+        if (
+            symbol_kind in ("class", "enum")
+            and node.type.endswith("_specifier")
+            and node.child_by_field_name("body") is None
+        ):
+            symbol_kind = None  # C/C++ `struct node *next`: a use of the type, not its definition
 
         if symbol_kind is not None:
             name = _extract_name(node, source_bytes)
+            owner = _go_receiver_type(node, source_bytes) if node.type == "method_declaration" else None
+            if owner and not class_stack:
+                symbol_kind = "method"  # Go `func (r *Repo) Load()` belongs to Repo
             if name:
-                qual_name = ".".join([*class_stack, name]) if class_stack else name
+                scope = [*class_stack, owner] if owner and not class_stack else class_stack
+                qual_name = ".".join([*scope, name]) if scope else name
                 if id_prefix:
                     qual_name = f"{id_prefix}.{qual_name}"
                 node_id = f"{branch}:{rel_path}::{qual_name}"

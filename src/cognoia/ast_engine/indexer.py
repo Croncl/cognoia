@@ -106,7 +106,9 @@ def _resolve_relative_import(src_file: str, target_name: str) -> str | None:
     return None
 
 
-_IMPLICIT_THIS_EXTS = (".java", ".kt", ".cs", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".scala")
+_IMPLICIT_THIS_EXTS = (
+    ".java", ".kt", ".kts", ".cs", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".scala", ".swift", ".rb",
+)
 
 
 # Method names that builtin types already have (dict/list/str/file/Path in Python, Array/
@@ -137,6 +139,22 @@ def _imported_module_named(receiver: str, imported_files: set[str]) -> str | Non
         if stem == name:
             return path
     return None
+
+
+# Files whose symbols can call each other. A repo-wide guess by bare name must not cross
+# families: `parse()` in Ruby is not the `parse` defined in a C or Go file.
+_FAMILY_BY_EXT = {
+    **dict.fromkeys((".py", ".pyi", ".ipynb"), "python"),
+    **dict.fromkeys((".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"), "js"),
+    **dict.fromkeys((".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"), "c"),
+    **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
+    **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
+}
+
+
+def _language_family(path: str) -> str:
+    ext = Path(path).suffix.lower()
+    return _FAMILY_BY_EXT.get(ext, ext)
 
 
 def _bare_call_reachable(
@@ -285,9 +303,11 @@ def _resolve_raw_edges(
             # Repo-wide match by bare name: only a guess (`path.mkdir()` is not the one
             # `mkdir` helper some test defines), so it is never EXTRACTED, never lands in a
             # test file that was not imported, and is dropped for common names.
+            src_family = _language_family(src_file) if ref.edge_type != "DOCUMENTS" else ""
             repo_hits = reachable([
                 nid for nid in by_name.get(ref.target_name, [])
                 if not is_test_path(file_path_by_node_id.get(nid, ""))
+                and (not src_family or _language_family(file_path_by_node_id.get(nid, "")) == src_family)
             ])
             if ref.edge_type in ("CALLS", "DOCUMENTS") and len(repo_hits) > 3:
                 continue
