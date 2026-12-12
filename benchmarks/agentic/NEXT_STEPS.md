@@ -81,7 +81,12 @@ de setup gravou a decisão (provavelmente um arquivo de decisões do próprio re
    sessões passaram a conferir com 1 grep (que achou também o import em `__init__.py`). Soma
    das duas: 197k → 190k. Mantido: mandar carregar tool já carregada é desperdício certo; o
    grep de conferência é escolha do modelo.
-4. Só depois dos números: enxugar SKILL.md (teto atual 5155 chars) e reavaliar.
+4. ~~Enxugar SKILL.md~~ (avaliado 2026-12-12, **não fazer**): nenhuma sessão do benchmark
+   invocou a skill; no Claude Code só a descrição dela fica no prompt, o corpo carrega sob
+   demanda. Tokens por turno: sem Cognoia ~36,1k, com Cognoia ~37,7k (+1,6k, ~4%: bloco do
+   CLAUDE.md, SessionStart, schemas das 2 tools, descrição da skill). O que pesa é o número
+   de turnos (~37k cada): no modify Rumen os dois braços variam de 2 a 4 Bash, e a diferença
+   de 136k vs 159k é essa variação, não o prompt. Cortar o corpo da skill não muda o custo.
 
 Como rodar em partes (Pro): `uv run python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml
 --resume benchmarks/agentic/runs/<stamp> --only <prefixo> --max-usd 1`. Se o limite do Pro acabar,
