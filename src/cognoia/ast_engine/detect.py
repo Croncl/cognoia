@@ -131,7 +131,8 @@ def discover_single_file(
         return None
 
     size = abs_path.stat().st_size
-    if size > active_cfg.max_file_bytes and not (
+    limit = active_cfg.max_doc_bytes if classified[0] == "doc" else active_cfg.max_file_bytes
+    if size > limit and not (
         classified[0] == "notebook" and _notebook_source_fits(abs_path, size, active_cfg.max_file_bytes)
     ):
         return None

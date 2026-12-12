@@ -15,21 +15,21 @@ SAMPLES: dict[str, tuple[str, str, set[str]]] = {
     # file: (language, source, expected symbols)
     "P.cs": (
         "c_sharp",
-        "namespace App { public interface IRepo { int Find(int id); }\n"
+        ("namespace App { public interface IRepo { int Find(int id); }\n"
         "public class P { IRepo repo; public int Load(int id){ return Parse(id) + repo.Find(id); }\n"
-        "static int Parse(int i){ return i; } } }\n",
+        "static int Parse(int i){ return i; } } }\n"),
         {"IRepo", "IRepo.Find", "P", "P.Load", "P.Parse"},
     ),
     "c.c": (
         "c",
-        "struct node { struct node *next; };\nstatic int parse(int i){ return i; }\n"
-        "int load(struct node *n, int id){ return parse(id); }\n",
+        ("struct node { struct node *next; };\nstatic int parse(int i){ return i; }\n"
+        "int load(struct node *n, int id){ return parse(id); }\n"),
         {"node", "parse", "load"},
     ),
     "x.cpp": (
         "cpp",
-        "class Repo { public: int find(int id) { return norm(id); } int norm(int i); };\n"
-        "int Repo::norm(int i) { return i; }\n",
+        ("class Repo { public: int find(int id) { return norm(id); } int norm(int i); };\n"
+        "int Repo::norm(int i) { return i; }\n"),
         {"Repo", "Repo.find", "norm"},
     ),
     "k.kt": (
@@ -55,16 +55,16 @@ SAMPLES: dict[str, tuple[str, str, set[str]]] = {
     ),
     "lib.rs": (
         "rust",
-        "pub struct Store;\npub trait Load { fn load(&self) -> u32; }\n"
+        ("pub struct Store;\npub trait Load { fn load(&self) -> u32; }\n"
         "impl Store { pub fn new() -> Self { Store } pub fn get(&self) -> u32 { decode(1) } }\n"
         "impl Load for Store { fn load(&self) -> u32 { self.get() } }\n"
-        "fn decode(k: u32) -> u32 { k }\npub fn entry() -> u32 { Store::new().get() }\n",
+        "fn decode(k: u32) -> u32 { k }\npub fn entry() -> u32 { Store::new().get() }\n"),
         {"Store", "Load", "Store.new", "Store.get", "Store.load", "decode", "entry"},
     ),
     "m.go": (
         "go",
-        "package main\ntype Repo struct{}\nfunc (r *Repo) Load(id int) int { return parse(id) }\n"
-        "func parse(i int) int { return i }\n",
+        ("package main\ntype Repo struct{}\nfunc (r *Repo) Load(id int) int { return parse(id) }\n"
+        "func parse(i int) int { return i }\n"),
         {"Repo", "Repo.Load", "parse"},
     ),
     "l.lua": ("lua", "local M = {}\nfunction M.load(id) return M.fetch(id) end\nfunction M.fetch(i) return i end\n", {"load", "fetch"}),

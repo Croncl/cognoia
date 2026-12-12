@@ -103,6 +103,11 @@ ganho (handoff sem hooks) só aparece em cliente sem hooks: medir quando houver 
 máquina, então a configuração não pode ser testada. Com o 2.1 eles já recebem regras e handoff
 pelo MCP; os hooks somariam só o recall por mensagem e o aviso antes do grep. Fazer quando um
 deles estiver instalado, começando pelo Codex (mesmo formato do Claude Code).
+**Qwen Code: feito (ADR-045).** Instalado aqui (0.28.4): skill, MCP e os três hooks em
+`.qwen/settings.json`; servidor conferido com `qwen mcp list` (*Connected*). Falta uma sessão
+interativa real para aprovar os hooks e ver o recall/guard no Qwen. Codex ganhou o MCP em
+`.codex/config.toml` (sem teste ao vivo). O guard passou a reconhecer os nomes de tool do
+Gemini/Qwen (antes nunca disparava no Gemini).
 
 1. Levar o essencial dos hooks para o próprio servidor MCP, para valer em qualquer agente
    (Antigravity, Codex, Cursor, clientes genéricos): regras no campo `instructions` do
@@ -150,6 +155,11 @@ cada mudança com este benchmark. Pontos de partida (seção 0.2 do arquivo):
   de escolher.
 
 Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do benchmark antes/depois.
+
+**Parte de documentos já feita (ADR-044, 2026-12-12):** PDF/Markdown/texto em chunks de ~600
+tokens, `inspect_context` devolvendo o texto, `cognoia digest`. OCR e análise multimodal (o
+núcleo do RAG-Anything) ficaram fora, como ferramenta externa opcional. Falta medir no
+benchmark uma tarefa que dependa de um manual em PDF.
 
 ## 4. Ideias de projetos parecidos (depois do item 3)
 

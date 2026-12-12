@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import tomllib
 from pathlib import Path
 from typing import Any
 
-SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity")
+import tomli_w
+
+SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity", "qwen")
+# Claude Code names and the Gemini CLI / Qwen Code names of the same tools (see claude_hooks).
+GUARD_MATCHER = "Bash|Grep|Glob|Read|run_shell_command|grep_search|search_file_content|glob|read_file"
 HOOK_COMMAND_PREFIX = "cognoia hook "
 AGENTS_MD_START = "<!-- COGNOIA START -->"
 AGENTS_MD_END = "<!-- COGNOIA END -->"
@@ -234,6 +239,8 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         skill_path.write_text(skill_text, encoding="utf-8")
         written.append(skill_path)
         written.append(_upsert_agents_md(root / "AGENTS.md"))
+        # Project-scoped config, read by Codex once the project is trusted.
+        written.append(_set_codex_mcp(root / ".codex" / "config.toml", mcp_entry))
 
     elif norm == "cursor":
         rule_path = root / ".cursor" / "rules" / "cognoia.mdc"
@@ -269,7 +276,7 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
                 hooks,
                 "BeforeTool",
                 {
-                    "matcher": "Bash|Grep|Glob|Read",
+                    "matcher": GUARD_MATCHER,
                     "hooks": [{"type": "command", "command": f"cognoia hook pre-tool-use --path {root}"}],
                 },
             )
@@ -291,7 +298,70 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         )
         _unregister_antigravity_mcp(root)
 
+    elif norm == "qwen":
+        # Qwen Code (0.28) reads QWEN.md and AGENTS.md, skills in .qwen/skills/ and MCP servers
+        # and Claude-style hooks in .qwen/settings.json; project hooks run only after the user
+        # approves them once in an interactive session.
+        skill_path = root / ".qwen" / "skills" / "cognoia" / "SKILL.md"
+        skill_path.parent.mkdir(parents=True, exist_ok=True)
+        skill_path.write_text(skill_text, encoding="utf-8")
+        written.append(skill_path)
+        written.append(_upsert_agents_md(root / "AGENTS.md"))
+
+        def _update_qwen(data: dict[str, Any]) -> None:
+            data.setdefault("mcpServers", {})["cognoia"] = mcp_entry
+            hooks = data.setdefault("hooks", {})
+            for event, sub in (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt-submit")):
+                _set_cognoia_hook(
+                    hooks, event, {"hooks": [{"type": "command", "command": f"cognoia hook {sub} --path {root}"}]}
+                )
+            _set_cognoia_hook(
+                hooks,
+                "PreToolUse",
+                {
+                    "matcher": GUARD_MATCHER,
+                    "hooks": [{"type": "command", "command": f"cognoia hook pre-tool-use --path {root}"}],
+                },
+            )
+
+        written.append(_merge_json_file(root / ".qwen" / "settings.json", _update_qwen))
+
     return written
+
+
+def _read_toml(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return {}
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def _set_codex_mcp(path: Path, entry: dict[str, Any]) -> Path:
+    """`[mcp_servers.cognoia]` in Codex's TOML config, keeping the rest of the file."""
+    data = _read_toml(path)
+    if data is None:  # unparsable: never overwrite the user's file
+        return path
+    data.setdefault("mcp_servers", {})["cognoia"] = dict(entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(data), encoding="utf-8")
+    return path
+
+
+def _drop_codex_mcp(path: Path) -> bool:
+    data = _read_toml(path)
+    servers = (data or {}).get("mcp_servers")
+    if not isinstance(servers, dict) or "cognoia" not in servers:
+        return False
+    del servers["cognoia"]
+    if not servers:
+        del data["mcp_servers"]  # type: ignore[index]
+    if data:
+        path.write_text(tomli_w.dumps(data), encoding="utf-8")
+    else:
+        path.unlink()
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -303,10 +373,17 @@ _SKILL_PATHS = (
     (".agents", "skills", "cognoia"),
     (".gemini", "skills", "cognoia"),
     (".agent", "skills", "cognoia"),
+    (".qwen", "skills", "cognoia"),
     (".cursor", "rules", "cognoia.mdc"),
 )
-_MCP_FILES = (".mcp.json", ".cursor/mcp.json", ".gemini/settings.json", ".agents/mcp_config.json")
-_HOOK_FILES = (".claude/settings.json", ".gemini/settings.json")
+_MCP_FILES = (
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".gemini/settings.json",
+    ".agents/mcp_config.json",
+    ".qwen/settings.json",
+)
+_HOOK_FILES = (".claude/settings.json", ".gemini/settings.json", ".qwen/settings.json")
 
 
 def _prune_empty_dirs(path: Path, stop: Path) -> None:
@@ -405,6 +482,11 @@ def remove_agent_config(repo_root: Path) -> list[str]:
     for rel in _MCP_FILES:
         if _edit_json_file(root / rel, _drop_mcp_server):
             done.append(f"removed MCP server from {rel}")
+    codex = root / ".codex" / "config.toml"
+    if _drop_codex_mcp(codex):
+        done.append("removed MCP server from .codex/config.toml")
+        if not codex.exists():
+            _prune_empty_dirs(codex.parent, root)
     if _unregister_antigravity_mcp(root):
         done.append(f"removed MCP server from {legacy_antigravity_mcp_config()}")
     for rel in _HOOK_FILES:

@@ -22,13 +22,18 @@ AGENT_MARKERS = {
     "codex": ".agents/skills/cognoia/SKILL.md",
     "cursor": ".cursor/rules/cognoia.mdc",
     "gemini": ".gemini/skills/cognoia/SKILL.md",
-    "antigravity": ".agent/skills/cognoia/SKILL.md",
+    # Codex writes the same skill path; only Antigravity writes this file.
+    "antigravity": ".agents/mcp_config.json",
+    "qwen": ".qwen/skills/cognoia/SKILL.md",
 }
 # Files written with this machine's absolute path: they must not be committed.
 LOCAL_AGENT_FILES = {
     "claudecode": (".mcp.json", ".claude/settings.json"),
+    "codex": (".codex/config.toml",),
     "cursor": (".cursor/mcp.json",),
     "gemini": (".gemini/settings.json",),
+    "antigravity": (".agents/mcp_config.json",),
+    "qwen": (".qwen/settings.json",),
 }
 
 

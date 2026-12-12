@@ -698,10 +698,11 @@ def extract_file(branch: str, item: DiscoveredFile) -> FileExtraction:
 
         return extract_sql_schema(branch=branch, rel_path=item.rel_path, source_text=text)
 
-    if item.kind == "doc" and item.abs_path.suffix.lower() in {".md", ".markdown"}:
+    if item.kind == "doc":
         from cognoia.ast_engine.sql_docs import extract_markdown_doc
 
-        return extract_markdown_doc(branch=branch, rel_path=item.rel_path, source_text=text)
+        plain = item.abs_path.suffix.lower() not in {".md", ".markdown"}
+        return extract_markdown_doc(branch=branch, rel_path=item.rel_path, source_text=text, plain=plain)
 
     if item.kind == "code" and item.language:
         return extract_code_source(

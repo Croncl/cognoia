@@ -149,6 +149,11 @@ def _lines(start: int | None, end: int | None) -> str | None:
     return f"{start}-{end}" if end is not None and end != start else str(start)
 
 
+def _span_key(node_id: str) -> str:
+    """A PDF node's line numbers are page numbers (ADR-044)."""
+    return "pages" if node_id.split("::", 1)[0].lower().endswith(".pdf") else "lines"
+
+
 def _one_line(text: str | None, limit: int = SUMMARY_CHARS) -> str:
     flat = " ".join((text or "").split())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
@@ -165,7 +170,7 @@ def _compact_code(entry: dict[str, Any], branch: str) -> dict[str, Any]:
     sid = _short_id(entry["id"], branch)
     out: dict[str, Any] = {"id": sid}
     if (lines := _lines(entry.get("start_line"), entry.get("end_line"))) is not None:
-        out["lines"] = lines
+        out[_span_key(sid)] = lines
     name = sid.rsplit("::", 1)[-1]
     title = entry.get("title") or ""
     if title and name not in ("<file>",) and title != name and not name.endswith(f".{title}"):
@@ -353,7 +358,7 @@ class CognoiaToolService:
                 "id": _short_id(primary_id, branch),
                 "kind": primary["kind"],
                 **({"sig": _one_line(primary["signature"], SIGNATURE_CHARS)} if primary.get("signature") else {}),
-                **({"lines": ln} if (ln := _lines(primary["start_line"], primary["end_line"])) else {}),
+                **({_span_key(primary_id): ln} if (ln := _lines(primary["start_line"], primary["end_line"])) else {}),
                 **({"stale": True} if primary.get("file_path") in stale else {}),
             }
             also = [
@@ -377,6 +382,11 @@ class CognoiaToolService:
                 return out
 
             budget = _budget(token_budget, self.cfg.token_budget_tool)
+            # A document chunk answers with its own text: the agent gets the relevant part of
+            # a manual or PDF here, without reading the file (PDF pages cannot be read by line).
+            doc_text = ""
+            if primary["kind"] == "doc_section":
+                doc_text = db.node_content(primary_id).split("\n", 1)[-1].strip()
 
             def _build(n_nbrs: int, body_chars: int | None) -> dict[str, Any]:
                 grouped: dict[str, list[str]] = {}
@@ -388,6 +398,8 @@ class CognoiaToolService:
                         if len(m["body"]) > body_chars:
                             m["body"] = m["body"][:body_chars].rstrip() + "… (cut by token_budget)"
                 res: dict[str, Any] = {"found": True, "branch": branch, "target": head}
+                if doc_text:
+                    res["text"] = doc_text
                 if also:
                     res["also"] = also
                 res["centrality"] = {"in": central["in_degree"], "out": central["out_degree"], "bw": central["betweenness"]}
@@ -408,6 +420,10 @@ class CognoiaToolService:
                 n_nbrs -= 1
                 result = _build(n_nbrs, None)
             if _tokens(result) > budget:
+                result = _build(0, 300)
+            if doc_text and (over := _tokens(result) - budget) > 0:
+                keep = max(200, len(doc_text) - over * 4)
+                doc_text = doc_text[:keep].rstrip() + "… (cut by token_budget)"
                 result = _build(0, 300)
             if primary.get("file_path") in stale or any(nb.get("file_path") in stale for nb in neighbors[:15]):
                 result["note"] = STALE_NOTE

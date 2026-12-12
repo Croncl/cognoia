@@ -467,12 +467,24 @@ def looks_like_code_exploration(command: str) -> bool:
     return False
 
 
+# Gemini CLI and Qwen Code send their own tool names to the same hook; without this map the
+# guard only ever fired in Claude Code.
+_TOOL_ALIASES = {
+    "run_shell_command": "Bash",
+    "grep_search": "Grep",
+    "search_file_content": "Grep",
+    "glob": "Glob",
+    "read_file": "Read",
+}
+
+
 def handle_pre_tool_use(
     repo_root: Path,
     tool_name: str,
     tool_input: dict[str, Any],
 ) -> dict[str, Any]:
     """Hook-guard steering broad exploratory searches toward `query_brain` / `inspect_context`."""
+    tool_name = _TOOL_ALIASES.get(tool_name, tool_name)
     root = repo_root.resolve()
     state = _load_session_state(root)
     graph_queried = bool(state.get("graph_queried", False))
@@ -511,7 +523,9 @@ def handle_pre_tool_use(
         if has_line_bounds:
             return {"decision": "allow"}
 
-        file_path = str(tool_input.get("file_path") or tool_input.get("path") or "")
+        file_path = str(
+            tool_input.get("file_path") or tool_input.get("absolute_path") or tool_input.get("path") or ""
+        )
         counts: dict[str, int] = dict(state.get("read_counts", {}))
         prev_reads = counts.get(file_path, 0)
         counts[file_path] = prev_reads + 1

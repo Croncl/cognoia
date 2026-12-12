@@ -7,6 +7,7 @@
 Cognoia combines, in a single local-first tool, two approaches that cut token waste and rework in AI agents:
 
 - **Structural map**: deterministic local parsing with Tree-sitter (~40 languages, including `.ipynb`), linking functions, classes, imports, SQL schemas and documentation into a queryable graph. Zero LLM tokens spent on code.
+- **Documents on demand**: Markdown, text, RST and PDF become ~600-token chunks linked to the code they mention; the agent fetches only the chunk that matters instead of reading the whole manual (`cognoia digest`).
 - **Versioned persistent memory**: a local record of architectural decisions, bug fixes, pitfalls and business rules, with temporal versioning (`supersedes_id`), topic grouping (`topic_key`), confidence filtering and automatic staleness detection anchored in Git (`stale` vs `needs_review`).
 
 ---
@@ -86,7 +87,7 @@ Status
 
 In light mode, the Status looks at the project and **does or does not recommend** vector search: it recommends it from 500 symbols up, with a lot of documentation or notebooks, or with non-English names (semantic search links other languages to English); otherwise it says light mode is enough.
 
-Options: `--agent codex|cursor|gemini|antigravity` (another agent) or `--agent none` (no agent), and `--no-git-hooks`.
+Options: `--agent codex|cursor|gemini|antigravity|qwen` (another agent) or `--agent none` (no agent), and `--no-git-hooks`.
 
 **To update, run `cognoia init` again.** In a project that is already enabled it keeps `config.toml` and the memories, changes only the options you pass, updates the index, and refreshes the skill, the hooks of the agents already configured, and the git hooks. If a new Cognoia version changed how indexing works, the index is rebuilt automatically, including by `cognoia index` and by the git hooks.
 
@@ -166,19 +167,25 @@ Then run `cognoia index --full`. The first time, the `BAAI/bge-m3` model (~2.3 G
 
 ### Other agents
 
-`cognoia setup <agent>` accepts `claudecode`, `codex`, `cursor`, `gemini` and `antigravity`. What each one gets:
+`cognoia setup <agent>` accepts `claudecode`, `codex`, `cursor`, `gemini`, `antigravity` and `qwen`. What each one gets:
 
-| Feature | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
-|---|---|---|---|---|---|
-| Skill / Memory Protocol rules | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
-| MCP server (7 tools) registered | ✓ `.mcp.json` | configure by hand | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` |
-| Session-start hook (status + handoff) | ✓ | — | — | ✓ | — |
-| Automatic recall on each prompt | ✓ | — | — | — | — |
-| Guard before Grep/Read | ✓ | — | — | ✓ | — |
-| Instruction block in `AGENTS.md` | — | ✓ | — | — | ✓ |
-| Reindexing through git hooks | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Feature | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code |
+|---|---|---|---|---|---|---|
+| Skill / Memory Protocol rules | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill |
+| MCP server (7 tools) registered | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
+| Session-start hook (status + handoff) | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ |
+| Automatic recall on each prompt | ✓ | — | — | — | — | ✓ |
+| Guard before Grep/Read | ✓ | — | — | ✓ | — | ✓ |
+| Instruction block in `AGENTS.md` | — | ✓ | — | — | ✓ | ✓ |
+| Reindexing through git hooks | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-Where it says "configure by hand", register an MCP server in the agent with the command `cognoia mcp --path /path/to/project`.
+¹ Without hooks, the MCP server itself sends the rules at `initialize` and the last handoff on the first tool call (ADR-041).
+
+Any other agent with MCP support works too: register a server with the command `cognoia mcp --path /path/to/project`.
+
+**Codex:** the project's `.codex/config.toml` only applies once the project is trusted in Codex; if the tools do not show up, register globally with `codex mcp add cognoia -- cognoia mcp --path /path/to/project`.
+
+**Qwen Code** (tested with 0.28.4): approve the server once with `qwen mcp approve cognoia` (then `qwen mcp list` shows *Connected*) and approve the hooks in the first interactive session, when Qwen asks. Without that approval Qwen does not run project hooks.
 
 In Antigravity, everything lives in the project's `.agents/` folder (skill in `.agents/skills/cognoia/` and server in `.agents/mcp_config.json`), which it reads for that workspace. Open the project folder as the workspace; if the tools do not show up, restart Antigravity or register the server globally with `agy mcp add cognoia -- cognoia mcp --path /path/to/project`. Setup also removes old entries that earlier Cognoia versions wrote to `~/.gemini/antigravity/mcp_config.json`.
 
@@ -214,7 +221,7 @@ cognoia uninstall
 The command shows what it will remove, asks for confirmation and then:
 
 1. **Saves the memories** to `cognoia-memories-backup.jsonl` at the project root.
-2. Removes Cognoia's skill, MCP server and hooks **from every agent** (Claude Code, Codex, Cursor, Gemini, Antigravity), keeping your own settings in those files.
+2. Removes Cognoia's skill, MCP server and hooks **from every agent** (Claude Code, Codex, Cursor, Gemini, Antigravity, Qwen), keeping your own settings in those files.
 3. Removes Cognoia's blocks from the git hooks, keeping your scripts.
 4. Removes the `.cognoia/` lines from `.gitignore`.
 5. Deletes the `.cognoia/` folder.
@@ -243,6 +250,49 @@ To uninstall the command from the machine (affects every project): `uv tool unin
 
 ---
 
+## Large documents, PDFs and instructions
+
+Instead of the agent reading a 200-page manual (tens of thousands of tokens), Cognoia cuts the document into chunks of at most ~600 tokens and stores each one in the graph:
+
+- **Markdown:** one chunk per section (`#`), split when the section is long.
+- **Text and RST:** sections from underlined titles (`====`, `----`); without titles, chunks by paragraph.
+- **PDF:** one page per chunk, with the section title taken from the PDF's bookmarks when there are any: `Authentication · p12`.
+- Code names mentioned in the text (`` `refresh_token` ``, `refresh_token()`, `TokenService`) become `DOCUMENTS` links to the symbol, so `inspect_context` on the function shows the manual page about it, and the other way round.
+
+The agent calls `query_brain("rate limits")`, gets the chunks with `pages`/`lines`, and `inspect_context(<id>)` returns **that chunk's text**. Example: this repository's `DECISIONS.md` is ~17.6k tokens; it becomes 52 chunks linked to 65 symbols.
+
+Documents placed in the repository are indexed on their own. For a new file, use `cognoia digest`:
+
+```bash
+cognoia digest docs/requirements.pdf            # already in the repository
+cognoia digest ~/Downloads/spec.pdf             # from outside: copied to docs/inputs/ and indexed
+cognoia digest spec.pdf --copy-to docs/specs    # another folder
+```
+
+It shows how many chunks and pages went in, the estimated tokens, how many code symbols were linked and the outline with ids, and warns when something could not be read.
+
+| Input | Status |
+|---|---|
+| `.md`, `.markdown`, `.txt`, `.rst` | ✓ sections + chunks, links to code |
+| `.pdf` with text | ✓ per page, bookmark titles, links to code |
+| scanned `.pdf` (images only) | ✗ needs OCR first: `ocrmypdf in.pdf out.pdf`, then `cognoia digest out.pdf` |
+| password-protected `.pdf` | ✗ reported; remove the password first |
+| `.docx`, `.pptx`, `.xlsx`, HTML | ✗ convert to PDF or Markdown |
+| Tables and images inside a PDF | partial: a table becomes running text; images are ignored |
+
+Limits: `max_doc_bytes` (64 MiB) for documents and `max_file_bytes` (1 MiB) for code, in `.cognoia/config.toml`. Why this lives in Cognoia rather than in a separate server, and why OCR stays out: [ADR-044](DECISIONS.md).
+
+## Languages
+
+| Level | Languages |
+|---|---|
+| Classes, functions/methods, calls and imports | Python (and `.ipynb` notebooks), JavaScript, TypeScript/TSX, Java, Go (methods under the receiver type), Rust (`impl` methods under the type), C#, C, C++, Kotlin, Swift, Scala, PHP |
+| Classes, functions and calls (no imports) | Ruby, Lua, Bash |
+| Schema and documentation | SQL (tables, columns, keys), Markdown, text, RST, PDF, configs (`.toml`, `.yaml`, `.json`) |
+| Basic symbols only (generic spec) | Dart, Elixir, Haskell, Zig, Julia, R and the rest of `tree-sitter-language-pack` |
+
+The name-based guess (when the import does not say where a function comes from) only links files of the same language family, so a Ruby `parse()` does not point at a C `parse` (ADR-043).
+
 ## Memory Protocol
 
 A memory is only useful if the next session can retrieve it and act on it. That is why Cognoia defines a canonical format for the body of every memory:
@@ -253,6 +303,7 @@ A memory is only useful if the next session can retrieve it and act on it. That 
 | **Why** | why it was needed |
 | **Where** | where in the code (files, symbols) |
 | **Learned** | the reusable lesson |
+| **Rejected** | optional: the alternative that was discarded and why, so the next session does not propose it again |
 
 The full usage contract (when to save, how to name topics, when to write a handoff) is in [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md), installed into agents by `cognoia setup`.
 
@@ -387,8 +438,11 @@ cognoia sync import                  # imports JSONL and chunks, if present
 # Installs incremental git hooks
 cognoia hooks git install
 
-# Configures agents (claudecode | codex | cursor | gemini | antigravity)
+# Configures agents (claudecode | codex | cursor | gemini | antigravity | qwen)
 cognoia setup claudecode
+
+# Brings a large document (PDF, Markdown, text) into the graph, in chunks
+cognoia digest ~/Downloads/api-manual.pdf    # copies to docs/inputs/ and indexes it
 
 # Opens the local web viewer (Structure / Memories / History) in the browser.
 # Stops by itself 30 s after you close the tab (or with Ctrl+C).

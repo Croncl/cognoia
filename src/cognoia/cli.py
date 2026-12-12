@@ -310,6 +310,43 @@ def query(
 
 
 @app.command()
+def digest(
+    files: Annotated[list[Path], typer.Argument(help="Files to bring into the graph (PDF, Markdown, text, code...).")],
+    copy_to: Annotated[
+        str, typer.Option("--copy-to", help="Folder (inside the repo) for files that come from outside it.")
+    ] = "docs/inputs",
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Index large documents now, in chunks, so agents fetch only the relevant part (ADR-044)."""
+    from cognoia.ast_engine.digest import digest_file
+
+    root = _resolve_root(path)
+    failed = False
+    for f in files:
+        rep = digest_file(root, f, copy_to=copy_to)
+        where = rep.rel_path or rep.source
+        if rep.copied:
+            console.print(f"[dim]copied {rep.source} -> {rep.rel_path}[/dim]")
+        if rep.chunks:
+            pages = f", {rep.pages} pages" if rep.pages else ""
+            empty = f" ({rep.empty_pages} without text)" if rep.empty_pages else ""
+            console.print(
+                f"[green]{where}[/green]: {rep.chunks} chunks{pages}{empty}, ~{rep.tokens:,} tokens, "
+                f"{rep.linked_symbols} code symbols linked"
+            )
+            for cid, title in rep.outline:
+                console.print(f"  [cyan]{cid}[/cyan]  {title}")
+        if rep.problem:
+            failed = failed or not rep.chunks
+            console.print(f"[yellow]{where}: {rep.problem}[/yellow]")
+    if not failed:
+        console.print(
+            "[dim]Agents: query_brain finds the chunks; inspect_context(<id>) returns one chunk's text.[/dim]"
+        )
+    raise typer.Exit(code=1 if failed else 0)
+
+
+@app.command()
 def remember(
     title: Annotated[str, typer.Option("--title", "-t", help="Short summary title.")],
     body: Annotated[str, typer.Option("--body", "-b", help="Free-form content (optional with protocol fields).")] = "",

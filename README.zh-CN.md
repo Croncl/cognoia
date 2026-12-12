@@ -86,7 +86,7 @@ Status
 
 在轻量模式下，Status 会分析项目并**给出是否推荐**向量检索：符号数达到 500、文档或 notebook 较多、或命名不是英文时推荐（语义检索能把其他语言与英文关联起来）；否则提示轻量模式已足够。
 
-选项：`--agent codex|cursor|gemini|antigravity`（其他智能体）或 `--agent none`（不配置），以及 `--no-git-hooks`。
+选项：`--agent codex|cursor|gemini|antigravity|qwen`（其他智能体）或 `--agent none`（不配置），以及 `--no-git-hooks`。
 
 **更新时，再次运行 `cognoia init` 即可。** 在已启用的项目中，它会保留 `config.toml` 和记忆，只修改你传入的选项，更新索引，并刷新已配置智能体的 skill 和 hooks 以及 git hooks。如果新版 Cognoia 改变了索引方式，索引会自动重建，`cognoia index` 和 git hooks 也会这样做。
 
@@ -166,19 +166,25 @@ use_vec = true
 
 ### 其他智能体
 
-`cognoia setup <智能体>` 支持 `claudecode`、`codex`、`cursor`、`gemini` 和 `antigravity`。各自获得的功能：
+`cognoia setup <智能体>` 支持 `claudecode`、`codex`、`cursor`、`gemini`、`antigravity` 和 `qwen`。各自获得的功能：
 
-| 功能 | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
-|---|---|---|---|---|---|
-| Skill / Memory Protocol 规则 | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
-| 注册 MCP 服务器（7 个 tools） | ✓ `.mcp.json` | 需手动配置 | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` |
-| 会话开始 hook（状态 + handoff） | ✓ | — | — | ✓ | — |
-| 每条提示自动召回 | ✓ | — | — | — | — |
-| Grep/Read 之前的守卫 | ✓ | — | — | ✓ | — |
-| `AGENTS.md` 中的说明区块 | — | ✓ | — | — | ✓ |
-| 通过 git hooks 重新索引 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 功能 | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code |
+|---|---|---|---|---|---|---|
+| Skill / Memory Protocol 规则 | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill |
+| 注册 MCP 服务器（7 个 tools） | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
+| 会话开始 hook（状态 + handoff） | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ |
+| 每条提示自动召回 | ✓ | — | — | — | — | ✓ |
+| Grep/Read 之前的守卫 | ✓ | — | — | ✓ | — | ✓ |
+| `AGENTS.md` 中的说明区块 | — | ✓ | — | — | ✓ | ✓ |
+| 通过 git hooks 重新索引 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-标为"需手动配置"的，请在智能体中注册一个 MCP 服务器，命令为 `cognoia mcp --path /path/to/project`。
+¹ 没有 hooks 时，MCP 服务器会在 `initialize` 时发送规则，并在第一次 tool 调用时发送最近的 handoff（ADR-041）。
+
+其他支持 MCP 的智能体也可以使用：注册一个 MCP 服务器，命令为 `cognoia mcp --path /path/to/project`。
+
+**Codex：** 项目中的 `.codex/config.toml` 只有在 Codex 信任该项目后才生效；如果 tools 没有出现，用 `codex mcp add cognoia -- cognoia mcp --path /path/to/project` 全局注册。
+
+**Qwen Code**（已用 0.28.4 测试）：先运行一次 `qwen mcp approve cognoia` 批准服务器（之后 `qwen mcp list` 显示 *Connected*），并在第一次交互式会话中按提示批准 hooks。未批准时 Qwen 不会运行项目 hooks。
 
 在 Antigravity 中，所有内容都放在项目的 `.agents/` 文件夹里（skill 在 `.agents/skills/cognoia/`，服务器在 `.agents/mcp_config.json`），Antigravity 会为该工作区读取它们。请把项目文件夹作为工作区打开；如果 tools 没有出现，重启 Antigravity，或用 `agy mcp add cognoia -- cognoia mcp --path /path/to/project` 全局注册服务器。setup 还会清除旧版 Cognoia 写入 `~/.gemini/antigravity/mcp_config.json` 的条目。
 
@@ -214,7 +220,7 @@ cognoia uninstall
 该命令会列出将要移除的内容，请求确认，然后：
 
 1. **保存记忆**到项目根目录的 `cognoia-memories-backup.jsonl`。
-2. 从**所有智能体**（Claude Code、Codex、Cursor、Gemini、Antigravity）中移除 Cognoia 的 skill、MCP 服务器和 hooks，保留你在这些文件中的其他配置。
+2. 从**所有智能体**（Claude Code、Codex、Cursor、Gemini、Antigravity、Qwen）中移除 Cognoia 的 skill、MCP 服务器和 hooks，保留你在这些文件中的其他配置。
 3. 从 git hooks 中移除 Cognoia 的区块，保留你的脚本。
 4. 从 `.gitignore` 中移除 `.cognoia/` 相关行。
 5. 删除 `.cognoia/` 文件夹。
@@ -387,8 +393,11 @@ cognoia sync import                  # 导入 JSONL 和分块（如果存在）
 # 安装增量 git hooks
 cognoia hooks git install
 
-# 配置智能体（claudecode | codex | cursor | gemini | antigravity）
+# 配置智能体（claudecode | codex | cursor | gemini | antigravity | qwen）
 cognoia setup claudecode
+
+# 将大型文档（PDF、Markdown、文本）分块导入图谱；智能体只取相关片段（详见 README.md / ADR-044）
+cognoia digest ~/Downloads/api-manual.pdf
 
 # 在浏览器中打开本地 Web 查看器（结构 / 记忆 / 历史）。
 # 关闭标签页 30 秒后自动退出（或按 Ctrl+C）。

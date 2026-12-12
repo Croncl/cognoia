@@ -487,6 +487,14 @@ class CognoiaDB:
             (name,),
         ).fetchall()
 
+    def node_content(self, node_id: str) -> str:
+        """Full indexed text of one node (a document chunk is stored whole, ADR-044)."""
+        row = self.struct_conn.execute(
+            "SELECT content FROM search_fts WHERE entity_type = 'code' AND entity_id = ? LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        return str(row[0]) if row else ""
+
     def search_text(self, entity_type: str, entity_id: str, max_chars: int = 3000) -> str:
         """Indexed title + content of one entity (beginning only), for relevance checks."""
         row = self.struct_conn.execute(

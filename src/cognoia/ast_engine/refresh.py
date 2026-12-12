@@ -91,9 +91,53 @@ def changed_paths(repo_root: Path, db: CognoiaDB, branch: str, cfg: CognoiaConfi
     return items, sorted(p for p in deleted if p in stored)
 
 
+def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], list[str]]:
+    """Extract and store files without embeddings (`lite:` hash, see module doc), resolve
+    their edges and commit. Returns `(stored_paths, failed_paths)`; used by the refresh and
+    by `cognoia digest`. Raises sqlite3.OperationalError when the database is busy."""
+    from cognoia.ast_engine.indexer import _resolve_raw_edges  # indexer imports this module
+
+    stored = db.get_files_map(branch)
+    raw_edges: list[RawEdgeRef] = []
+    direct_edges: list[CodeEdgeInput] = []
+    done: list[str] = []
+    failed: list[str] = []
+    for item in items:
+        try:
+            extraction = extract_file(branch, item)
+        except Exception:  # noqa: BLE001 - a half-written file must not block the others
+            failed.append(item.rel_path)
+            continue
+        prev = stored.get(item.rel_path)
+        if prev is not None:
+            new_by_id = {n.id: n for n in extraction.nodes}
+            _flag_for_review(db, [
+                nid for nid, old in db.get_nodes_for_file(int(prev["id"])).items()
+                if nid not in new_by_id
+                or (old["signature_hash"], old["body_hash"])
+                != (new_by_id[nid].signature_hash, new_by_id[nid].body_hash)
+            ])
+        file_id = db.upsert_file(
+            branch=branch,
+            path=item.rel_path,
+            file_hash=LITE_PREFIX + item.file_hash,
+            kind=item.kind,
+            language=item.language,
+        )
+        db.replace_file_nodes(file_id, extraction.nodes)
+        raw_edges.extend(extraction.raw_edges)
+        direct_edges.extend(extraction.direct_edges)
+        done.append(item.rel_path)
+    if direct_edges:
+        db.upsert_edges(direct_edges)
+    if raw_edges:
+        db.upsert_edges(_resolve_raw_edges(db, branch, raw_edges))
+    db.commit_structure()
+    return done, failed
+
+
 def refresh_working_tree(repo_root: Path, db: CognoiaDB, branch: str, cfg: CognoiaConfig) -> RefreshResult:
     """Re-extract files edited since the last index so line ranges and symbols are current."""
-    from cognoia.ast_engine.indexer import _resolve_raw_edges  # indexer imports this module
 
     result = RefreshResult()
     try:
@@ -106,44 +150,13 @@ def refresh_working_tree(repo_root: Path, db: CognoiaDB, branch: str, cfg: Cogno
         result.stale = sorted({i.rel_path for i in items} | set(deleted))
         return result
 
-    stored = db.get_files_map(branch)
-    raw_edges: list[RawEdgeRef] = []
-    direct_edges: list[CodeEdgeInput] = []
     try:
         for rel in deleted:
             _flag_for_review(db, db.delete_file(branch, rel))
             result.deleted.append(rel)
-        for item in items:
-            try:
-                extraction = extract_file(branch, item)
-            except Exception:  # noqa: BLE001 - a half-written file must not block the others
-                result.stale.append(item.rel_path)
-                continue
-            prev = stored.get(item.rel_path)
-            if prev is not None:
-                new_by_id = {n.id: n for n in extraction.nodes}
-                _flag_for_review(db, [
-                    nid for nid, old in db.get_nodes_for_file(int(prev["id"])).items()
-                    if nid not in new_by_id
-                    or (old["signature_hash"], old["body_hash"])
-                    != (new_by_id[nid].signature_hash, new_by_id[nid].body_hash)
-                ])
-            file_id = db.upsert_file(
-                branch=branch,
-                path=item.rel_path,
-                file_hash=LITE_PREFIX + item.file_hash,
-                kind=item.kind,
-                language=item.language,
-            )
-            db.replace_file_nodes(file_id, extraction.nodes)
-            raw_edges.extend(extraction.raw_edges)
-            direct_edges.extend(extraction.direct_edges)
-            result.refreshed.append(item.rel_path)
-        if direct_edges:
-            db.upsert_edges(direct_edges)
-        if raw_edges:
-            db.upsert_edges(_resolve_raw_edges(db, branch, raw_edges))
-        db.commit_structure()
+        refreshed, failed = store_items(db, branch, items)
+        result.refreshed.extend(refreshed)
+        result.stale.extend(failed)
     except sqlite3.OperationalError:  # database busy (an index is writing): try next query
         db.struct_conn.rollback()
         return RefreshResult(stale=sorted({i.rel_path for i in items} | set(deleted)))

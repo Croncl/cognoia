@@ -41,6 +41,9 @@ class CognoiaConfig:
     embedding_dim: int = 1024
     use_vec: bool = True
     max_file_bytes: int = 1_048_576
+    # Documents (PDF, Markdown, text) are cut into chunks (ADR-044), so their size is not a
+    # reason to skip them: a 20 MB PDF is mostly images around a few hundred KB of text.
+    max_doc_bytes: int = 64 * 1_048_576
     token_budget_session: int = 200
     token_budget_prompt: int = 300
     # Default size cap of a `query_brain` / `inspect_context` answer (~4 chars per token).
@@ -111,6 +114,7 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         embedding_dim=int(raw.get("embedding_dim", defaults.embedding_dim)),
         use_vec=bool(raw.get("use_vec", defaults.use_vec)),
         max_file_bytes=int(raw.get("max_file_bytes", defaults.max_file_bytes)),
+        max_doc_bytes=int(raw.get("max_doc_bytes", defaults.max_doc_bytes)),
         token_budget_session=int(raw.get("token_budget_session", defaults.token_budget_session)),
         token_budget_prompt=int(raw.get("token_budget_prompt", defaults.token_budget_prompt)),
         token_budget_tool=int(raw.get("token_budget_tool", defaults.token_budget_tool)),

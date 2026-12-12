@@ -7,6 +7,7 @@
 O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem desperdício de tokens e retrabalho em agentes de IA:
 
 - **Mapa Estrutural** — parsing determinístico local via Tree-sitter (~40 linguagens, incluindo `.ipynb`), conectando funções, classes, imports, schemas SQL e documentação em um grafo consultável. Zero tokens de LLM para código.
+- **Documentos sob demanda** — Markdown, texto, RST e PDF viram trechos de ~600 tokens ligados ao código que citam; o agente busca só o trecho que importa em vez de ler o manual inteiro (`cognoia digest`).
 - **Memória Persistente Versionada** — registro local de decisões arquiteturais, correções de bugs, armadilhas e regras de negócio, com versionamento temporal (`supersedes_id`), agrupamento por tópico (`topic_key`), filtro por confiança e detecção automática de obsolescência ancorada no Git (`stale` vs `needs_review`).
 
 ---
@@ -86,7 +87,7 @@ Status
 
 Em modo leve, o Status analisa o projeto e **recomenda ou não** a busca vetorial: recomenda a partir de 500 símbolos, com muita documentação ou notebooks, ou com nomes em português (a busca semântica liga português e inglês); senão diz que o modo leve basta.
 
-Opções: `--agent codex|cursor|gemini|antigravity` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
+Opções: `--agent codex|cursor|gemini|antigravity|qwen` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
 
 **Para atualizar, rode `cognoia init` de novo.** Num projeto já ativado ele mantém o `config.toml` e as memórias, muda só as opções que você passar, atualiza o índice, renova a skill e os hooks dos agentes já configurados e os git hooks. Se a forma de indexar mudou na versão nova do Cognoia, o índice é reconstruído sozinho, inclusive pelo `cognoia index` e pelos git hooks.
 
@@ -166,19 +167,25 @@ Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,
 
 ### Outros agentes
 
-`cognoia setup <agente>` aceita `claudecode`, `codex`, `cursor`, `gemini` e `antigravity`. O que cada um recebe:
+`cognoia setup <agente>` aceita `claudecode`, `codex`, `cursor`, `gemini`, `antigravity` e `qwen`. O que cada um recebe:
 
-| Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity |
-|---|---|---|---|---|---|
-| Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill |
-| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | configurar à mão | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` |
-| Hook de início de sessão (status + handoff) | ✓ | — | — | ✓ | — |
-| Recall automático a cada prompt | ✓ | — | — | — | — |
-| Guarda antes de Grep/Read | ✓ | — | — | ✓ | — |
-| Bloco de instruções em `AGENTS.md` | — | ✓ | — | — | ✓ |
-| Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code |
+|---|---|---|---|---|---|---|
+| Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill |
+| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
+| Hook de início de sessão (status + handoff) | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ |
+| Recall automático a cada prompt | ✓ | — | — | — | — | ✓ |
+| Guarda antes de Grep/Read | ✓ | — | — | ✓ | — | ✓ |
+| Bloco de instruções em `AGENTS.md` | — | ✓ | — | — | ✓ | ✓ |
+| Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-Onde está "configurar à mão", registre no agente um servidor MCP com o comando `cognoia mcp --path /caminho/do/projeto`.
+¹ Sem hooks, o próprio servidor MCP entrega as regras no `initialize` e o último handoff na primeira chamada de tool (ADR-041).
+
+Qualquer outro agente com suporte a MCP também funciona: registre um servidor com o comando `cognoia mcp --path /caminho/do/projeto`.
+
+**Codex:** o `.codex/config.toml` do projeto só vale quando o projeto é confiável no Codex; se as tools não aparecerem, registre globalmente com `codex mcp add cognoia -- cognoia mcp --path /caminho/do/projeto`.
+
+**Qwen Code** (testado com a 0.28.4): aprove o servidor uma vez com `qwen mcp approve cognoia` (depois `qwen mcp list` mostra *Connected*) e aprove os hooks na primeira sessão interativa, quando o Qwen perguntar. Sem essa aprovação o Qwen não roda hooks de projeto.
 
 No Antigravity, tudo fica na pasta `.agents/` do projeto (skill em `.agents/skills/cognoia/` e servidor em `.agents/mcp_config.json`), que ele lê para aquele workspace. Abra a pasta do projeto como workspace; se as tools não aparecerem, reinicie o Antigravity ou registre o servidor globalmente com `agy mcp add cognoia -- cognoia mcp --path /caminho/do/projeto`. O setup também remove entradas antigas que versões anteriores do Cognoia gravavam em `~/.gemini/antigravity/mcp_config.json`.
 
@@ -214,7 +221,7 @@ cognoia uninstall
 O comando mostra o que vai remover, pede confirmação e então:
 
 1. **Salva as memórias** em `cognoia-memories-backup.jsonl`, na raiz do projeto.
-2. Remove a skill, o servidor MCP e os hooks do Cognoia **de todos os agentes** (Claude Code, Codex, Cursor, Gemini, Antigravity), mantendo suas próprias configurações nesses arquivos.
+2. Remove a skill, o servidor MCP e os hooks do Cognoia **de todos os agentes** (Claude Code, Codex, Cursor, Gemini, Antigravity, Qwen), mantendo suas próprias configurações nesses arquivos.
 3. Remove os blocos do Cognoia dos git hooks, mantendo seus scripts.
 4. Remove as linhas `.cognoia/` do `.gitignore`.
 5. Apaga a pasta `.cognoia/`.
@@ -243,6 +250,49 @@ Para desinstalar o comando da máquina (vale para todos os projetos): `uv tool u
 
 ---
 
+## Documentos grandes, PDF e instruções
+
+Em vez de o agente ler um manual de 200 páginas (dezenas de milhares de tokens), o Cognoia corta o documento em trechos de até ~600 tokens e guarda cada um no grafo:
+
+- **Markdown:** um trecho por seção (`#`), partido quando a seção é longa.
+- **Texto e RST:** seções por título sublinhado (`====`, `----`); sem títulos, trechos por parágrafo.
+- **PDF:** uma página por trecho, com o título da seção vindo do sumário (bookmarks) do PDF quando existe: `Autenticação · p12`.
+- Nomes de código citados no texto (`` `refresh_token` ``, `refresh_token()`, `TokenService`) viram ligações `DOCUMENTS` com o símbolo, então `inspect_context` na função mostra a página do manual que fala dela, e vice-versa.
+
+O agente usa `query_brain("limite de requisições")`, recebe os trechos com `pages`/`lines`, e `inspect_context(<id>)` devolve **o texto daquele trecho**. Exemplo: o `DECISIONS.md` deste repositório tem ~17,6 mil tokens; vira 52 trechos ligados a 65 símbolos.
+
+Documentos colocados no repositório entram sozinhos no índice. Para um arquivo novo, use `cognoia digest`:
+
+```bash
+cognoia digest docs/requisitos.pdf              # já está no repositório
+cognoia digest ~/Downloads/spec.pdf             # de fora: copia para docs/inputs/ e indexa
+cognoia digest spec.pdf --copy-to docs/specs    # outra pasta
+```
+
+Ele mostra quantos trechos e páginas entraram, os tokens estimados, quantos símbolos de código foram ligados e o sumário com os ids, e avisa quando algo não pôde ser lido.
+
+| Entrada | Situação |
+|---|---|
+| `.md`, `.markdown`, `.txt`, `.rst` | ✓ seções + trechos, ligações com o código |
+| `.pdf` com texto | ✓ por página, título do sumário, ligações com o código |
+| `.pdf` escaneado (só imagem) | ✗ precisa de OCR antes: `ocrmypdf entrada.pdf saida.pdf`, depois `cognoia digest saida.pdf` |
+| `.pdf` com senha | ✗ avisado; remova a senha antes |
+| `.docx`, `.pptx`, `.xlsx`, HTML | ✗ converta para PDF ou Markdown |
+| Tabelas e imagens dentro do PDF | parcial: tabela vira texto corrido; imagem é ignorada |
+
+Limites: `max_doc_bytes` (64 MiB) para documentos e `max_file_bytes` (1 MiB) para código, em `.cognoia/config.toml`. Por que isso fica no Cognoia e não num servidor à parte, e por que o OCR fica de fora: [ADR-044](DECISIONS.md).
+
+## Linguagens
+
+| Nível | Linguagens |
+|---|---|
+| Classes, funções/métodos, chamadas e imports | Python (e notebooks `.ipynb`), JavaScript, TypeScript/TSX, Java, Go (métodos sob o tipo receptor), Rust (métodos de `impl` sob o tipo), C#, C, C++, Kotlin, Swift, Scala, PHP |
+| Classes, funções e chamadas (sem imports) | Ruby, Lua, Bash |
+| Esquema e documentação | SQL (tabelas, colunas, chaves), Markdown, texto, RST, PDF, configs (`.toml`, `.yaml`, `.json`) |
+| Só símbolos básicos (padrão genérico) | Dart, Elixir, Haskell, Zig, Julia, R e as demais do `tree-sitter-language-pack` |
+
+O palpite por nome (quando o import não diz de onde vem a função) só liga arquivos da mesma família de linguagem, para que um `parse()` em Ruby não aponte para um `parse` em C (ADR-043).
+
 ## Memory Protocol
 
 Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir sobre ela. Por isso o Cognoia define um formato canônico para o corpo de toda memória:
@@ -253,6 +303,7 @@ Uma memória só é útil se a próxima sessão conseguir recuperá-la e agir so
 | **Why** | por que foi necessário |
 | **Where** | onde no código (arquivos, símbolos) |
 | **Learned** | a lição reutilizável |
+| **Rejected** | opcional: alternativa descartada e por quê, para a próxima sessão não propor de novo |
 
 O contrato completo de uso (quando salvar, como nomear tópicos, quando fazer handoff) está em [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md), instalado nos agentes por `cognoia setup`.
 
@@ -387,8 +438,11 @@ cognoia sync import                  # importa JSONL e chunks, se existirem
 # Instala git hooks incrementais
 cognoia hooks git install
 
-# Configura agentes (claudecode | codex | cursor | gemini | antigravity)
+# Configura agentes (claudecode | codex | cursor | gemini | antigravity | qwen)
 cognoia setup claudecode
+
+# Leva um documento grande (PDF, Markdown, texto) para o grafo, em trechos
+cognoia digest ~/Downloads/manual-da-api.pdf    # copia para docs/inputs/ e indexa
 
 # Abre o visualizador web local (Estrutura / Memórias / Histórico) no navegador.
 # Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
