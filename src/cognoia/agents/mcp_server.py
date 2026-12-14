@@ -21,6 +21,7 @@ from cognoia.ast_engine.refresh import RefreshResult, refresh_working_tree
 from cognoia.config import cognoia_dir, load_config
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.memory_engine.anchors import resolve_anchors
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.memory_engine.lifecycle import (
     get_history,
@@ -680,16 +681,10 @@ class CognoiaToolService:
 
         git_ctx = get_git_context(self.repo_root)
         target_kind = "file" if scope == "module" else "node"
-        links = [
-            {"target_id": t, "target_kind": target_kind, "relation": "ABOUT"}
-            for t in (targets or [])
-        ]
         with self._open_db() as db:
             self._refresh(db, git_ctx.branch)  # anchors may be symbols created minutes ago
-            known = {t for t in (targets or []) if db.get_node(t) is not None}
-            if scope == "module":
-                files = db.get_files_map(git_ctx.branch)
-                known |= {t for t in (targets or []) if t in files}
+            anchor_ids, unknown = resolve_anchors(db, git_ctx.branch, targets or [], scope=scope)
+            links = [{"target_id": t, "target_kind": target_kind, "relation": "ABOUT"} for t in anchor_ids]
             try:
                 mem_id = store_memory(
                     db,
@@ -723,7 +718,6 @@ class CognoiaToolService:
             gaps = protocol_gaps(body, kind)
             if gaps:
                 warnings.append(f"Memory Protocol: missing {', '.join(gaps)}.")
-            unknown = sorted(set(targets or []) - known)
             if unknown:
                 warnings.append(f"Anchors not found in the current graph (will never go stale): {unknown}")
             if not topic_key:

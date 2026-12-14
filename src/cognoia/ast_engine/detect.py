@@ -116,6 +116,31 @@ def _notebook_source_fits(path: Path, size: int, max_bytes: int) -> bool:
     return source <= max_bytes
 
 
+def in_nested_repo(repo_root: Path, rel_path: str, cache: dict[Path, bool] | None = None) -> bool:
+    """True when `rel_path` lies in another repository or git worktree inside `repo_root`.
+
+    A folder below the root that has its own `.git` (directory, or file for a worktree, as in
+    `.claude/worktrees/<name>`) is a separate checkout: indexing it duplicates every symbol
+    with an old copy.
+    """
+    cache = {} if cache is None else cache
+    parent = Path(rel_path).parent
+    seen: list[Path] = []
+    found = False
+    while parent != Path(".") and parent != parent.parent:
+        if parent in cache:
+            found = cache[parent]
+            break
+        seen.append(parent)
+        if (repo_root / parent / ".git").exists():
+            found = True
+            break
+        parent = parent.parent
+    for d in seen:
+        cache[d] = found
+    return found
+
+
 def discover_single_file(
     repo_root: Path,
     rel_path: str,
@@ -124,7 +149,7 @@ def discover_single_file(
     """Classify and hash a single repository-relative path if valid and indexable."""
     active_cfg = cfg or load_config(repo_root)
     abs_path = repo_root / rel_path
-    if not abs_path.is_file():
+    if not abs_path.is_file() or in_nested_repo(repo_root, rel_path):
         return None
     classified = classify_file(rel_path)
     if classified is None:
@@ -165,7 +190,7 @@ def discover_files(
         kept_dirs: list[str] = []
         for d in sorted(dirnames):
             rel_d = (rel_dir / d).as_posix() + "/"
-            if not spec.match_file(rel_d):
+            if not spec.match_file(rel_d) and not (Path(dirpath) / d / ".git").exists():
                 kept_dirs.append(d)
         dirnames[:] = kept_dirs
 

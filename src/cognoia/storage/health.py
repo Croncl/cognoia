@@ -43,6 +43,15 @@ def _split_target(target_id: str) -> tuple[str | None, str]:
     return None, target_id
 
 
+def _short_anchor_candidate(db: CognoiaDB, branch: str, target: str, node_ids: set[str]) -> str | None:
+    """Full id for a link saved as `path::sym` or a bare name, when it is unambiguous."""
+    if "::" in target:
+        full = f"{branch}:{target}"
+        return full if full in node_ids else None
+    matches = db.find_nodes_by_name(target, branch=branch)
+    return matches[0]["id"] if len(matches) == 1 else None
+
+
 def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
     """Run all health checks; with `fix=True`, apply the safe automatic repairs."""
     root = repo_root.resolve()
@@ -255,7 +264,10 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
             if tid in node_ids or tid in file_paths:
                 continue
             t_branch, rest = _split_target(tid)
-            candidate = f"{branch}:{rest}" if t_branch and t_branch != branch else None
+            if t_branch is None and ln["target_kind"] == "node":  # short id or bare name, saved unresolved
+                candidate = _short_anchor_candidate(db, branch, rest, node_ids)
+            else:
+                candidate = f"{branch}:{rest}" if t_branch and t_branch != branch else None
             if candidate and candidate in node_ids:
                 if fix:
                     db.mem_conn.execute(

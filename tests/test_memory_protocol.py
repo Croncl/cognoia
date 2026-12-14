@@ -219,3 +219,27 @@ def test_chunk_sync_append_only_roundtrip(tmp_path: Path) -> None:
         assert db2.get_memory(m1).status == "superseded"
         assert db2.get_topic_head("t/a").title == "A2"
         assert import_chunks(db2, chunks)["imported"] == 0
+
+
+def test_remember_stores_short_ids_and_bare_names_as_full_ids(tmp_path: Path) -> None:
+    branch = _repo(tmp_path)
+    svc = CognoiaToolService(tmp_path)
+    res = svc.remember(
+        kind="decision", title="Login calls refresh", what="w", why="y", where="auth.py", learned="l",
+        targets=["auth.py::login", "refresh_token", "nope"],
+    )
+    assert res["warnings"] == ["Anchors not found in the current graph (will never go stale): ['nope']"]
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        stored = sorted(lnk["target_id"] for lnk in db.get_memory(res["memory_id"]).links)
+        assert stored == [f"{branch}:auth.py::login", f"{branch}:auth.py::refresh_token", "nope"]
+        old = db.create_memory(  # saved before the fix: short id, unresolved
+            kind="decision", title="Old short anchor", body="x", branch=branch,
+            targets=[{"target_id": "auth.py::login", "target_kind": "node", "relation": "ABOUT"}],
+        )
+    items = {c["name"]: c for c in run_health_check(tmp_path)["checks"]}["memory:orphan_anchors"]["items"]
+    assert {"rebind_to": f"{branch}:auth.py::login", "target_id": "auth.py::login"}.items() <= next(
+        i for i in items if i["memory_id"] == old
+    ).items()
+    run_health_check(tmp_path, fix=True)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        assert db.get_memory(old).links[0]["target_id"] == f"{branch}:auth.py::login"

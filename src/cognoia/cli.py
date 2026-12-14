@@ -36,6 +36,7 @@ from cognoia.config import (
 )
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
+from cognoia.memory_engine.anchors import resolve_anchors
 from cognoia.memory_engine.embeddings import get_embedder
 from cognoia.memory_engine.evaluation import (
     MODES,
@@ -391,12 +392,10 @@ def remember(
     git_ctx = get_git_context(root)
     embedder = get_embedder(cfg)
     target_kind = "file" if scope == "module" else "node"
-    links = [
-        {"target_id": t, "target_kind": target_kind, "relation": relation}
-        for t in (target or [])
-    ]
 
     with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
+        anchor_ids, unknown = resolve_anchors(db, git_ctx.branch, target or [], scope=scope)
+        links = [{"target_id": t, "target_kind": target_kind, "relation": relation} for t in anchor_ids]
         try:
             mem_id = store_memory(
                 db,
@@ -422,6 +421,8 @@ def remember(
     gaps = protocol_gaps(body, kind)
     if gaps:
         console.print(f"[yellow]Memory Protocol: missing {', '.join(gaps)}.[/yellow]")
+    if unknown:
+        console.print(f"[yellow]Anchors not found in the current graph (will never go stale): {unknown}[/yellow]")
 
 
 @app.command()

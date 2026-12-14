@@ -6,7 +6,12 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from cognoia.ast_engine.detect import DiscoveredFile, discover_files, discover_single_file
+from cognoia.ast_engine.detect import (
+    DiscoveredFile,
+    discover_files,
+    discover_single_file,
+    in_nested_repo,
+)
 from cognoia.ast_engine.extract import RawEdgeRef, extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics, is_test_path
 from cognoia.ast_engine.refresh import LITE_PREFIX
@@ -383,6 +388,11 @@ def index_repository(
                 path for path, row in existing_files.items()
                 if str(row["file_hash"]).startswith(LITE_PREFIX)
             )
+
+            # Graphs indexed before nested checkouts were skipped (`.claude/worktrees/<name>`):
+            # drop them here, since no diff will ever name those files.
+            nested_cache: dict[Path, bool] = {}
+            to_delete.update(p for p in existing_files if in_nested_repo(root, p, nested_cache))
 
             # Git reports untracked files the repo does not ignore (`.cognoia/session_state.json`,
             # a `.venv/` without .gitignore): the config's ignore patterns apply here too.

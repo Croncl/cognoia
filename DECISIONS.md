@@ -418,6 +418,12 @@
 - **Achados neste repositório:** ciclos `indexer ⇄ refresh` (corte `indexer → refresh`, 1 ligação) e `extract ⇄ sql_docs` (corte `extract → sql_docs`, 4); com camadas de exemplo, `storage/health.py` usa `memory_engine/safety.py` e `ast_engine/indexer.py` (camadas acima) e `storage/sync_jsonl.py` usa `safety.py`; `storage/db.py` (66 símbolos, usado por 17) e `agents/mcp_server.py` (40, usa 15) são os módulos grandes.
 - **Verificação:** `tests/test_architecture.py` (camadas, ciclos, divisão de pasta, resumo de docstring, endpoint e exportação, camadas do config e violações, instabilidade, Mermaid, CLI e modo do MCP).
 
+### ADR-047 — Repositório Aninhado Fora do Índice e Âncoras de Memória pelo Id Completo
+- **Origem:** a própria análise do Cognoia sobre este repositório (2026-12-14).
+- **Bug 1 — cópia de worktree indexada:** `.claude/worktrees/antigravity-mcp`, um git worktree antigo dentro do projeto, entrou no índice com 82 arquivos e 764 símbolos duplicados. `query_brain` e `inspect_context` chegavam a responder com a cópia em vez de `src/`. **Decisão:** pasta com `.git` (diretório de outro repositório ou arquivo de worktree) é outro repositório: `discover_files` não entra nela, `discover_single_file` (refresh ao vivo) a recusa, e o índice incremental (`--diff`) apaga arquivos que já estavam no grafo vindos de lá (`in_nested_repo`, com cache por pasta). Neste repositório: 1949 → 1189 nós.
+- **Bug 2 — âncora "não encontrada" com o id certo:** id de nó no grafo tem o branch (`master:src/x.py::f`), mas as tools mostram o id curto (`src/x.py::f`), e é esse que o agente passa ao `remember`. A âncora era gravada como veio, nunca casava com o grafo (a memória nunca ficava obsoleta) e o `remember` avisava "Anchors not found". **Decisão:** `memory_engine/anchors.py::resolve_anchors` grava o id completo: id exato, id curto com o branch atual, ou nome solto quando há um único símbolo com esse nome; o que não resolve fica como veio e gera o aviso. Vale para o MCP e para o CLI. O `doctor` aponta links antigos nesses formatos e `doctor --fix` os religa (6 neste repositório).
+- **Verificação:** `tests/test_nested_repo.py`; `tests/test_memory_protocol.py::test_remember_stores_short_ids_and_bare_names_as_full_ids`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo
