@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 from typer.testing import CliRunner
 
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.cli import app

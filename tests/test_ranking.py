@@ -101,7 +101,7 @@ def test_guard_refuses_once_then_advises_on_shell_code_exploration(tmp_path: Pat
         handle_session_start,
         looks_like_code_exploration,
     )
-    from cognoia.agents.mcp_server import CognoiaToolService
+    from cognoia.agents.tool_service import CognoiaToolService
 
     # commands an agent really ran on previdIA_MBA, and ordinary shell work
     explore = [

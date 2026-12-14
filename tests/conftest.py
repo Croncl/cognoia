@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 
 # Modules that import `get_embedder` by name and would otherwise load the real
-# BGE-M3 model (~2.2 GB download) whenever the `vec` extra is installed.
+# BGE-M3 model (~2.2 GB download) whenever the `vec` extra is installed. A module that
+# moves or drops the import must be updated here: the fixture raises instead of silently
+# letting tests load the model (a stale entry once made the suite 35x slower).
 _GET_EMBEDDER_SITES = (
     "cognoia.memory_engine.embeddings",
     "cognoia.ast_engine.indexer",
-    "cognoia.agents.mcp_server",
-    "cognoia.agents.claude_hooks",
+    "cognoia.agents.tool_service",
     "cognoia.cli",
 )
 
@@ -19,7 +20,7 @@ _GET_EMBEDDER_SITES = (
 def _no_real_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests hermetic: never load BGE-M3; tests needing vectors pass a fake embedder."""
     for module in _GET_EMBEDDER_SITES:
-        monkeypatch.setattr(f"{module}.get_embedder", lambda *_a, **_k: None, raising=False)
+        monkeypatch.setattr(f"{module}.get_embedder", lambda *_a, **_k: None)
 
 
 @pytest.fixture(autouse=True)

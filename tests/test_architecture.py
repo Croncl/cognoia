@@ -187,7 +187,7 @@ def test_layers_from_config(tmp_path: Path) -> None:
 def test_summary_mermaid_cli_and_mcp(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
-    from cognoia.agents.mcp_server import CognoiaToolService
+    from cognoia.agents.tool_service import CognoiaToolService
     from cognoia.ast_engine.architecture import architecture_summary, to_mermaid
     from cognoia.cli import app
 

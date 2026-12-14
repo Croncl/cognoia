@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.detect import discover_single_file
 from cognoia.ast_engine.digest import digest_file
 from cognoia.ast_engine.indexer import index_repository

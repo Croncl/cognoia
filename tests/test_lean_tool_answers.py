@@ -8,7 +8,7 @@ from pathlib import Path
 import pygit2
 from test_hybrid_retrieval import FakeMultiRepEmbedder
 
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.config import CognoiaConfig, ensure_gitignore_entries, save_config
 
@@ -58,7 +58,7 @@ def test_inspect_context_with_memory_id_returns_full_body(tmp_path):
     also for a memory anchored to no symbol (benchmark: the agent could not read the why)."""
     import subprocess
 
-    from cognoia.agents.mcp_server import CognoiaToolService
+    from cognoia.agents.tool_service import CognoiaToolService
 
     (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)

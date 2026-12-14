@@ -434,6 +434,13 @@
 - **Diagnóstico "estável depende de instável" ignora partes privadas:** depois da divisão, `cognoia diagram` acusava `db.py → code_store.py` etc., porque cada mixin tem um só usuário (I = 1). Um módulo usado por um único outro é parte privada dele (mixin, auxiliar separado), não dependência compartilhada: `_diagnostics` pula quando `fan_in` do alvo ≤ 1. Teste: `test_unstable_dependency_ignores_private_parts`.
 - **Verificação:** `tests/test_relink_edges.py` (falha sem a correção); suíte inteira sem mudança nos testes de banco. Grafo deste repositório reparado (1497 → 2561 ligações) e conferido contra `index --full` de uma cópia: mesmas ligações. `cognoia diagram` sem ciclos.
 
+### ADR-049 — `CognoiaToolService` em Arquivo Próprio e Teto das Tools de Volta a Menos de 4617
+- **Origem:** último aviso de `cognoia diagram` (`agents/mcp_server.py`, 40 símbolos) e o teto `TOOLS_CEILING_CHARS` que o ADR-046 subiu de 4617 para 4659, contra a regra do próprio teste ("só desce").
+- **Divisão:** a lógica das 7 tools (`CognoiaToolService`, auxiliares das respostas enxutas e estado da sessão) foi para `agents/tool_service.py`; `mcp_server.py` fica com o servidor FastMCP: instruções, `FirstCallContext`, `_tolerant` e os wrappers. Imports de `CognoiaToolService` em `agents/__init__.py` e nos testes apontam para o novo módulo.
+- **Armadilha nos testes:** `tests/conftest.py` troca `get_embedder` em cada módulo que o importa pelo nome, com `raising=False`. A entrada antiga (`mcp_server`) passou a não existir em silêncio e 5 testes carregavam o BGE-M3 real (suíte de 7 s para 271 s). **Decisão:** a lista aponta para `tool_service` e a troca agora falha se o módulo listado não tiver `get_embedder`; saiu `claude_hooks`, que já não o importava.
+- **Teto das tools:** `graph_overview` descreve os modos como `mode: stats|hubs|...` e `memory_ops` separa ações com `;` em vez de `·` (no JSON medido, cada `·` vira `\u00b7`, 6 caracteres). Total de 4659 para 4603; teto baixado para 4603.
+- **Verificação:** suíte inteira (165) em 7 s; `cognoia diagram` sem nada a revisar.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

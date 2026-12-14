@@ -12,7 +12,7 @@ from cognoia.agents.claude_hooks import (
     handle_prompt_submit,
     handle_session_start,
 )
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.cli import app
 from cognoia.storage.db import CognoiaDB

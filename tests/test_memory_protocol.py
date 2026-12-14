@@ -9,7 +9,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from cognoia.agents.claude_hooks import dispatch_hook_stdin
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.cli import app
 from cognoia.config import memory_db_path

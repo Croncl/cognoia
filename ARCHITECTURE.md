@@ -127,7 +127,7 @@ Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300),
 
 O hook aceita entrada com BOM UTF-8. Um JSON que não é objeto (`null`, lista, número) vale como entrada vazia (ADR-039).
 
-**Custo fixo de contexto.** Schemas e descrições das tools entram em toda sessão. Por isso parâmetros opcionais de texto aparecem como `str = ""`, sem o `anyOf [string, null]`; a camada MCP converte `""` em `None` antes de chamar o `CognoiaToolService`, que não mudou. O `tests/test_context_budget.py` mantém um teto que só desce: 4832 caracteres para as 7 tools e 5155 para o SKILL.md.
+**Custo fixo de contexto.** Schemas e descrições das tools entram em toda sessão. Por isso parâmetros opcionais de texto aparecem como `str = ""`, sem o `anyOf [string, null]`; a camada MCP converte `""` em `None` antes de chamar o `CognoiaToolService`, que não mudou. O `tests/test_context_budget.py` mantém um teto que só desce: 4603 caracteres para as 7 tools e 5148 para o SKILL.md. A lógica das tools fica em `agents/tool_service.py`; `mcp_server.py` só registra os wrappers.
 
 **Fonte única das regras.** `setup.py` gera a skill de cada agente copiando `src/cognoia/agents/SKILL.md`, e os blocos do `CLAUDE.md` e do `AGENTS.md` saem de `_CLAUDE_MD_BLOCK` e `_AGENTS_MD_BLOCK`. O `tests/test_rule_copies.py` falha se uma cópia divergir ou se uma regra essencial sumir.
 

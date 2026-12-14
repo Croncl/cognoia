@@ -14,7 +14,7 @@ import pygit2
 from test_hybrid_retrieval import FakeMultiRepEmbedder
 
 from cognoia.agents.claude_hooks import handle_prompt_submit
-from cognoia.agents.mcp_server import CognoiaToolService
+from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.ast_engine.indexer import find_stale_branches, index_repository
 from cognoia.config import CognoiaConfig, ensure_gitignore_entries, save_config
 from cognoia.memory_engine.retriever import HybridRetriever
