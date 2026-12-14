@@ -40,7 +40,8 @@ def extract_sql_schema(
     )
 
     stmt_pattern = re.compile(
-        r"CREATE\s+(?:OR\s+REPLACE\s+)?(?P<kind>TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+        r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?P<virtual>VIRTUAL\s+)?(?P<kind>TABLE|VIEW)\s+"
+        r"(?:IF\s+NOT\s+EXISTS\s+)?"
         r"[`\"\[]?(?P<name>[A-Za-z_][A-Za-z0-9_.]*)[`\"\]]?",
         re.IGNORECASE,
     )
@@ -61,7 +62,7 @@ def extract_sql_schema(
                 branch=branch,
                 kind="table" if kind_kw == "table" else "interface",
                 name=raw_name,
-                signature=f"CREATE {kind_kw.upper()} {raw_name}",
+                signature=f"CREATE {'VIRTUAL ' if match.group('virtual') else ''}{kind_kw.upper()} {raw_name}",
                 start_line=start_line,
                 end_line=end_line,
                 signature_hash=_sha256(f"{kind_kw}:{raw_name}"),

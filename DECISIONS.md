@@ -441,6 +441,27 @@
 - **Teto das tools:** `graph_overview` descreve os modos como `mode: stats|hubs|...` e `memory_ops` separa ações com `;` em vez de `·` (no JSON medido, cada `·` vira `\u00b7`, 6 caracteres). Total de 4659 para 4603; teto baixado para 4603.
 - **Verificação:** suíte inteira (165) em 7 s; `cognoia diagram` sem nada a revisar.
 
+### ADR-050 — Aba "Dados e IA": Tabelas, Índices de Texto e de Vetores, Modelos de IA e o Caminho entre Eles
+- **Origem:** pedido do usuário (2026-12-14). O "uso de tabelas SQL" da aba Arquitetura mostrava só uma contagem; faltavam os outros elementos de dados (índices de vetores, busca textual) e o que passa por modelos de IA, e quais modelos.
+- **Decisão 1 — detecção no texto completo, na extração:** `ast_engine/data_refs.py::scan_data_refs` roda em arquivos `code`, `schema`, `config` e `notebook` (o conteúdo no FTS é truncado, por isso não serve). Acha:
+  - **tabelas:** `CREATE [VIRTUAL] TABLE/VIEW` (também dentro de strings no código), `__tablename__` de ORM, e o que cada trecho lê (`FROM`, `JOIN`) ou grava (`INSERT/REPLACE INTO`, `UPDATE … SET`, `DELETE FROM`, `MERGE INTO`), por palavra inteira;
+  - **índices:** `USING fts5/vec0/…`, colunas `vector(N)` (pgvector) e `tsvector`, a dimensão em `float[N]`/`vector(N)`, e coleções de Chroma, Qdrant, LanceDB, Pinecone e FAISS (só se o arquivo importa a biblioteca);
+  - **modelos:** literais com nome de modelo, classificados em `chat`, `embedding` ou `rerank`, com o fornecedor (pela organização `org/nome` ou pelo prefixo do nome); em arquivos de configuração, também linhas `model… = valor`;
+  - **bibliotecas:** imports de SDKs de LLM, frameworks de IA, modelos locais, bancos vetoriais e bancos de dados (Python e JS/TS).
+- **Filtros contra falso positivo:** SQL em minúsculas só conta com um verbo SQL e uma cláusula na mesma linha ou na vizinha, e nunca numa linha de comentário (`# select one from items` é prosa); `from x import y` do Python, `DELETE FROM` como leitura, `sqlite_*`/`pragma_*` e palavras comuns ficam de fora; nome de modelo com URL, extensão de arquivo, mais de duas barras ou sem dígito/`latest`/`:` (chat) é descartado. As tabelas de fornecedores do próprio `data_refs.py` são strings separadas por espaço, para o arquivo não se detectar.
+- **Decisão 2 — guardado por arquivo:** tabela `data_refs` em `structure.db` (com `ON DELETE CASCADE` no arquivo), e cada referência leva o símbolo que a contém (`attach_holders`). Tabelas criadas no código viram nós `table` do grafo (`vec_dense` em `db.py`), como as de `.sql`.
+- **Decisão 3 — ligações `QUERIES` vêm dos `data_refs`:** `resolve.py::link_queries` substitui a busca antiga por substring no FTS (que ligava `users_archive` a `users`). Para cada leitura ou escrita, o alvo é a tabela no mesmo arquivo, depois em `.sql`, depois fora de testes. As ligações continuam `INFERRED`, como a aba Arquitetura espera para a classe `sql`.
+- **Sem reindexar tudo:** a chave de meta `data_refs:{branch}` (= `DATA_REFS_VERSION`) faz o primeiro `cognoia index` depois da atualização reextrair só os `data_refs` dos arquivos que não mudaram e criar os nós de tabela que faltam (só esses ganham embedding). Subir `INDEX_FORMAT_VERSION` recalcularia todos os embeddings. O refresh ao vivo também atualiza os `data_refs` dos arquivos editados.
+- **Decisão 4 — caminho modelo → código → índice:** `data_view.py::_flows`. Chamada em objeto (`db.upsert_code_dense(...)`) não vira aresta `CALLS` no grafo. Por isso o caminho lê o corpo das funções que usam modelo ou biblioteca de IA e procura chamadas pelo nome às funções que leem ou gravam índices de vetores ou de texto, mais um passo pelas arestas `CALLS` resolvidas (no máximo 2 passos). Neste repositório: `BAAI/bge-m3 (FlagEmbedding) → index_repository → vec_dense (grava)`, `→ search → search_fts (lê)` e outros 4.
+- **Onde aparece:**
+  - aba **Dados e IA** no viewer (`data.js`), em três colunas: modelos e bibliotecas, arquivos, armazenamento (vetores, busca textual, tabelas). Passar o mouse destaca as ligações; clicar mostra quem cria, grava e lê, com "Abrir no grafo". Também no `.html` exportado;
+  - `GET /api/data?tests=`;
+  - `cognoia diagram --data` (texto, `--mermaid`, `--json`, `-o`);
+  - `graph_overview(mode="data")`.
+- **Custo fixo:** o docstring de `graph_overview` ganhou `data` e encurtou o resto para continuar em 4603 caracteres (o teto do ADR-049).
+- **Não aparece (dito na aba e na resposta do MCP):** nomes montados em tempo de execução (`f"... {table}"`, a dimensão de `vec0` aqui é `FLOAT[{dim}]`), SQL dinâmico, chamadas a modelos sem o nome no código, e o conteúdo que vai para APIs externas.
+- **Verificação:** `tests/test_data_view.py` (leitura e escrita, prosa e comentários ignorados, palavra inteira, pgvector/fts5/view/ORM/Chroma, classificação de modelos, nós de tabela e `QUERIES`, preenchimento sem reindexar, refresh, caminhos, resumo, Mermaid, endpoint, exportação, CLI e MCP). Aba conferida no Chromium headless (tema claro e escuro, seleção, "Abrir no grafo").
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

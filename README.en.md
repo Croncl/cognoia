@@ -503,6 +503,27 @@ layers = [
 
 Agents get the same summary with `graph_overview(mode="architecture")`.
 
+### Data and AI (`cognoia diagram --data` and the Data and AI tab)
+
+Where the project stores data and where it uses AI, found in the code text without running anything:
+
+- **Tables:** created in `.sql` files, inside strings in code (`CREATE TABLE`) or by an ORM (`__tablename__`). For each one, which functions read it (`SELECT … FROM`, `JOIN`) and which write it (`INSERT`, `UPDATE`, `DELETE`).
+- **Text and vector indexes:** `fts5`, `vec0` (sqlite-vec), pgvector (`vector(N)`), Chroma, Qdrant, LanceDB, Pinecone and FAISS, with the dimension when it is written out.
+- **AI models:** named in code or configuration, classified as chat, embedding or rerank, with the provider.
+- **AI and database libraries:** found from imports.
+- **Data paths:** model → function → index, for example `BAAI/bge-m3 → index_repository → vec_dense (write)`.
+
+In the viewer, the **Dados e IA** tab has three columns: models and libraries, files, and storage. Hover to see the links, and click to see what creates, writes and reads, with "Abrir no grafo" (open in graph).
+
+```bash
+cognoia diagram --data             # tables, indexes, models, libraries and paths (text)
+cognoia diagram --data --mermaid   # Mermaid flowchart
+cognoia diagram --data -o DATA.md  # Mermaid in a fenced block
+cognoia diagram --data --json      # everything
+```
+
+Agents get the summary with `graph_overview(mode="data")`. **Not visible:** names built at runtime, dynamic SQL, and what is sent to external APIs.
+
 ### MCP server (7 consolidated tools)
 
 Started automatically by the agents through `cognoia mcp`:
@@ -512,7 +533,7 @@ Started automatically by the agents through `cognoia mcp`:
 | `inspect_context` | context of a symbol and its neighbours; given a memory id, returns its full text |
 | `query_brain` | search across symbols and memories |
 | `trace_path` | path between two symbols |
-| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `health` |
+| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `data`, `health` |
 | `remember` | saves a memory with `what`/`why`/`where`/`learned` and `topic_key` |
 | `session_summary` | end-of-session handoff |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |

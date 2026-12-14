@@ -12,6 +12,7 @@ from typing import Any
 from tree_sitter import Language, Node, Parser
 from tree_sitter_language_pack import get_parser
 
+from cognoia.ast_engine.data_refs import attach_holders, scan_data_refs, table_nodes_from_refs
 from cognoia.ast_engine.detect import DiscoveredFile
 from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
 from cognoia.ast_engine.sql_docs import extract_markdown_doc, extract_pdf_doc, extract_sql_schema
@@ -657,12 +658,24 @@ def extract_notebook(
 
 
 def extract_file(branch: str, item: DiscoveredFile) -> FileExtraction:
-    """Extract structural nodes and edge references from a discovered file."""
+    """Extract structural nodes, edge references and data/AI references from a discovered file."""
     if item.abs_path.suffix.lower() == ".pdf":
         return extract_pdf_doc(branch=branch, rel_path=item.rel_path, abs_path=item.abs_path)
 
     text = item.abs_path.read_text(encoding="utf-8", errors="replace")
+    extraction = _extract_text(branch, item, text)
+    refs = scan_data_refs(text, language=item.language, file_kind=item.kind)
+    if refs:
+        if item.kind == "code":
+            # `CREATE TABLE` inside a string: a table node like the ones from `.sql` files
+            extraction.nodes.extend(
+                table_nodes_from_refs(branch, item.rel_path, refs, {n.id for n in extraction.nodes})
+            )
+        extraction.data_refs = attach_holders(refs, extraction.nodes, f"{branch}:{item.rel_path}::<file>")
+    return extraction
 
+
+def _extract_text(branch: str, item: DiscoveredFile, text: str) -> FileExtraction:
     if item.kind == "notebook":
         return extract_notebook(branch=branch, rel_path=item.rel_path, source_text=text)
 

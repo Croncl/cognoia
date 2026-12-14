@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cognoia.ast_engine.data_refs import DATA_REFS_VERSION
 from cognoia.ast_engine.detect import (
     DiscoveredFile,
     discover_files,
@@ -15,7 +16,7 @@ from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics
 from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.refresh import LITE_PREFIX
-from cognoia.ast_engine.resolve import resolve_raw_edges
+from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
 from cognoia.config import CognoiaConfig, load_config, load_ignore_spec
 from cognoia.git_bridge.diff import (
@@ -230,6 +231,7 @@ def index_repository(
                 language=item.language,
             )
             db.replace_file_nodes(file_id, extraction.nodes)
+            db.replace_data_refs(file_id, extraction.data_refs)
             indexed_nodes.extend(extraction.nodes)
             all_raw_edges.extend(extraction.raw_edges)
             all_direct_edges.extend(extraction.direct_edges)
@@ -240,6 +242,23 @@ def index_repository(
             dependent = discover_single_file(root, rel_path, active_cfg)
             if dependent is not None:
                 all_raw_edges.extend(extract_file(branch, dependent).raw_edges)
+
+        # Files indexed before the data/AI scanner (or an older one) get their references once,
+        # without a reindex: only the table nodes it adds (CREATE TABLE in code) are new.
+        if db.get_meta(f"data_refs:{branch}") != DATA_REFS_VERSION:
+            done = {item.rel_path for item in to_process} | to_delete
+            for rel_path, row in db.get_files_map(branch).items():
+                if rel_path in done or row["kind"] not in ("code", "schema", "config", "notebook"):
+                    continue
+                current = discover_single_file(root, rel_path, active_cfg)
+                if current is None:
+                    continue
+                extraction = extract_file(branch, current)
+                db.replace_data_refs(int(row["id"]), extraction.data_refs)
+                added = db.add_missing_nodes(int(row["id"]), extraction.nodes)
+                added_ids = {n.id for n in added}
+                indexed_nodes.extend(added)
+                all_raw_edges.extend(e for e in extraction.raw_edges if e.src_id in added_ids)
 
         if to_process or to_delete:
             # Nodes are committed before embeddings and edges; if this run dies after this
@@ -305,37 +324,14 @@ def index_repository(
             resolved = resolve_raw_edges(db, branch, all_raw_edges)
             db.upsert_edges(resolved)
 
-        # Link code nodes to SQL tables via QUERIES edges when code mentions known table names
-        table_nodes = [n for n in db.get_all_nodes(branch) if n["kind"] == "table"]
-        if table_nodes:
-            table_by_name = {t["name"]: t["id"] for t in table_nodes}
-            fts_rows = db.struct_conn.execute(
-                "SELECT entity_id, content FROM search_fts WHERE entity_type = 'code'"
-            ).fetchall()
-            query_edges: list[CodeEdgeInput] = []
-            for fts_r in fts_rows:
-                eid = fts_r["entity_id"]
-                if not eid.startswith(f"{branch}:") or "::" not in eid:
-                    continue
-                content = fts_r["content"] or ""
-                for tbl_name, tbl_id in table_by_name.items():
-                    if eid != tbl_id and tbl_name in content:
-                        query_edges.append(
-                            CodeEdgeInput(
-                                src_id=eid,
-                                dst_id=tbl_id,
-                                edge_type="QUERIES",
-                                confidence="INFERRED",
-                                source="ast",
-                            )
-                        )
-            if query_edges:
-                db.upsert_edges(query_edges)
+        # Code that reads or writes a table points at it (QUERIES), from the stored data refs
+        link_queries(db, branch)
 
         db.commit_structure()
         compute_and_store_metrics(db, branch)
         db.set_index_state(branch, git_ctx.head_sha)
         db.set_meta("index_format", INDEX_FORMAT_VERSION)
+        db.set_meta(f"data_refs:{branch}", DATA_REFS_VERSION)
 
         totals = db.stats(branch=branch)
         return IndexSummary(

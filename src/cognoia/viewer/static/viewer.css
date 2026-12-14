@@ -173,3 +173,31 @@ details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 button.btn { cursor: pointer; font: inherit; font-size: 12px; }
 .tt-warn { color: var(--warn); margin-top: 4px; }
 .theme-btn { cursor: pointer; min-width: 74px; }
+
+/* Dados e IA tab */
+#dview { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+#dview.panning { cursor: grabbing; }
+.dv-col { fill: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.dv-head { fill: var(--text); font-size: 13px; font-weight: 700; }
+.dv-n { fill: var(--muted); font-weight: 400; }
+.di { cursor: pointer; }
+.di-box { fill: var(--box); stroke: var(--box-line); stroke-width: 1.1; }
+.di:hover .di-box, .di.sel .di-box { fill: var(--hover); }
+.di.sel .di-box { stroke: var(--accent); stroke-width: 2; }
+.di-mark { fill: var(--muted); }
+.di.model .di-mark, .di.lib .di-mark { fill: var(--k-class); }
+.di.c-embedding .di-mark { fill: var(--k-mem); } .di.c-rerank .di-mark { fill: var(--k-const); }
+.di.c-vector .di-mark { fill: var(--k-mem); } .di.c-text_index .di-mark { fill: var(--k-doc); } .di.c-relational .di-mark { fill: var(--k-table); }
+.di.file .di-mark { fill: var(--k-fn); }
+.di-title { fill: var(--text); font-size: 12.5px; font-weight: 600; }
+.di-sub { fill: var(--muted); font-size: 11px; }
+.dl { fill: none; stroke-width: 1.5; opacity: .45; pointer-events: none; }
+.dl.dv-write { stroke: var(--warn); } .dl.dv-read { stroke: var(--accent); }
+.dl.dv-create { stroke: var(--k-table); stroke-dasharray: 2 3; } .dl.dv-use { stroke: var(--k-class); stroke-dasharray: 5 3; }
+.dfocus .dl { opacity: .07; } .dfocus .dl.hl { opacity: 1; stroke-width: 2.2; }
+.dfocus .di { opacity: .3; } .dfocus .di.hl { opacity: 1; }
+.lg-line.dv-write { stroke: var(--warn); } .lg-line.dv-read { stroke: var(--accent); }
+.lg-line.dv-create { stroke: var(--k-table); } .lg-line.dv-use { stroke: var(--k-class); }
+.lg-box.dv-ai { border-left: 4px solid var(--k-class); } .lg-box.dv-store { border-left: 4px solid var(--k-table); border-radius: 6px; }
+.dv-flow { margin: 2px 0 6px; }
+.dv-fl b { font-weight: 600; }

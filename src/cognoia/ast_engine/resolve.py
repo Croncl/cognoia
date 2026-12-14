@@ -270,3 +270,38 @@ def resolve_raw_edges(
                 )
             )
     return resolved
+
+
+def _table_rank(ref_path: str, table_path: str) -> tuple[int, int, int, int]:
+    return (
+        table_path != ref_path,  # a table created in the same file
+        not table_path.endswith(".sql"),  # then the schema files
+        is_test_path(table_path),  # then app code before test fixtures
+        len(table_path),
+    )
+
+
+def link_queries(db: CognoiaDB, branch: str) -> int:
+    """Rebuild the branch's QUERIES edges from stored data references (ADR-050): the symbol
+    holding a `SELECT ... FROM t`, `INSERT INTO t` or `UPDATE t SET` points at the node of
+    table `t`. Kept INFERRED: the name is matched, not the database it runs against."""
+    db.struct_conn.execute(
+        "DELETE FROM code_edges WHERE edge_type = 'QUERIES' AND src_id IN (SELECT id FROM code_nodes WHERE branch = ?)",
+        (branch,),
+    )
+    tables: dict[str, list[tuple[str, str]]] = {}
+    for n in db.get_all_nodes(branch):
+        if n["kind"] == "table" or (n["kind"] == "interface" and str(n["signature"] or "").startswith("CREATE")):
+            tables.setdefault(n["name"], []).append((n["id"], n["file_path"]))
+    if not tables:
+        return 0
+    edges: dict[tuple[str, str], CodeEdgeInput] = {}
+    for ref in db.get_data_refs(branch):
+        if ref["kind"] != "store" or ref["op"] not in ("read", "write") or ref["name"] not in tables:
+            continue
+        target = min(tables[ref["name"]], key=lambda t: _table_rank(ref["file_path"], t[1]))[0]
+        if target != ref["node_id"]:
+            edges[(ref["node_id"], target)] = CodeEdgeInput(
+                src_id=ref["node_id"], dst_id=target, edge_type="QUERIES", confidence="INFERRED", source="ast"
+            )
+    return db.upsert_edges(list(edges.values()))

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from cognoia.ast_engine.data_refs import DataRef
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput
 
 
@@ -36,3 +37,4 @@ class FileExtraction:
     nodes: list[CodeNodeInput] = field(default_factory=list)
     raw_edges: list[RawEdgeRef] = field(default_factory=list)
     direct_edges: list[CodeEdgeInput] = field(default_factory=list)
+    data_refs: list[DataRef] = field(default_factory=list)  # tables, models and AI libraries (ADR-050)

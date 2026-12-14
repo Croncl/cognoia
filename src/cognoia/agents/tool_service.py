@@ -8,6 +8,7 @@ from typing import Any
 
 from cognoia.agents.claude_hooks import _working_tree_snapshot
 from cognoia.ast_engine.architecture import architecture_summary, build_architecture
+from cognoia.ast_engine.data_view import build_data_view, data_summary
 from cognoia.ast_engine.graph_ops import (
     analyze_graph_diagnostics,
     build_nx_graph,
@@ -513,7 +514,7 @@ class CognoiaToolService:
             return result
 
     def graph_overview(self, mode: str = "stats") -> dict[str, Any]:
-        """Inspect `hubs`, `clusters`, `stats`, `diagnostics` or `architecture` for the current branch."""
+        """Inspect `hubs`, `clusters`, `stats`, `diagnostics`, `architecture` or `data` for the current branch."""
         git_ctx = get_git_context(self.repo_root)
         if mode == "health":
             return {"mode": "health", **run_health_check(self.repo_root)}
@@ -523,6 +524,9 @@ class CognoiaToolService:
             if mode == "architecture":
                 arch = build_architecture(db, git_ctx.branch, self.repo_root)
                 result: dict[str, Any] = {"mode": "architecture", **architecture_summary(arch)}
+            elif mode == "data":
+                view = build_data_view(db, git_ctx.branch, self.repo_root)
+                result = {"mode": "data", **data_summary(view)}
             elif mode == "diagnostics":
                 result = {
                     "mode": "diagnostics",

@@ -21,7 +21,7 @@ from pathlib import Path
 from cognoia.ast_engine.detect import discover_single_file
 from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.records import RawEdgeRef
-from cognoia.ast_engine.resolve import resolve_raw_edges
+from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
 from cognoia.config import CognoiaConfig, load_ignore_spec
 from cognoia.git_bridge.diff import get_commit_diff, get_working_dirty_paths, open_repository
 from cognoia.storage.db import CodeEdgeInput, CognoiaDB
@@ -126,6 +126,7 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
             language=item.language,
         )
         db.replace_file_nodes(file_id, extraction.nodes)
+        db.replace_data_refs(file_id, extraction.data_refs)
         raw_edges.extend(extraction.raw_edges)
         direct_edges.extend(extraction.direct_edges)
         done.append(item.rel_path)
@@ -133,6 +134,8 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
         db.upsert_edges(direct_edges)
     if raw_edges:
         db.upsert_edges(resolve_raw_edges(db, branch, raw_edges))
+    if done:
+        link_queries(db, branch)
     db.commit_structure()
     return done, failed
 

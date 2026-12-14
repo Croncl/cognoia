@@ -21,6 +21,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="graph" class="on">Grafo</button>
       <button data-tab="arch">Arquitetura</button>
+      <button data-tab="data">Dados e IA</button>
     </nav>
     <span id="branch" class="pill"></span>
     <div id="chips" class="chips"></div>
@@ -146,6 +147,40 @@
         <div id="a-issues"></div>
       </section>
      </div>
+     <div id="side-data" hidden>
+      <section>
+        <p class="note" id="d-note"></p>
+      </section>
+      <section>
+        <h3>Mostrar</h3>
+        <label><input type="checkbox" id="d-tests" /> Testes</label>
+        <label><input type="checkbox" id="d-tables" checked /> Tabelas comuns (SQL)</label>
+        <label><input type="checkbox" id="d-dblibs" /> Bibliotecas de banco de dados</label>
+        <label><input type="checkbox" id="d-create" /> Onde cada tabela é criada</label>
+      </section>
+      <section>
+        <h3>Caminho dos dados <small>(modelo → código → índice)</small></h3>
+        <div id="d-flows"></div>
+      </section>
+      <section>
+        <h3>Como ler</h3>
+        <div class="legend">
+          <dl>
+            <dt><span class="lg-box dv-ai"></span></dt><dd><b>Esquerda</b>: modelos de IA e bibliotecas</dd>
+            <dt><span class="lg-box"></span></dt><dd><b>Meio</b>: arquivos de código que os usam</dd>
+            <dt><span class="lg-box dv-store"></span></dt><dd><b>Direita</b>: tabelas, índices de texto e de vetores</dd>
+          </dl>
+          <h4>Ligações</h4>
+          <dl>
+            <dt><svg class="lg-line dv-write" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>grava (INSERT, UPDATE, DELETE)</dd>
+            <dt><svg class="lg-line dv-read" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>lê (SELECT … FROM, JOIN)</dd>
+            <dt><svg class="lg-line dv-create" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="2 3"/></svg></dt><dd>cria (CREATE TABLE, coleção)</dd>
+            <dt><svg class="lg-line dv-use" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="5 3"/></svg></dt><dd>usa o modelo ou a biblioteca</dd>
+          </dl>
+          <p class="note">Achado no texto do código, sem rodar nada. Não aparecem: nomes montados em tempo de execução, SQL dinâmico e o conteúdo enviado a APIs externas.</p>
+        </div>
+      </section>
+     </div>
     </aside>
     <main class="stage" id="stage">
      <div class="view" id="view-graph">
@@ -173,6 +208,17 @@
         <button id="az-fit" title="Ajustar à tela">Ajustar</button>
       </div>
       <div class="hint">Passe o mouse numa caixa ou ligação · clique para detalhes e para abrir no grafo</div>
+     </div>
+     <div class="view" id="view-data" hidden>
+      <svg id="dview" xmlns="http://www.w3.org/2000/svg">
+        <g id="d-vp"><g id="d-heads"></g><g id="d-links"></g><g id="d-items"></g></g>
+      </svg>
+      <div class="zoom">
+        <button id="dz-out" title="Diminuir">−</button>
+        <button id="dz-in" title="Aumentar">+</button>
+        <button id="dz-fit" title="Ajustar à tela">Ajustar</button>
+      </div>
+      <div class="hint">Passe o mouse numa caixa · clique para ver quem lê, grava ou usa, e para abrir no grafo</div>
      </div>
       <div id="tooltip" hidden></div>
     </main>

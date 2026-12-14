@@ -458,6 +458,27 @@ layers = [
 
 智能体可通过 `graph_overview(mode="architecture")` 获得相同的摘要。
 
+### 数据与 AI（`cognoia diagram --data` 和"Dados e IA"标签页）
+
+项目在哪里存储数据、在哪里使用 AI。这些信息从代码文本中找出，不运行任何代码：
+
+- **表：** 在 `.sql` 文件中创建、在代码字符串中创建（`CREATE TABLE`）或由 ORM 创建（`__tablename__`）。对每张表，列出读取它的函数（`SELECT … FROM`、`JOIN`）和写入它的函数（`INSERT`、`UPDATE`、`DELETE`）。
+- **全文索引和向量索引：** `fts5`、`vec0`（sqlite-vec）、pgvector（`vector(N)`）、Chroma、Qdrant、LanceDB、Pinecone 和 FAISS；维度写在代码里时一并显示。
+- **AI 模型：** 代码或配置中出现的模型，分为 chat、embedding 或 rerank，并标出提供方。
+- **AI 库和数据库库：** 从 import 中识别。
+- **数据路径：** 模型 → 函数 → 索引，例如 `BAAI/bge-m3 → index_repository → vec_dense（写入）`。
+
+在查看器中，**Dados e IA** 标签页分三列：模型和库、文件、存储。悬停可查看连线；点击可查看谁创建、写入和读取，并可点"Abrir no grafo"在图中打开。
+
+```bash
+cognoia diagram --data             # 表、索引、模型、库和路径（文本）
+cognoia diagram --data --mermaid   # Mermaid 流程图
+cognoia diagram --data -o DATA.md  # 放在代码块中的 Mermaid
+cognoia diagram --data --json      # 全部内容
+```
+
+智能体可通过 `graph_overview(mode="data")` 获得摘要。**无法识别：** 运行时拼出的名称、动态 SQL，以及发送到外部 API 的内容。
+
 ### MCP 服务器（7 个整合的 tools）
 
 由智能体通过 `cognoia mcp` 自动启动：
@@ -467,7 +488,7 @@ layers = [
 | `inspect_context` | 一个符号及其相邻节点的上下文；传入记忆 id 时返回该记忆的全文 |
 | `query_brain` | 在符号和记忆中搜索 |
 | `trace_path` | 两个符号之间的路径 |
-| `graph_overview` | `stats`、`hubs`、`clusters`、`diagnostics`、`architecture`、`health` |
+| `graph_overview` | `stats`、`hubs`、`clusters`、`diagnostics`、`architecture`、`data`、`health` |
 | `remember` | 保存带有 `what`/`why`/`where`/`learned` 和 `topic_key` 的记忆 |
 | `session_summary` | 会话结束 handoff |
 | `memory_ops` | `history`、`confirm`、`supersede`、`topics`、`suggest_topic`、`compare`、`judge` |

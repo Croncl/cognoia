@@ -706,16 +706,26 @@ def diagram(
         bool, typer.Option("--files", help="Mermaid: one arrow per pair of files instead of per pair of folders.")
     ] = False,
     tests: Annotated[bool, typer.Option("--tests", help="Include test files.")] = False,
+    data: Annotated[
+        bool,
+        typer.Option("--data", help="Data and AI instead: tables, text/vector indexes, AI models and their paths."),
+    ] = False,
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Write to a file; .md wraps the Mermaid in a code fence.")
     ] = None,
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Architecture without tokens: folders in layers, their links, cycles and layer violations (ADR-046)."""
+    """Architecture without tokens: folders in layers, their links, cycles and layer violations (ADR-046).
+
+    With --data: tables, text and vector indexes, AI models and libraries, and which code
+    reads or writes them (ADR-050)."""
     from cognoia.ast_engine.architecture import architecture_summary, build_architecture, to_mermaid
 
     root = _resolve_root(path)
     git_ctx = get_git_context(root)
+    if data:
+        _diagram_data(root, git_ctx.branch, mermaid=mermaid, json_output=json_output, tests=tests, output=output)
+        return
     with CognoiaDB(root, enable_vec=False) as db:
         arch = build_architecture(db, git_ctx.branch, root, include_tests=tests)
     if json_output:
@@ -731,6 +741,50 @@ def diagram(
         return
     output.write_text(text, encoding="utf-8")
     console.print(f"[green]Wrote[/green] {output}")
+
+
+def _diagram_data(
+    root: Path, branch: str, *, mermaid: bool, json_output: bool, tests: bool, output: Path | None
+) -> None:
+    from cognoia.ast_engine.data_view import build_data_view, data_summary, data_to_mermaid
+
+    with CognoiaDB(root, enable_vec=False) as db:
+        view = build_data_view(db, branch, root, include_tests=tests)
+    if json_output:
+        text = json.dumps(view, indent=2, ensure_ascii=False) + "\n"
+    elif mermaid or (output is not None and output.suffix.lower() in (".md", ".mmd")):
+        text = data_to_mermaid(view)
+        if output is not None and output.suffix.lower() == ".md":
+            text = f"# Data and AI ({branch})\n\n```mermaid\n{text}```\n"
+    else:
+        text = _data_text(data_summary(view, limit=200))
+    if output is None:
+        typer.echo(text, nl=False)
+        return
+    output.write_text(text, encoding="utf-8")
+    console.print(f"[green]Wrote[/green] {output}")
+
+
+def _data_text(s: dict) -> str:
+    t = s["totals"]
+    lines = [
+        (
+            f"Branch {s['branch']}: {t['vector']} vector indexes, {t['text_index']} text indexes, "
+            f"{t['relational']} tables, {t['models']} AI models, {t['libraries']} libraries in {t['files']} files"
+        )
+    ]
+    for title, key in (
+        ("Vector indexes", "vector_stores"),
+        ("Text indexes", "text_indexes"),
+        ("Tables", "tables"),
+        ("AI models", "models"),
+        ("Libraries", "libraries"),
+        ("Paths from a model to an index", "flows"),
+    ):
+        if s[key]:
+            lines += ["", f"{title}:"] + [f"  {x}" for x in s[key]]
+    lines += ["", f"Not visible: {s['not_visible']}."]
+    return "\n".join(lines) + "\n"
 
 
 def _architecture_text(s: dict) -> str:

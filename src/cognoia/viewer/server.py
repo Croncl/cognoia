@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from cognoia.ast_engine.architecture import build_architecture
+from cognoia.ast_engine.data_view import build_data_view
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.storage.db import CognoiaDB
@@ -33,17 +34,20 @@ def _render_html(
     embedded_data: dict[str, Any] | None = None,
     embedded_diag: dict[str, Any] | None = None,
     embedded_arch: dict[str, Any] | None = None,
+    embedded_dataview: dict[str, Any] | None = None,
 ) -> str:
     """Assemble the single-page viewer (HTML + inlined CSS/JS, optionally with embedded data)."""
     page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
     css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
-    js = "\n".join((_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js"))
+    js = "\n".join((_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js"))
     if embedded_data is not None:
         js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
     if embedded_diag is not None:
         js = js.replace("/*__DIAG__*/null", _json_for_script(embedded_diag), 1)
     if embedded_arch is not None:
         js = js.replace("/*__ARCH__*/null", _json_for_script(embedded_arch), 1)
+    if embedded_dataview is not None:
+        js = js.replace("/*__DATAVIEW__*/null", _json_for_script(embedded_dataview), 1)
     return page.replace("/*__CSS__*/", css, 1).replace("/*__JS__*/", js, 1)
 
 
@@ -273,8 +277,13 @@ def export_graph_file(repo_root: Path, output_path: Path) -> Path:
             "plain": build_architecture(db, git_ctx.branch, root),
             "tests": build_architecture(db, git_ctx.branch, root, include_tests=True),
         }
+        dataview = {
+            "plain": build_data_view(db, git_ctx.branch, root),
+            "tests": build_data_view(db, git_ctx.branch, root, include_tests=True),
+        }
     out.write_text(
-        _render_html(embedded_data=payload, embedded_diag=diag, embedded_arch=arch), encoding="utf-8"
+        _render_html(embedded_data=payload, embedded_diag=diag, embedded_arch=arch, embedded_dataview=dataview),
+        encoding="utf-8",
     )
     return out
 
@@ -406,6 +415,14 @@ def make_viewer_handler(
                 with CognoiaDB(resolved, enable_vec=False) as db:
                     arch = build_architecture(db, git_ctx.branch, resolved, include_tests=tests)
                 self._send_json(arch)
+                return
+
+            if url.path == "/api/data":
+                tests = parse_qs(url.query).get("tests", ["0"])[0] == "1"
+                git_ctx = get_git_context(resolved)
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    view = build_data_view(db, git_ctx.branch, resolved, include_tests=tests)
+                self._send_json(view)
                 return
 
             if self.path.startswith("/api/history/"):

@@ -467,7 +467,12 @@ function openPath(path) {
   if (first) { goTo(first.id); if (S.layout.rowById.has(first.id)) return; }
   searchFor(path); // not in the shown subset (large repo): leave it in the search box
 }
-window.CognoiaViewer = { openPath, searchFor, fit: () => S.layout && fit(), select };
+function openNode(id, path) {
+  if (!S.layout) return;
+  if (S.nodes.has(id)) { goTo(id); if (S.layout.rowById.has(id)) return; }
+  openPath(path);
+}
+window.CognoiaViewer = { openPath, openNode, searchFor, fit: () => S.layout && fit(), select };
 
 // ---------- presence: lets `cognoia view` stop when the last tab closes ----------
 if (!EMBEDDED_DATA) {

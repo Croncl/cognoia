@@ -378,16 +378,18 @@ function zoomAt(mx, my, f) {
 async function setTab(tab) {
   AS.tab = tab;
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
-  const arch = tab === 'arch';
+  const arch = tab === 'arch', data = tab === 'data', graph = tab === 'graph';
   $('view-arch').hidden = !arch; $('side-arch').hidden = !arch;
-  $('view-graph').hidden = arch; $('side-graph').hidden = arch;
+  $('view-data').hidden = !data; $('side-data').hidden = !data;
+  $('view-graph').hidden = !graph; $('side-graph').hidden = !graph;
   tip.hidden = true;
   window.CognoiaViewer?.select(null); AS.selected = null;
-  history.replaceState(null, '', arch ? '#arquitetura' : location.pathname + location.search);
-  if (!arch) {
+  history.replaceState(null, '', arch ? '#arquitetura' : data ? '#dados' : location.pathname + location.search);
+  if (graph) {
     if (!AS.graphSeen) { AS.graphSeen = true; window.CognoiaViewer?.fit(); }
     return;
   }
+  if (data) { window.CognoiaData?.show(); return; }
   if (!AS.data) {
     $('a-note').textContent = 'Carregando…';
     try { await load(); } catch (err) { $('a-note').textContent = 'Não foi possível carregar a arquitetura: ' + err; return; }
@@ -395,6 +397,8 @@ async function setTab(tab) {
   }
   if (!AS.fitted) { AS.fitted = true; fit(); }
 }
+// The data tab (data.js) switches tabs through this; `start` is for a page opened on another tab.
+window.CognoiaTabs = { setTab, start: (tab) => { AS.graphSeen = false; setTab(tab); } };
 
 // ---------- events ----------
 $('tabs').addEventListener('click', (e) => { const t = e.target.dataset.tab; if (t && t !== AS.tab) setTab(t); });
@@ -467,5 +471,5 @@ window.addEventListener('resize', () => { if (AS.tab === 'arch' && AS.cam.k <= 0
 $('a-defs').innerHTML = ['code', 'sql', 'inferred', 'cycle', 'viol'].map((c) =>
   `<marker id="am-${c}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="am-arrow ${c}" d="M0,1 L10,5 L0,9 z"/></marker>`).join('');
 
-if (location.hash === '#arquitetura') { AS.graphSeen = false; setTab('arch'); }
+if (location.hash === '#arquitetura') window.CognoiaTabs.start('arch');
 })();

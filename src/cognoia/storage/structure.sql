@@ -102,3 +102,18 @@ CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+
+-- Onde cada arquivo toca dados e IA (ADR-050): tabelas e índices criados/lidos/escritos,
+-- modelos de IA citados e bibliotecas de IA/banco importadas. Some com o arquivo (CASCADE).
+CREATE TABLE IF NOT EXISTS data_refs (
+    file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    node_id   TEXT NOT NULL,    -- símbolo que contém a linha (ou o nó do arquivo)
+    kind      TEXT NOT NULL,    -- 'store' | 'model' | 'library'
+    name      TEXT NOT NULL,
+    op        TEXT NOT NULL,    -- store: 'create' | 'read' | 'write'; model: 'use'; library: 'import'
+    line      INTEGER,
+    engine    TEXT,             -- store: table, view, fts5, vec0, pgvector, chroma...; model: chat | embedding | rerank; library: categoria
+    detail    TEXT,             -- modelo: provedor; biblioteca: módulo; create: início do comando
+    dim       INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_data_refs_file ON data_refs(file_id);

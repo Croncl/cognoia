@@ -210,6 +210,56 @@ class CodeGraphStore(StoreBase):
                     (edge["src_id"], edge["dst_id"], edge["edge_type"], edge["confidence"], edge["source"]),
                 )
 
+    def add_missing_nodes(self, file_id: int, nodes: list[CodeNodeInput]) -> list[CodeNodeInput]:
+        """Insert the nodes of `file_id` that are not stored yet, leaving the others (and their
+        edges and embeddings) alone. Returns the inserted ones."""
+        have = set(self.get_nodes_for_file(file_id))
+        added = [n for n in nodes if n.id not in have]
+        for node in added:
+            cur = self.struct_conn.execute(
+                """
+                INSERT OR IGNORE INTO code_nodes(
+                    id, branch, file_id, kind, name, signature,
+                    start_line, end_line, signature_hash, body_hash
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (node.id, node.branch, file_id, node.kind, node.name, node.signature,
+                 node.start_line, node.end_line, node.signature_hash, node.body_hash),
+            )
+            if cur.rowcount:
+                self.struct_conn.execute(
+                    "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES ('code', ?, ?, ?)",
+                    (node.id, node.name, node.content_for_fts or (node.signature or node.name)),
+                )
+        return added
+
+    def replace_data_refs(self, file_id: int, refs: list) -> None:
+        """Store what one file does with tables, models and AI libraries (`DataRef`s, ADR-050)."""
+        self.struct_conn.execute("DELETE FROM data_refs WHERE file_id = ?", (file_id,))
+        self.struct_conn.executemany(
+            """
+            INSERT INTO data_refs(file_id, node_id, kind, name, op, line, engine, detail, dim)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [(file_id, r.node_id, r.kind, r.name, r.op, r.line, r.engine, r.detail, r.dim) for r in refs],
+        )
+
+    def get_data_refs(self, branch: str) -> list[sqlite3.Row]:
+        """Every data/AI reference of a branch, with the file path and the holder's name."""
+        return self.struct_conn.execute(
+            """
+            SELECT d.node_id, d.kind, d.name, d.op, d.line, d.engine, d.detail, d.dim,
+                   f.path AS file_path, cn.name AS symbol, cn.kind AS symbol_kind
+            FROM data_refs d
+            JOIN files f ON f.id = d.file_id
+            LEFT JOIN code_nodes cn ON cn.id = d.node_id
+            WHERE f.branch = ?
+            ORDER BY f.path, d.line
+            """,
+            (branch,),
+        ).fetchall()
+
     def upsert_edges(self, edges: list[CodeEdgeInput]) -> int:
         """Insert edges whose endpoints both exist in `code_nodes`."""
         if not edges:
