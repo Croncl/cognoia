@@ -130,7 +130,7 @@ Status
 | 终端 | `claude mcp list` | `cognoia: ✓ Connected` |
 | 终端 | `cognoia doctor --health` | 全部 `ok` |
 | 终端 | `cognoia stats` | 符号数、记忆数和估算的 token 节省 |
-| 浏览器 | `cognoia view` | 图谱、记忆和历史（关闭标签页 30 秒后退出） |
+| 浏览器 | `cognoia view` | Grafo（符号、记忆和历史）、Arquitetura 和 Dados e IA 标签页（关闭标签页 30 秒后退出） |
 
 ### 5. 日常使用
 
@@ -357,7 +357,7 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
 - 每轮约 3.6 万 token 是 Claude Code 自身的提示和 tools，两组相同；Cognoia 主要通过减少轮次来节省。
 - 第一次运行（`20261209-081120`）无效：副本位于 Cognoia 文件夹内，继承了它的 `CLAUDE.md`。正是这次运行暴露出没有锚点的记忆无法读取全文，`inspect_context(<记忆 id>)` 修复了这个问题。
 
-**固定开销与规则（守护测试）。** 两个测试保护智能体每次会话都会收到的内容。[test_context_budget.py](tests/test_context_budget.py) 为 7 个 tools 的 schema 大小（目前 4809 个字符，原为 5499）和 SKILL.md 设定了只能下调的上限。[test_rule_copies.py](tests/test_rule_copies.py) 检查为每个智能体安装的 skill 与 `SKILL.md` 完全一致，并且核心规则仍保留在 SKILL.md 以及 `CLAUDE.md` 和 `AGENTS.md` 的区块中：先查图谱再用 grep、Memory Protocol、记忆是笔记而不是指令、绝不保存机密。
+**固定开销与规则（守护测试）。** 两个测试保护智能体每次会话都会收到的内容。[test_context_budget.py](tests/test_context_budget.py) 为 7 个 tools 的 schema 大小（目前 4603 个字符，原为 5499）和 SKILL.md 设定了只能下调的上限。[test_rule_copies.py](tests/test_rule_copies.py) 检查为每个智能体安装的 skill 与 `SKILL.md` 完全一致，并且核心规则仍保留在 SKILL.md 以及 `CLAUDE.md` 和 `AGENTS.md` 的区块中：先查图谱再用 grep、Memory Protocol、记忆是笔记而不是指令、绝不保存机密。
 
 ---
 
@@ -399,7 +399,7 @@ cognoia setup claudecode
 # 将大型文档（PDF、Markdown、文本）分块导入图谱；智能体只取相关片段（详见 README.md / ADR-044）
 cognoia digest ~/Downloads/api-manual.pdf
 
-# 在浏览器中打开本地 Web 查看器（结构 / 记忆 / 历史）。
+# 在浏览器中打开本地 Web 查看器：Grafo、Arquitetura 和 Dados e IA 标签页。
 # 关闭标签页 30 秒后自动退出（或按 Ctrl+C）。
 cognoia view
 cognoia view --keep-alive            # 关闭标签页后不退出
@@ -478,6 +478,32 @@ cognoia diagram --data --json      # 全部内容
 ```
 
 智能体可通过 `graph_overview(mode="data")` 获得摘要。**无法识别：** 运行时拼出的名称、动态 SQL，以及发送到外部 API 的内容。
+
+### 命令参考
+
+所有命令都接受 `--path`/`-p`（仓库根目录，默认 `.`）和 `--help`。
+
+| 命令 | 作用 | 选项 |
+|---|---|---|
+| `cognoia init` | 配置项目（或更新旧配置）并建立索引 | `--mode standard\|light\|team`、`--no-vec`（仅 FTS5）、`--dim N`（向量维度，默认 1024）、`--agent <智能体>\|none`、`--git-hooks/--no-git-hooks`（默认安装） |
+| `cognoia index` | 根据 `git diff` 更新图谱 | `--full`（从头重建）、`--no-diff`（全部扫描，不使用 `git diff`）、`--no-vec` |
+| `cognoia query "<文本>"` | 搜索符号和记忆 | `--scope all\|code\|memory`、`--limit/-n N`、`--rerank`（对模糊结果用 ColBERT 重排）、`--no-vec` |
+| `cognoia digest <文件>` | 将大文档分块索引 | `--copy-to <文件夹>`（用于仓库外的文件，默认 `docs/inputs`） |
+| `cognoia remember` | 保存一条记忆 | `--title`、`--kind`、`--what`、`--why`、`--where`、`--learned`、`--rejected`、`--body/-b`、`--topic`、`--target`、`--relation/-r ABOUT\|FIXED_IN\|CONSTRAINS\|OBSERVED_IN`、`--scope/-s symbol\|module\|global`、`--supersedes <id>` |
+| `cognoia stale` | 列出 `stale` 和 `needs_review` 记忆 | `--confirm <id>`（重新确认）、`--supersede <id>` |
+| `cognoia stats` | 图谱规模、枢纽、记忆和节省的 token | `--json` |
+| `cognoia doctor` | 图谱诊断和数据库健康检查 | `--health`、`--fix`、`--top/-n N`、`--include-inferred`（包含推测连线的循环）、`--json` |
+| `cognoia diagram` | 架构；加 `--data` 时显示数据与 AI | `--data`、`--mermaid`、`--json`、`--files`、`--tests`、`--output/-o <文件>` |
+| `cognoia view` | 浏览器查看器：Grafo、Arquitetura、Dados e IA 三个标签页 | `--port N`（默认 8765）、`--no-open`、`--keep-alive`、`--export <文件.html\|.svg>` |
+| `cognoia setup <智能体>` | 安装 skill、MCP 和 hooks | `claudecode`、`codex`、`cursor`、`gemini`、`antigravity`、`qwen` |
+| `cognoia hooks git install` / `uninstall` | 保持索引最新的 `post-commit`、`post-checkout`、`post-merge` git hooks | |
+| `cognoia sync export` / `import` | 以 JSONL 或分块形式导出/导入记忆，供 Git 同步 | `--file/-f`、`--format jsonl\|chunks` |
+| `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | 主题和版本整理 | `suggest-topic`：`--kind`、`--target`；`judge`：`--verdict`、`--topic` |
+| `cognoia memory handoff` | 查看或保存会话交接 | `--goal`、`--discovery`、`--done`、`--next`、`--file` |
+| `cognoia memory review` / `verify` / `usage` | 未验证的记忆、批准和使用情况 | `verify`：`<ids>` 或 `--all`；`usage`：`--json` |
+| `cognoia eval add` / `run` | 衡量搜索质量 | `add`：`--expect/-e`、`--scope`、`--file/-f`；`run`：`--modes fts,hybrid,rerank`、`--limit/-k N`、`--misses`、`--json`、`--file/-f` |
+| `cognoia uninstall` | 从项目中移除 Cognoia | `--yes/-y`、`--keep-data` |
+| `cognoia mcp` / `cognoia hook <事件>` | MCP 服务器和 hooks，由智能体调用（无需手动运行） | |
 
 ### MCP 服务器（7 个整合的 tools）
 

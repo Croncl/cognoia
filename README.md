@@ -131,7 +131,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | tudo `ok` |
 | Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
-| Navegador | `cognoia view` | grafo, memórias e histórico (encerra 30 s após fechar a aba) |
+| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura e Dados e IA (encerra 30 s após fechar a aba) |
 
 ### 5. No dia a dia
 
@@ -402,7 +402,7 @@ O que os números dizem:
 - Cerca de 36 mil tokens por turno são o prompt e as tools do próprio Claude Code, iguais nos dois braços; o Cognoia economiza principalmente quando evita turnos.
 - O primeiro run (`20261209-081120`) é inválido: as cópias ficavam dentro da pasta do Cognoia e herdavam o `CLAUDE.md` dele. Foi ele que revelou que memórias sem âncora não tinham como ter o texto completo lido, o que o `inspect_context(<id da memória>)` corrigiu.
 
-**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4809 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
+**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4603 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
 
 ---
 
@@ -444,7 +444,7 @@ cognoia setup claudecode
 # Leva um documento grande (PDF, Markdown, texto) para o grafo, em trechos
 cognoia digest ~/Downloads/manual-da-api.pdf    # copia para docs/inputs/ e indexa
 
-# Abre o visualizador web local (Estrutura / Memórias / Histórico) no navegador.
+# Abre o visualizador web local no navegador: abas Grafo, Arquitetura e Dados e IA.
 # Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # não encerra ao fechar a aba
@@ -523,6 +523,32 @@ cognoia diagram --data --json      # tudo
 ```
 
 Agentes recebem o resumo com `graph_overview(mode="data")`. **Não aparecem:** nomes montados em tempo de execução, SQL dinâmico e o conteúdo enviado a APIs externas.
+
+### Referência de comandos
+
+Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `--help`.
+
+| Comando | O que faz | Opções |
+|---|---|---|
+| `cognoia init` | configura o projeto (ou atualiza uma configuração antiga) e indexa | `--mode standard\|light\|team`, `--no-vec` (só FTS5), `--dim N` (dimensão dos vetores, padrão 1024), `--agent <agente>\|none`, `--git-hooks/--no-git-hooks` (padrão: instala) |
+| `cognoia index` | atualiza o grafo pelo `git diff` | `--full` (refaz do zero), `--no-diff` (varre tudo em vez de usar o `git diff`), `--no-vec` |
+| `cognoia query "<texto>"` | busca em símbolos e memórias | `--scope all\|code\|memory`, `--limit/-n N`, `--rerank` (ColBERT nos casos ambíguos), `--no-vec` |
+| `cognoia digest <arquivos>` | indexa documentos grandes em trechos | `--copy-to <pasta>` (para arquivos de fora do repositório, padrão `docs/inputs`) |
+| `cognoia remember` | salva uma memória | `--title`, `--kind`, `--what`, `--why`, `--where`, `--learned`, `--rejected`, `--body/-b`, `--topic`, `--target`, `--relation/-r ABOUT\|FIXED_IN\|CONSTRAINS\|OBSERVED_IN`, `--scope/-s symbol\|module\|global`, `--supersedes <id>` |
+| `cognoia stale` | lista memórias `stale` e `needs_review` | `--confirm <id>` (revalida), `--supersede <id>` |
+| `cognoia stats` | tamanho do grafo, hubs, memórias e tokens economizados | `--json` |
+| `cognoia doctor` | diagnóstico do grafo e saúde do banco | `--health`, `--fix`, `--top/-n N`, `--include-inferred` (ciclos com ligações por palpite), `--json` |
+| `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>` |
+| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>` |
+| `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
+| `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
+| `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |
+| `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | curadoria de tópicos e versões | `suggest-topic`: `--kind`, `--target`; `judge`: `--verdict`, `--topic` |
+| `cognoia memory handoff` | mostra ou grava o handoff da sessão | `--goal`, `--discovery`, `--done`, `--next`, `--file` |
+| `cognoia memory review` / `verify` / `usage` | memórias não verificadas, aprovação e uso | `verify`: `<ids>` ou `--all`; `usage`: `--json` |
+| `cognoia eval add` / `run` | mede a qualidade da busca | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
+| `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
+| `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |
 
 ### Servidor MCP (7 tools consolidadas)
 
