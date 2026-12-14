@@ -13,9 +13,9 @@ from cognoia.agents.claude_hooks import handle_prompt_submit, handle_session_sta
 from cognoia.agents.mcp_server import CognoiaToolService
 from cognoia.cli import app
 from cognoia.config import ensure_gitignore_entries
+from cognoia.health import run_health_check
 from cognoia.memory_engine.safety import find_secrets, load_trust
 from cognoia.storage.db import CognoiaDB
-from cognoia.storage.health import run_health_check
 
 runner = CliRunner()
 FAKE_GH_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"  # built at runtime: not a real token

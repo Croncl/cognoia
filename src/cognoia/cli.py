@@ -36,6 +36,7 @@ from cognoia.config import (
 )
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
+from cognoia.health import run_health_check
 from cognoia.memory_engine.anchors import resolve_anchors
 from cognoia.memory_engine.embeddings import get_embedder
 from cognoia.memory_engine.evaluation import (
@@ -69,7 +70,6 @@ from cognoia.memory_engine.safety import (
     split_by_trust,
 )
 from cognoia.storage.db import CognoiaDB
-from cognoia.storage.health import run_health_check
 from cognoia.storage.sync_jsonl import (
     export_chunks,
     export_memories,

@@ -305,6 +305,8 @@ def _diagnostics(
         ia, ib = instability[a], instability[b]
         if edge_class[(a, b)] != "code" or ia is None or ib is None:
             continue
+        if fan_in[b] <= 1:  # used only by `a`: a private part of it (a mixin, a helper split off)
+            continue
         if ia <= _STABLE_MAX_I and fan_in[a] >= _STABLE_MIN_FAN_IN and ib >= _UNSTABLE_MIN_I:
             unstable_deps.append({"src": a, "dst": b, "weight": w, "src_instability": ia, "dst_instability": ib})
     unstable_deps.sort(key=lambda e: (e["src_instability"] - e["dst_instability"], -e["weight"]))

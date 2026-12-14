@@ -13,8 +13,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from cognoia.ast_engine.indexer import find_stale_branches, prune_stale_branches
 from cognoia.config import memory_db_path, structure_db_path
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.memory_engine.safety import find_secrets, redact_secrets, split_by_trust
 from cognoia.storage.db import MEMORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION, CognoiaDB
 
 _RANK = {"ok": 0, "warn": 1, "error": 2}
@@ -177,7 +179,6 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
             checks.append(_check("index:freshness", "ok", f"up to date ({state['updated_at']})"))
 
         # 4b. Graphs of branches that were deleted (they leak into nothing, but waste space)
-        from cognoia.ast_engine.indexer import find_stale_branches, prune_stale_branches
 
         stale_branches = find_stale_branches(db, root, branch)
         if stale_branches and fix:
@@ -200,7 +201,6 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
             )
 
         # 4c. Secrets: every version counts, superseded ones stay in the (shared) memory.db
-        from cognoia.memory_engine.safety import find_secrets, redact_secrets, split_by_trust
 
         all_memories = db.list_memories()
         leaking = [m for m in all_memories if find_secrets(m.title, m.body)]

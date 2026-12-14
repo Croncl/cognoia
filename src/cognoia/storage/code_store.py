@@ -1,0 +1,416 @@
+"""Files, code nodes, edges, full-text search and index state in `structure.db`.
+
+A mixin of `CognoiaDB`: use it through `CognoiaDB`, never alone.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from cognoia.storage.base import StoreBase
+from cognoia.storage.records import CodeEdgeInput, CodeNodeInput, _sanitize_fts_query, utc_now_iso
+
+
+class CodeGraphStore(StoreBase):
+    def get_meta(self, key: str) -> str | None:
+        row = self.struct_conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.struct_conn.execute(
+            "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        self.struct_conn.commit()
+
+    def get_index_state(self, branch: str) -> sqlite3.Row | None:
+        return self.struct_conn.execute(
+            "SELECT branch, last_commit_sha, updated_at FROM index_state WHERE branch = ?",
+            (branch,),
+        ).fetchone()
+
+    def clear_index_state(self, branch: str) -> None:
+        """Mark `branch` as not fully indexed (committed with the next structure commit)."""
+        self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))
+
+    def set_index_state(self, branch: str, commit_sha: str) -> None:
+        self.struct_conn.execute(
+            """
+            INSERT INTO index_state(branch, last_commit_sha, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(branch) DO UPDATE SET
+                last_commit_sha = excluded.last_commit_sha,
+                updated_at = excluded.updated_at
+            """,
+            (branch, commit_sha, utc_now_iso()),
+        )
+        self.struct_conn.commit()
+
+    def get_files_map(self, branch: str) -> dict[str, sqlite3.Row]:
+        rows = self.struct_conn.execute(
+            "SELECT id, path, file_hash, kind, language FROM files WHERE branch = ?",
+            (branch,),
+        ).fetchall()
+        return {row["path"]: row for row in rows}
+
+    def upsert_file(
+        self,
+        branch: str,
+        path: str,
+        file_hash: str,
+        kind: str,
+        language: str | None,
+    ) -> int:
+        now = utc_now_iso()
+        self.struct_conn.execute(
+            """
+            INSERT INTO files(branch, path, file_hash, kind, language, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(branch, path) DO UPDATE SET
+                file_hash = excluded.file_hash,
+                kind = excluded.kind,
+                language = excluded.language,
+                updated_at = excluded.updated_at
+            """,
+            (branch, path, file_hash, kind, language, now),
+        )
+        row = self.struct_conn.execute(
+            "SELECT id FROM files WHERE branch = ? AND path = ?",
+            (branch, path),
+        ).fetchone()
+        assert row is not None
+        return int(row["id"])
+
+    def delete_file(self, branch: str, path: str) -> list[str]:
+        """Delete a file and its cascading nodes/FTS entries, returning deleted node IDs."""
+        row = self.struct_conn.execute(
+            "SELECT id FROM files WHERE branch = ? AND path = ?",
+            (branch, path),
+        ).fetchone()
+        if row is None:
+            return []
+        file_id = int(row["id"])
+        node_rows = self.struct_conn.execute(
+            "SELECT id FROM code_nodes WHERE file_id = ?",
+            (file_id,),
+        ).fetchall()
+        node_ids = [r["id"] for r in node_rows]
+        if node_ids:
+            placeholders = ",".join("?" for _ in node_ids)
+            self.struct_conn.execute(
+                f"DELETE FROM search_fts WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                node_ids,
+            )
+            self.struct_conn.execute(
+                f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                node_ids,
+            )
+            if self.vec_loaded:
+                self.struct_conn.execute(
+                    f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                    node_ids,
+                )
+        self.struct_conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        self.struct_conn.commit()
+        return node_ids
+
+    # ------------------------------------------------------------------
+    # Code nodes & edges
+    # ------------------------------------------------------------------
+
+    def get_nodes_for_file(self, file_id: int) -> dict[str, sqlite3.Row]:
+        rows = self.struct_conn.execute(
+            "SELECT * FROM code_nodes WHERE file_id = ?",
+            (file_id,),
+        ).fetchall()
+        return {row["id"]: row for row in rows}
+
+    def replace_file_nodes(self, file_id: int, nodes: list[CodeNodeInput]) -> None:
+        """Replace all `code_nodes` and their `search_fts` entries for a given `file_id`."""
+        old_rows = self.struct_conn.execute(
+            "SELECT id FROM code_nodes WHERE file_id = ?",
+            (file_id,),
+        ).fetchall()
+        old_ids = {r["id"] for r in old_rows}
+        new_ids = {n.id for n in nodes}
+        removed_ids = sorted(old_ids - new_ids)
+
+        if old_ids:
+            old_list = sorted(old_ids)
+            placeholders = ",".join("?" for _ in old_list)
+            self.struct_conn.execute(
+                f"DELETE FROM search_fts WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                old_list,
+            )
+            # Always refresh outgoing edges from this file; only drop incoming edges to removed symbols.
+            self.struct_conn.execute(
+                f"DELETE FROM code_edges WHERE src_id IN ({placeholders})",
+                old_list,
+            )
+            if removed_ids:
+                rem_placeholders = ",".join("?" for _ in removed_ids)
+                self.struct_conn.execute(
+                    f"DELETE FROM code_edges WHERE dst_id IN ({rem_placeholders})",
+                    removed_ids,
+                )
+
+        # Temporarily disable FK cascade delete for surviving node IDs' incoming edges
+        if old_ids:
+            surviving_edges = self.struct_conn.execute(
+                f"""
+                SELECT src_id, dst_id, edge_type, confidence, source
+                FROM code_edges
+                WHERE dst_id IN ({",".join("?" for _ in old_ids)})
+                """,
+                sorted(old_ids),
+            ).fetchall()
+        else:
+            surviving_edges = []
+
+        self.struct_conn.execute("DELETE FROM code_nodes WHERE file_id = ?", (file_id,))
+
+        for node in nodes:
+            self.struct_conn.execute(
+                """
+                INSERT INTO code_nodes(
+                    id, branch, file_id, kind, name, signature,
+                    start_line, end_line, signature_hash, body_hash
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    node.id,
+                    node.branch,
+                    file_id,
+                    node.kind,
+                    node.name,
+                    node.signature,
+                    node.start_line,
+                    node.end_line,
+                    node.signature_hash,
+                    node.body_hash,
+                ),
+            )
+            fts_content = node.content_for_fts or (node.signature or node.name)
+            self.struct_conn.execute(
+                """
+                INSERT INTO search_fts(entity_type, entity_id, title, content)
+                VALUES ('code', ?, ?, ?)
+                """,
+                (node.id, node.name, fts_content),
+            )
+
+        for edge in surviving_edges:
+            if edge["dst_id"] in new_ids:
+                self.struct_conn.execute(
+                    """
+                    INSERT OR IGNORE INTO code_edges(src_id, dst_id, edge_type, confidence, source)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (edge["src_id"], edge["dst_id"], edge["edge_type"], edge["confidence"], edge["source"]),
+                )
+
+    def upsert_edges(self, edges: list[CodeEdgeInput]) -> int:
+        """Insert edges whose endpoints both exist in `code_nodes`."""
+        if not edges:
+            return 0
+        existing = {
+            r["id"]
+            for r in self.struct_conn.execute("SELECT id FROM code_nodes").fetchall()
+        }
+        inserted = 0
+        for edge in edges:
+            if edge.src_id in existing and edge.dst_id in existing:
+                self.struct_conn.execute(
+                    """
+                    INSERT OR REPLACE INTO code_edges(src_id, dst_id, edge_type, confidence, source)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (edge.src_id, edge.dst_id, edge.edge_type, edge.confidence, edge.source),
+                )
+                inserted += 1
+        return inserted
+
+    def commit_structure(self) -> None:
+        self.struct_conn.commit()
+
+    def list_indexed_branches(self) -> list[str]:
+        rows = self.struct_conn.execute(
+            "SELECT branch FROM index_state UNION SELECT DISTINCT branch FROM files ORDER BY 1"
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def clear_branch_structure(self, branch: str) -> None:
+        """Remove all structural rows for a branch before a `--full` reindex."""
+        node_ids = [
+            r["id"]
+            for r in self.struct_conn.execute(
+                "SELECT id FROM code_nodes WHERE branch = ?", (branch,)
+            ).fetchall()
+        ]
+        tables = ["search_fts", "vec_sparse"] + (["vec_dense"] if self.vec_loaded else [])
+        # Chunked: a large repo has far more nodes than SQLite's bound-variable limit (32766).
+        for i in range(0, len(node_ids), 500):
+            chunk = node_ids[i : i + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for table in tables:
+                self.struct_conn.execute(
+                    f"DELETE FROM {table} WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
+                    chunk,
+                )
+        self.struct_conn.execute("DELETE FROM files WHERE branch = ?", (branch,))
+        self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))
+        self.struct_conn.commit()
+
+    def find_nodes_by_name(self, name: str, branch: str | None = None) -> list[sqlite3.Row]:
+        if branch:
+            return self.struct_conn.execute(
+                """
+                SELECT cn.*, f.path AS file_path
+                FROM code_nodes cn
+                JOIN files f ON f.id = cn.file_id
+                WHERE cn.name = ? AND cn.branch = ?
+                """,
+                (name, branch),
+            ).fetchall()
+        return self.struct_conn.execute(
+            """
+            SELECT cn.*, f.path AS file_path
+            FROM code_nodes cn
+            JOIN files f ON f.id = cn.file_id
+            WHERE cn.name = ?
+            """,
+            (name,),
+        ).fetchall()
+
+    def node_content(self, node_id: str) -> str:
+        """Full indexed text of one node (a document chunk is stored whole, ADR-044)."""
+        row = self.struct_conn.execute(
+            "SELECT content FROM search_fts WHERE entity_type = 'code' AND entity_id = ? LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        return str(row[0]) if row else ""
+
+    def search_text(self, entity_type: str, entity_id: str, max_chars: int = 3000) -> str:
+        """Indexed title + content of one entity (beginning only), for relevance checks."""
+        row = self.struct_conn.execute(
+            "SELECT title, content FROM search_fts WHERE entity_type = ? AND entity_id = ? LIMIT 1",
+            (entity_type, entity_id),
+        ).fetchone()
+        return f"{row[0]} {row[1]}"[:max_chars] if row else ""
+
+    def node_ids_of_kinds(self, node_ids: list[str], kinds: tuple[str, ...]) -> set[str]:
+        """Subset of `node_ids` whose node kind is in `kinds`."""
+        found: set[str] = set()
+        kind_marks = ",".join("?" for _ in kinds)
+        for i in range(0, len(node_ids), 500):
+            chunk = node_ids[i : i + 500]
+            marks = ",".join("?" for _ in chunk)
+            found.update(
+                r[0]
+                for r in self.struct_conn.execute(
+                    f"SELECT id FROM code_nodes WHERE id IN ({marks}) AND kind IN ({kind_marks})",
+                    [*chunk, *kinds],
+                )
+            )
+        return found
+
+    def get_node(self, node_id: str) -> sqlite3.Row | None:
+        return self.struct_conn.execute(
+            """
+            SELECT cn.*, f.path AS file_path
+            FROM code_nodes cn
+            JOIN files f ON f.id = cn.file_id
+            WHERE cn.id = ?
+            """,
+            (node_id,),
+        ).fetchone()
+
+    def get_all_nodes(self, branch: str) -> list[sqlite3.Row]:
+        return self.struct_conn.execute(
+            """
+            SELECT cn.*, f.path AS file_path
+            FROM code_nodes cn
+            JOIN files f ON f.id = cn.file_id
+            WHERE cn.branch = ?
+            """,
+            (branch,),
+        ).fetchall()
+
+    def get_all_edges(self, branch: str) -> list[sqlite3.Row]:
+        return self.struct_conn.execute(
+            """
+            SELECT ce.*
+            FROM code_edges ce
+            JOIN code_nodes src ON src.id = ce.src_id
+            WHERE src.branch = ?
+            """,
+            (branch,),
+        ).fetchall()
+
+    # ------------------------------------------------------------------
+    # Search FTS5
+    # ------------------------------------------------------------------
+
+    def search_fts(
+        self,
+        query: str,
+        entity_type: str | None = None,
+        limit: int = 10,
+    ) -> list[sqlite3.Row]:
+        fts_expr = _sanitize_fts_query(query)
+        if not fts_expr:
+            return []
+        if entity_type:
+            return self.struct_conn.execute(
+                """
+                SELECT entity_type, entity_id, title, content, bm25(search_fts) AS rank
+                FROM search_fts
+                WHERE search_fts MATCH ? AND entity_type = ?
+                ORDER BY rank
+                LIMIT ?
+                """,
+                (fts_expr, entity_type, limit),
+            ).fetchall()
+        return self.struct_conn.execute(
+            """
+            SELECT entity_type, entity_id, title, content, bm25(search_fts) AS rank
+            FROM search_fts
+            WHERE search_fts MATCH ?
+            ORDER BY rank
+            LIMIT ?
+            """,
+            (fts_expr, limit),
+        ).fetchall()
+
+    # ------------------------------------------------------------------
+    # Memories & cross-DB queries (ATTACH)
+    # ------------------------------------------------------------------
+
+    def estimate_files_tokens(self, rel_paths: list[str]) -> int:
+        """Estimate full-file token cost (~4 bytes/token) for a set of repo-relative files."""
+        total_bytes = 0
+        for rel in dict.fromkeys(rel_paths):
+            if not rel:
+                continue
+            full_path = self.repo_root / rel
+            if full_path.is_file():
+                total_bytes += full_path.stat().st_size
+        if total_bytes == 0:
+            return 0
+        return max(1, (total_bytes + 3) // 4)
+
+    def estimate_line_slice_tokens(
+        self, rel_path: str | None, start_line: int | None, end_line: int | None
+    ) -> int:
+        """Estimate tokens for the targeted `[start_line, end_line]` slice of a file."""
+        if not rel_path or start_line is None or end_line is None:
+            return 0
+        full_path = self.repo_root / rel_path
+        if not full_path.is_file():
+            return 0
+        lines = full_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lo = max(0, int(start_line) - 1)
+        hi = min(len(lines), int(end_line))
+        slice_text = "\n".join(lines[lo:hi])
+        return max(1, (len(slice_text) + 3) // 4) if slice_text else 0

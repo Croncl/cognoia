@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,8 @@ from tree_sitter import Language, Node, Parser
 from tree_sitter_language_pack import get_parser
 
 from cognoia.ast_engine.detect import DiscoveredFile
+from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
+from cognoia.ast_engine.sql_docs import extract_markdown_doc, extract_pdf_doc, extract_sql_schema
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput
 
 
@@ -32,33 +34,6 @@ def load_parser(language: str) -> Parser:
 
 def _normalize_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
-
-
-@dataclass
-class RawEdgeRef:
-    src_id: str
-    target_name: str
-    edge_type: str  # 'IMPORTS' | 'CALLS' | 'INHERITS' | 'DOCUMENTS' | 'CELL_USES'
-    confidence: str = "EXTRACTED"
-    source: str = "ast"
-    src_file: str = ""
-    # CALLS only: `obj.foo()` on some object (not self/this/cls/super). Its type is
-    # unknown, so a same-named symbol elsewhere in the repo is not evidence of a call.
-    on_object: bool = False
-    receiver: str = ""  # CALLS on an object: the text before the last dot (`registry` in `registry.build()`)
-    # CALLS only: plain `foo()` with no receiver at all. It never reaches a method
-    # (except via implicit `this` in Java/C++/C#, inside the same file).
-    bare: bool = False
-    # IMPORTS only: `pkg.mod` from `from pkg import mod`. Links only to a module with
-    # exactly that path (the imported name is often a function or variable, not a file).
-    exact_module: bool = False
-
-
-@dataclass
-class FileExtraction:
-    nodes: list[CodeNodeInput] = field(default_factory=list)
-    raw_edges: list[RawEdgeRef] = field(default_factory=list)
-    direct_edges: list[CodeEdgeInput] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -684,8 +659,6 @@ def extract_notebook(
 def extract_file(branch: str, item: DiscoveredFile) -> FileExtraction:
     """Extract structural nodes and edge references from a discovered file."""
     if item.abs_path.suffix.lower() == ".pdf":
-        from cognoia.ast_engine.sql_docs import extract_pdf_doc
-
         return extract_pdf_doc(branch=branch, rel_path=item.rel_path, abs_path=item.abs_path)
 
     text = item.abs_path.read_text(encoding="utf-8", errors="replace")
@@ -694,13 +667,9 @@ def extract_file(branch: str, item: DiscoveredFile) -> FileExtraction:
         return extract_notebook(branch=branch, rel_path=item.rel_path, source_text=text)
 
     if item.kind == "schema":
-        from cognoia.ast_engine.sql_docs import extract_sql_schema
-
         return extract_sql_schema(branch=branch, rel_path=item.rel_path, source_text=text)
 
     if item.kind == "doc":
-        from cognoia.ast_engine.sql_docs import extract_markdown_doc
-
         plain = item.abs_path.suffix.lower() not in {".md", ".markdown"}
         return extract_markdown_doc(branch=branch, rel_path=item.rel_path, source_text=text, plain=plain)
 

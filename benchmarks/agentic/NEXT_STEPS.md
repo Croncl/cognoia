@@ -184,8 +184,9 @@ Cada item: ADR, teste de regressão, benchmark antes/depois.
 **Arquitetura (feito 2026-12-14, ADR-046, ideia do gitdiagram sem o LLM):** aba Arquitetura,
 `cognoia diagram` (texto/Mermaid/Markdown/JSON) e `graph_overview(mode="architecture")`, com
 ciclos, camadas do `config.toml`, instabilidade e módulos grandes. Pendências do próprio
-Cognoia que o diagrama mostrou: ciclos `indexer ⇄ refresh` e `extract ⇄ sql_docs`;
-`storage/health.py` usando `memory_engine` e `ast_engine`; `storage/db.py` grande (66 símbolos).
+Cognoia que o diagrama mostrou, resolvidas no mesmo dia (ADR-047/048): os ciclos `indexer ⇄ refresh`
+e `extract ⇄ sql_docs`, `storage/health.py` (virou `cognoia/health.py`) e `storage/db.py` (dividido
+em mixins por assunto).
 Ideia seguinte: o agente nomeia e descreve cada pasta uma vez e isso vira memória, mostrada na aba.
 
 Referências (só nomes no GitHub, não verificadas): concorrentes para comparar desenho:

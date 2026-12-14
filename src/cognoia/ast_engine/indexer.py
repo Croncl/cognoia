@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from cognoia.ast_engine.detect import (
     DiscoveredFile,
@@ -12,9 +11,11 @@ from cognoia.ast_engine.detect import (
     discover_single_file,
     in_nested_repo,
 )
-from cognoia.ast_engine.extract import RawEdgeRef, extract_file
-from cognoia.ast_engine.graph_ops import compute_and_store_metrics, is_test_path
+from cognoia.ast_engine.extract import extract_file
+from cognoia.ast_engine.graph_ops import compute_and_store_metrics
+from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.refresh import LITE_PREFIX
+from cognoia.ast_engine.resolve import resolve_raw_edges
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
 from cognoia.config import CognoiaConfig, load_config, load_ignore_spec
 from cognoia.git_bridge.diff import (
@@ -76,263 +77,30 @@ def prune_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) ->
     return stale
 
 
-def _resolve_relative_import(src_file: str, target_name: str) -> str | None:
-    """Resolve a relative Python (`.mod`, `..pkg.mod`) or JS (`./mod`, `../mod`) specifier."""
-    if not src_file:
-        return None
-    base_dir = PurePosixPath(src_file).parent
-
-    # JS/TS style: `./utils` or `../shared/api`
-    if target_name.startswith(("./", "../")):
-        joined = base_dir / target_name
-        parts: list[str] = []
-        for part in joined.parts:
-            if part == ".":
-                continue
-            if part == "..":
-                if not parts:
-                    return None
-                parts.pop()
-            else:
-                parts.append(part)
-        return "/".join(parts) if parts else None
-
-    # Python style: `.utils` or `..core.db`
-    if target_name.startswith("."):
-        dots = len(target_name) - len(target_name.lstrip("."))
-        rest = target_name[dots:].replace(".", "/")
-        cur = base_dir
-        for _ in range(dots - 1):
-            if str(cur) in ("", "."):
-                return None
-            cur = cur.parent
-        rel_target = (cur / rest) if rest else cur
-        return rel_target.as_posix().removeprefix("./")
-    return None
 
 
-_IMPLICIT_THIS_EXTS = (
-    ".java", ".kt", ".kts", ".cs", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".scala", ".swift", ".rb",
-)
+def _node_ids(db: CognoiaDB, file_row) -> set[str]:
+    rows = db.struct_conn.execute("SELECT id FROM code_nodes WHERE file_id = ?", (int(file_row["id"]),))
+    return {r[0] for r in rows}
 
 
-# Method names that builtin types already have (dict/list/str/file/Path in Python, Array/
-# Map/Promise/String in JS, common Java/Go ones). `x.get()` is far more often `dict.get`
-# than the one project class that also defines `get`, so on an object of unknown type
-# these names never link to a project method.
-_BUILTIN_METHOD_NAMES = frozenset(
-    ["get", "set", "pop", "append", "extend", "insert", "remove", "clear", "copy", "update", "keys", "values", "items", "setdefault", "add", "discard", "index", "count", "sort", "reverse", "join", "split", "rsplit", "strip", "lstrip", "rstrip", "replace", "format", "startswith", "endswith", "lower", "upper", "encode", "decode", "find", "splitlines", "open", "close", "read", "write", "readline", "readlines", "flush", "seek", "exists", "mkdir", "unlink", "rename", "resolve", "is_file", "is_dir", "glob", "read_text", "write_text", "read_bytes", "write_bytes", "iterdir", "stat", "touch", "match", "search", "sub", "group", "push", "shift", "unshift", "slice", "splice", "map", "filter", "reduce", "forEach", "includes", "indexOf", "some", "every", "then", "catch", "finally", "has", "delete", "toString", "valueOf", "trim", "length", "size", "equals", "hashCode", "send", "emit", "on", "off", "run", "start", "stop", "wait", "cancel", "next", "done", "result", "info", "debug", "warning", "error", "exception", "critical", "log"]
-)
-
-
-# Functions every file can call without importing them (Python builtins, JS globals).
-# A bare `open()` is the builtin unless the file defines or imports its own `open`.
-_BUILTIN_FUNCTION_NAMES = frozenset(
-    ["open", "print", "len", "str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "range", "sorted", "reversed", "min", "max", "sum", "any", "all", "abs", "round", "isinstance", "issubclass", "getattr", "setattr", "hasattr", "delattr", "iter", "next", "map", "filter", "zip", "enumerate", "repr", "format", "id", "type", "super", "vars", "dir", "input", "hash", "callable", "object", "property", "staticmethod", "classmethod", "compile", "eval", "exec", "globals", "locals", "breakpoint", "exit", "quit", "fetch", "require", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "alert", "structuredClone", "queueMicrotask"]
-)
-
-
-def _imported_module_named(receiver: str, imported_files: set[str]) -> str | None:
-    """The imported file that `receiver` names as a module (`registry` -> `pkg/registry.py`,
-    `pkg` -> `pkg/__init__.py`), or None when the receiver is an object."""
-    name = receiver.rsplit(".", 1)[-1]
-    if not name:
-        return None
-    for path in sorted(imported_files):
-        p = PurePosixPath(path)
-        stem = p.parent.name if p.stem in ("__init__", "index", "mod") else p.stem
-        if stem == name:
-            return path
-    return None
-
-
-# Files whose symbols can call each other. A repo-wide guess by bare name must not cross
-# families: `parse()` in Ruby is not the `parse` defined in a C or Go file.
-_FAMILY_BY_EXT = {
-    **dict.fromkeys((".py", ".pyi", ".ipynb"), "python"),
-    **dict.fromkeys((".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"), "js"),
-    **dict.fromkeys((".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"), "c"),
-    **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
-    **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
-}
-
-
-def _language_family(path: str) -> str:
-    ext = Path(path).suffix.lower()
-    return _FAMILY_BY_EXT.get(ext, ext)
-
-
-def _bare_call_reachable(
-    ref: RawEdgeRef,
-    src_file: str,
-    cands: list[str],
-    kind_by_node_id: dict[str, str],
-    file_path_by_node_id: dict[str, str],
-) -> list[str]:
-    """`print()` / `open()` never reach `ChatConsole.print`: a bare call only reaches a
-    method through an implicit `this` (Java/C++/C#...) inside the method's own file."""
-    if not ref.bare:
-        return cands
-    implicit_this = src_file.endswith(_IMPLICIT_THIS_EXTS)
-    return [
-        c for c in cands
-        if kind_by_node_id.get(c) != "method"
-        or (implicit_this and file_path_by_node_id.get(c) == src_file)
-    ]
-
-
-def _resolve_raw_edges(
-    db: CognoiaDB,
-    branch: str,
-    raw_edges: list[RawEdgeRef],
-) -> list[CodeEdgeInput]:
-    """Resolve raw symbol/import names to concrete `code_nodes.id` values with import scoping."""
-    all_nodes = db.get_all_nodes(branch)
-    by_name: dict[str, list[str]] = {}
-    file_by_stem: dict[str, list[str]] = {}
-    file_by_rel_no_ext: dict[str, str] = {}
-    file_path_by_node_id: dict[str, str] = {}
-    kind_by_node_id: dict[str, str] = {}
-    nodes_by_file_and_name: dict[str, dict[str, list[str]]] = {}
-
-    for row in all_nodes:
-        nid = row["id"]
-        name = row["name"]
-        kind = row["kind"]
-        rel_path: str = row["file_path"]
-        file_path_by_node_id[nid] = rel_path
-        kind_by_node_id[nid] = kind
-        by_name.setdefault(name, []).append(nid)
-        nodes_by_file_and_name.setdefault(rel_path, {}).setdefault(name, []).append(nid)
-
-        if kind == "file":
-            rel_no_ext = rel_path.rsplit(".", 1)[0]
-            file_by_rel_no_ext[rel_no_ext] = nid
-            stem = rel_no_ext.replace("/", ".")
-            file_by_stem.setdefault(stem, []).append(nid)
-            if stem.startswith("src."):
-                file_by_stem.setdefault(stem.removeprefix("src."), []).append(nid)
-            short_stem = Path(rel_path).stem
-            file_by_stem.setdefault(short_stem, []).append(nid)
-
-    # Seed imported file relationships from already-stored IMPORTS edges
-    imported_files_by_src: dict[str, set[str]] = {}
-    for edge in db.get_all_edges(branch):
-        if edge["edge_type"] == "IMPORTS":
-            sf = file_path_by_node_id.get(edge["src_id"])
-            df = file_path_by_node_id.get(edge["dst_id"])
-            if sf and df:
-                imported_files_by_src.setdefault(sf, set()).add(df)
-
-    resolved: list[CodeEdgeInput] = []
-
-    # Pass A: Resolve IMPORTS first so CALLS/INHERITS can prioritize imported files
-    non_import_refs: list[RawEdgeRef] = []
-    for ref in raw_edges:
-        if ref.edge_type != "IMPORTS":
-            non_import_refs.append(ref)
-            continue
-
-        src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
-        targets: list[str] = []
-        rel_resolved = _resolve_relative_import(src_file, ref.target_name)
-        if ref.exact_module:
-            targets = file_by_stem.get(ref.target_name, [])
-        elif rel_resolved is not None:
-            for cand in (rel_resolved, f"{rel_resolved}/__init__", f"{rel_resolved}/index"):
-                if cand in file_by_rel_no_ext:
-                    targets.append(file_by_rel_no_ext[cand])
-                    break
-        else:
-            norm = ref.target_name.replace("/", ".")
-            targets = file_by_stem.get(norm, [])
-            if not targets and "." in norm:
-                targets = file_by_stem.get(norm.split(".")[-1], [])
-
-        for dst_id in targets:
-            if dst_id == ref.src_id:
-                continue
-            dst_file = file_path_by_node_id.get(dst_id)
-            if src_file and dst_file:
-                imported_files_by_src.setdefault(src_file, set()).add(dst_file)
-            resolved.append(
-                CodeEdgeInput(
-                    src_id=ref.src_id,
-                    dst_id=dst_id,
-                    edge_type="IMPORTS",
-                    confidence="EXTRACTED" if len(targets) == 1 else "INFERRED",
-                    source=ref.source,
-                )
-            )
-
-    # Pass B: Resolve CALLS / INHERITS / DOCUMENTS prioritizing same-file & imported modules
-    for ref in non_import_refs:
-        src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
-        targets: list[str] = []
-        forced_conf: str | None = None
-
-        reachable = partial(_bare_call_reachable, ref, src_file, kind_by_node_id=kind_by_node_id,
-                            file_path_by_node_id=file_path_by_node_id)
-
-        if ref.edge_type in ("CALLS", "INHERITS") and src_file:
-            targets = reachable(nodes_by_file_and_name.get(src_file, {}).get(ref.target_name, []))
-            if not targets:
-                imported_hits: list[str] = []
-                for imp_file in imported_files_by_src.get(src_file, set()):
-                    imported_hits.extend(
-                        nodes_by_file_and_name.get(imp_file, {}).get(ref.target_name, [])
-                    )
-                targets = reachable(imported_hits)
-            if targets:
-                forced_conf = "EXTRACTED"
-            if targets and ref.on_object:
-                module_file = _imported_module_named(
-                    ref.receiver, imported_files_by_src.get(src_file, set())
-                )
-                if module_file is not None:
-                    # `registry.build()` with `import registry`: certain, and only that module.
-                    targets = [t for t in targets if file_path_by_node_id.get(t) == module_file]
-                elif ref.target_name in _BUILTIN_METHOD_NAMES:
-                    # Not a module, so an object of unknown type: `sess.get()` is a dict.
-                    targets = []
-                else:
-                    forced_conf = "INFERRED"
-
-        if not targets and ref.on_object:
-            # `obj.foo()` on an object of unknown type: only the same file or an imported
-            # module counts; `path.write_text()` is not the one `write_text` in the repo.
-            continue
-        if not targets and ref.bare and ref.target_name in _BUILTIN_FUNCTION_NAMES:
-            continue
-        if not targets:
-            # Repo-wide match by bare name: only a guess (`path.mkdir()` is not the one
-            # `mkdir` helper some test defines), so it is never EXTRACTED, never lands in a
-            # test file that was not imported, and is dropped for common names.
-            src_family = _language_family(src_file) if ref.edge_type != "DOCUMENTS" else ""
-            repo_hits = reachable([
-                nid for nid in by_name.get(ref.target_name, [])
-                if not is_test_path(file_path_by_node_id.get(nid, ""))
-                and (not src_family or _language_family(file_path_by_node_id.get(nid, "")) == src_family)
-            ])
-            if ref.edge_type in ("CALLS", "DOCUMENTS") and len(repo_hits) > 3:
-                continue
-            targets = repo_hits
-            forced_conf = "INFERRED"
-
-        for dst_id in targets:
-            if dst_id == ref.src_id:
-                continue
-            conf = forced_conf or ("EXTRACTED" if len(targets) == 1 else "INFERRED")
-            resolved.append(
-                CodeEdgeInput(
-                    src_id=ref.src_id,
-                    dst_id=dst_id,
-                    edge_type=ref.edge_type,
-                    confidence=conf,
-                    source=ref.source,
-                )
-            )
-    return resolved
+def _files_pointing_at(db: CognoiaDB, node_ids: list[str] | set[str]) -> set[str]:
+    """Paths of the files whose symbols have an edge into `node_ids`."""
+    ids = sorted(node_ids)
+    paths: set[str] = set()
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = db.struct_conn.execute(
+            f"""
+            SELECT DISTINCT f.path FROM code_edges e
+            JOIN code_nodes n ON n.id = e.src_id JOIN files f ON f.id = n.file_id
+            WHERE e.dst_id IN ({marks})
+            """,
+            chunk,
+        ).fetchall()
+        paths.update(r[0] for r in rows)
+    return paths
 
 
 def index_repository(
@@ -428,7 +196,13 @@ def index_repository(
         stale_ids: list[str] = []
         needs_review_ids: list[str] = []
 
+        # Edges into a symbol that goes away are dropped with it (ON DELETE CASCADE); the
+        # files they came from must be re-resolved, or a moved symbol or a file that left
+        # the index (a nested worktree copy) leaves their calls pointing nowhere for good.
+        relink: set[str] = set()
         for rel_path in sorted(to_delete):
+            if rel_path in existing_files:
+                relink |= _files_pointing_at(db, _node_ids(db, existing_files[rel_path]))
             deleted_node_ids = db.delete_file(branch, rel_path)
             stale_ids.extend(mark_deleted_nodes_stale(db, deleted_node_ids))
 
@@ -444,6 +218,10 @@ def index_repository(
                 stale_ids.extend(report.stale_memory_ids)
                 needs_review_ids.extend(report.needs_review_memory_ids)
 
+            if prev_file is not None:
+                gone = _node_ids(db, prev_file) - {n.id for n in extraction.nodes}
+                relink |= _files_pointing_at(db, gone)
+
             file_id = db.upsert_file(
                 branch=branch,
                 path=item.rel_path,
@@ -455,6 +233,13 @@ def index_repository(
             indexed_nodes.extend(extraction.nodes)
             all_raw_edges.extend(extraction.raw_edges)
             all_direct_edges.extend(extraction.direct_edges)
+
+        # Only their edges are rebuilt: nodes, hashes and embeddings of these files stay.
+        relink -= {item.rel_path for item in to_process} | to_delete
+        for rel_path in sorted(relink):
+            dependent = discover_single_file(root, rel_path, active_cfg)
+            if dependent is not None:
+                all_raw_edges.extend(extract_file(branch, dependent).raw_edges)
 
         if to_process or to_delete:
             # Nodes are committed before embeddings and edges; if this run dies after this
@@ -517,7 +302,7 @@ def index_repository(
         if all_direct_edges:
             db.upsert_edges(all_direct_edges)
         if all_raw_edges:
-            resolved = _resolve_raw_edges(db, branch, all_raw_edges)
+            resolved = resolve_raw_edges(db, branch, all_raw_edges)
             db.upsert_edges(resolved)
 
         # Link code nodes to SQL tables via QUERIES edges when code mentions known table names

@@ -227,3 +227,22 @@ def test_summary_mermaid_cli_and_mcp(tmp_path: Path) -> None:
     for mode in ("architecture", "module"):
         res = svc.graph_overview(mode=mode)
         assert res["mode"] == "architecture" and res["entry_points"] == ["app/cli.py"]
+
+
+def test_unstable_dependency_ignores_private_parts() -> None:
+    from collections import Counter
+
+    from cognoia.ast_engine.architecture import _diagnostics
+
+    # hub.py is stable (5 users, uses 2 modules); part.py is used only by hub.py (a mixin),
+    # shared.py by hub.py and x.py. Both are unstable; only shared.py is worth reporting.
+    edges = {("u1", "hub"): 1, ("u2", "hub"): 1, ("u3", "hub"): 1, ("u4", "hub"): 1, ("u5", "hub"): 1,
+             ("hub", "part"): 1, ("hub", "shared"): 1,
+             ("x", "shared"): 1, ("part", "y1"): 1, ("part", "y2"): 1, ("part", "y3"): 1,
+             ("shared", "y1"): 1, ("shared", "y2"): 1, ("shared", "y3"): 1, ("shared", "y4"): 1, ("shared", "y5"): 1}
+    mods = sorted({m for e in edges for m in e})
+    fin, fout = Counter(b for _, b in edges), Counter(a for a, _ in edges)
+    inst = {m: round(fout[m] / (fin[m] + fout[m]), 2) for m in mods}
+    diag = _diagnostics(mods, edges, dict.fromkeys(edges, "code"), set(), set(), set(), {}, Counter(), fin, fout, inst)
+    assert inst["hub"] <= 0.3 and inst["part"] >= 0.7 and inst["shared"] >= 0.7
+    assert [(d["src"], d["dst"]) for d in diag["unstable_dependencies"]] == [("hub", "shared")]

@@ -13,6 +13,7 @@ from cognoia.agents.mcp_server import CognoiaToolService
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.cli import app
 from cognoia.config import memory_db_path
+from cognoia.health import run_health_check
 from cognoia.memory_engine.lifecycle import latest_session_summary, store_memory
 from cognoia.memory_engine.protocol import (
     build_protocol_body,
@@ -25,7 +26,6 @@ from cognoia.memory_engine.protocol import (
     suggest_topic_key,
 )
 from cognoia.storage.db import CognoiaDB
-from cognoia.storage.health import run_health_check
 from cognoia.storage.sync_jsonl import export_chunks, import_chunks
 
 

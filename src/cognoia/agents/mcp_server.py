@@ -21,6 +21,7 @@ from cognoia.ast_engine.refresh import RefreshResult, refresh_working_tree
 from cognoia.config import cognoia_dir, load_config
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.health import run_health_check
 from cognoia.memory_engine.anchors import resolve_anchors
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.memory_engine.lifecycle import (
@@ -41,7 +42,6 @@ from cognoia.memory_engine.protocol import (
 from cognoia.memory_engine.retriever import HybridRetriever
 from cognoia.memory_engine.safety import WITHHELD, SecretDetectedError, load_trust
 from cognoia.storage.db import CognoiaDB
-from cognoia.storage.health import run_health_check
 
 
 def _update_session_state(repo_root: Path, **changes: Any) -> None:

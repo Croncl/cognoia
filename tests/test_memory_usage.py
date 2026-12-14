@@ -66,7 +66,7 @@ def test_usage_log_stays_out_of_the_shared_memory_db(tmp_path: Path) -> None:
 
 
 def test_doctor_does_not_flag_handoff_file_lists_as_orphans(tmp_path: Path) -> None:
-    from cognoia.storage.health import run_health_check
+    from cognoia.health import run_health_check
 
     _repo(tmp_path)
     CognoiaToolService(tmp_path).session_summary(goal="g", files=[".cognoia/eval.jsonl", "notes/todo.txt"])

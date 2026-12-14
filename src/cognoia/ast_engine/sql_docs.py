@@ -6,7 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from cognoia.ast_engine.extract import FileExtraction, RawEdgeRef
+from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
 from cognoia.storage.db import CodeNodeInput
 
 

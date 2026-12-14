@@ -19,7 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cognoia.ast_engine.detect import discover_single_file
-from cognoia.ast_engine.extract import RawEdgeRef, extract_file
+from cognoia.ast_engine.extract import extract_file
+from cognoia.ast_engine.records import RawEdgeRef
+from cognoia.ast_engine.resolve import resolve_raw_edges
 from cognoia.config import CognoiaConfig, load_ignore_spec
 from cognoia.git_bridge.diff import get_commit_diff, get_working_dirty_paths, open_repository
 from cognoia.storage.db import CodeEdgeInput, CognoiaDB
@@ -95,7 +97,6 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     """Extract and store files without embeddings (`lite:` hash, see module doc), resolve
     their edges and commit. Returns `(stored_paths, failed_paths)`; used by the refresh and
     by `cognoia digest`. Raises sqlite3.OperationalError when the database is busy."""
-    from cognoia.ast_engine.indexer import _resolve_raw_edges  # indexer imports this module
 
     stored = db.get_files_map(branch)
     raw_edges: list[RawEdgeRef] = []
@@ -131,7 +132,7 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     if direct_edges:
         db.upsert_edges(direct_edges)
     if raw_edges:
-        db.upsert_edges(_resolve_raw_edges(db, branch, raw_edges))
+        db.upsert_edges(resolve_raw_edges(db, branch, raw_edges))
     db.commit_structure()
     return done, failed
 
