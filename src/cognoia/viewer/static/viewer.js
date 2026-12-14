@@ -14,6 +14,8 @@ const KIND = {
 const MEM_KIND = { decision: ['D', 'Decisão'], bugfix: ['B', 'Correção de bug'], gotcha: ['!', 'Armadilha'],
   constraint: ['R', 'Restrição'], notebook_finding: ['N', 'Descoberta em notebook'], session_summary: ['S', 'Handoff de sessão'] };
 const MEM_STATUS = { active: 'ativa', stale: 'desatualizada (assinatura mudou)', needs_review: 'revisar (corpo mudou)', superseded: 'substituída' };
+// For markup built at run time ("?" help bubbles; the static ones get these attributes when the page loads).
+const QM = (k) => `<span class="qm" data-help="${k}" tabindex="0" role="button" aria-label="O que é isso?">?</span>`;
 const EDGE = {
   CALLS: ['Chama', 'É chamado por', 'e-calls', 'Chamadas'],
   IMPORTS: ['Importa', 'É importado por', 'e-imports', 'Imports'],
@@ -373,7 +375,7 @@ function renderSidebar() {
   if (T) $('trunc-note').textContent = `Projeto grande: mostrando ${T.shown_symbols.toLocaleString('pt-BR')} de ${T.total_symbols.toLocaleString('pt-BR')} símbolos (os com memórias e os mais conectados). Para o resto, use a busca do agente (/cg).`;
   const alerts = [...S.alerts.values()].filter((a) => a.some((x) => x.level === 'high')).length;
   $('chips').innerHTML = [[st.files, 'arquivos'], [st.nodes, 'símbolos'], [st.edges, 'conexões'], [st.memories_active, 'memórias'], [alerts, 'alertas']]
-    .map(([v, l]) => `<span><b>${v ?? 0}</b>${l}</span>`).join('');
+    .map(([v, l]) => `<span><b>${v ?? 0}</b>${l}${l === 'símbolos' ? QM('symbol') : ''}</span>`).join('');
   const cnt = (cat) => D.nodes.filter((n) => n.kind !== 'file' && fileCategory(n.file_path) === cat).length;
   $('n-docs').textContent = cnt('doc'); $('n-tests').textContent = cnt('test');
   $('n-mem').textContent = D.memories.filter((m) => m.status !== 'superseded').length;
@@ -519,6 +521,10 @@ if (!EMBEDDED_DATA) {
 // ---------- "?" help bubbles ----------
 // Short explanations of the less obvious terms. Markup: <span class="qm" data-help="key"></span>.
 const HELP = {
+  symbol: '<b>Símbolo</b> é um nome definido no código. Em programação, a palavra costuma valer para qualquer nome: classe, função, método, variável, constante. <b>No Cognoia, entra no grafo só o que é definição de algo que se usa</b>:' +
+    '<ul><li>função e método (inclusive arrow functions em JS/TS)</li><li>classe (e struct, object), interface (trait) e enum</li>' +
+    '<li>tabela SQL, seção de documentação (§) e célula de notebook</li></ul>' +
+    '<b>Variáveis, constantes e parâmetros ficam de fora</b>: são muitos, mudam o tempo todo e raramente são o que se procura. Quem usa uma delas aparece pela função ou classe onde ela está.',
   community: '<b>Comunidade</b> é um grupo de símbolos que se chamam, importam ou herdam mais entre si do que com o resto do projeto. O algoritmo de Louvain encontra os grupos olhando só as ligações, sem considerar as pastas, e o resultado é recalculado a cada <code>cognoia index</code>.' +
     '<ul><li><b>Na prática</b>: é o “módulo de verdade”. Quem mexe num símbolo costuma ter que olhar a comunidade dele, e uma mudança tende a ficar dentro dela.</li>' +
     '<li><b>Ligações entre comunidades</b> são o acoplamento do projeto: quanto menos, mais fácil mudar uma parte sem quebrar a outra.</li>' +
