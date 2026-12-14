@@ -455,6 +455,20 @@ $('group-mode').addEventListener('click', (e) => {
 });
 window.addEventListener('resize', () => {});
 
+// ---------- API for the architecture tab (arch.js) ----------
+function searchFor(q) { $('search').value = q; S.query = q.toLowerCase(); applySearch(); }
+function openPath(path) {
+  if (!S.layout) return;
+  const fid = `${S.data.branch}:${path}::<file>`;
+  if (S.nodes.has(fid)) { goTo(fid); if (S.layout.rowById.has(fid)) return; }
+  const first = [...S.nodes.values()]
+    .filter((n) => n.layer === 'code' && n.kind !== 'file' && n.file_path === path)
+    .sort((a, b) => (a.start_line || 0) - (b.start_line || 0))[0];
+  if (first) { goTo(first.id); if (S.layout.rowById.has(first.id)) return; }
+  searchFor(path); // not in the shown subset (large repo): leave it in the search box
+}
+window.CognoiaViewer = { openPath, searchFor, fit: () => S.layout && fit(), select };
+
 // ---------- presence: lets `cognoia view` stop when the last tab closes ----------
 if (!EMBEDDED_DATA) {
   const tab = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -471,4 +485,28 @@ if (!EMBEDDED_DATA) {
   try { S.diag = EMBEDDED_DIAG || await (await fetch('/api/diagnostics')).json(); } catch { S.diag = {}; }
   buildIndex(); renderSidebar(); render(); fit();
 })();
+})();
+
+// ---------- theme: auto (system) -> light -> dark ----------
+(function () {
+  const btn = document.getElementById('btn-theme');
+  if (!btn) return;
+  const LABEL = { auto: '◐ Auto', light: '☀ Claro', dark: '☾ Escuro' };
+  const NEXT = { auto: 'light', light: 'dark', dark: 'auto' };
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  let choice = 'auto';
+  try { choice = localStorage.getItem('cognoia-theme') || 'auto'; } catch (e) { /* storage blocked */ }
+  if (!LABEL[choice]) choice = 'auto';
+  const apply = () => {
+    const dark = choice === 'dark' || (choice === 'auto' && media.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    btn.textContent = LABEL[choice];
+  };
+  btn.addEventListener('click', () => {
+    choice = NEXT[choice];
+    try { localStorage.setItem('cognoia-theme', choice); } catch (e) { /* storage blocked */ }
+    apply();
+  });
+  media.addEventListener('change', () => { if (choice === 'auto') apply(); });
+  apply();
 })();

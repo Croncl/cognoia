@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cognoia.agents.claude_hooks import _load_session_state, _working_tree_snapshot, context_notes
+from cognoia.ast_engine.architecture import architecture_summary, build_architecture
 from cognoia.ast_engine.graph_ops import (
     analyze_graph_diagnostics,
     build_nx_graph,
@@ -575,13 +576,18 @@ class CognoiaToolService:
             return result
 
     def graph_overview(self, mode: str = "stats") -> dict[str, Any]:
-        """Inspect `hubs`, `clusters`, `stats`, or `diagnostics` for the current branch."""
+        """Inspect `hubs`, `clusters`, `stats`, `diagnostics` or `architecture` for the current branch."""
         git_ctx = get_git_context(self.repo_root)
         if mode == "health":
             return {"mode": "health", **run_health_check(self.repo_root)}
+        if mode in ("module", "modules"):
+            mode = "architecture"
         with self._open_db() as db:
-            if mode == "diagnostics":
-                result: dict[str, Any] = {
+            if mode == "architecture":
+                arch = build_architecture(db, git_ctx.branch, self.repo_root)
+                result: dict[str, Any] = {"mode": "architecture", **architecture_summary(arch)}
+            elif mode == "diagnostics":
+                result = {
                     "mode": "diagnostics",
                     **analyze_graph_diagnostics(db, git_ctx.branch),
                 }
@@ -886,7 +892,8 @@ def create_mcp_server(repo_root: Path):
     @mcp.tool()
     @tolerant
     def graph_overview(mode: str = "stats") -> dict[str, Any]:
-        """Overview: mode='stats' | 'hubs' | 'clusters' | 'diagnostics' | 'health' (DB self-check)."""
+        """Overview: mode='stats' | 'hubs' | 'clusters' | 'diagnostics' | 'architecture' (folder layers, cycles)
+        | 'health' (DB self-check)."""
         return svc.graph_overview(mode=mode)
 
     @mcp.tool()

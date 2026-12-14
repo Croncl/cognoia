@@ -435,6 +435,29 @@ cognoia doctor --fix      # 执行安全的修复
 
 **未使用的代码：** 诊断会列出项目中似乎没有任何地方使用的函数和类，仅限当前分支。这是一份待审查的候选清单，不会删除任何内容。为避免误报，以下内容会被排除：测试、带装饰器的符号（命令、路由、fixtures）、特殊方法（`__init__` 等）、覆盖库方法的方法（`do_GET`），以及在代码其他地方被提到的任何名称（回调、`__all__`、类型注解）。该清单也会出现在查看器的"代码健康"中，以及 MCP 的 `graph_overview(mode="diagnostics")` 中。
 
+### 架构（`cognoia diagram` 和"Arquitetura"标签页）
+
+基于图生成的项目简图，不使用 LLM，不消耗 token：按层排列的文件夹（使用者在上，被使用者在下）、其中的文件，以及文件夹之间的联系（统计调用、导入和表的使用）。在查看器中即 **Arquitetura** 标签页：将鼠标悬停在方框上可查看该文件的联系，点击"Abrir no grafo"可查看其符号。
+
+```bash
+cognoia diagram                    # 层、文件夹、联系和待审查项（文本）
+cognoia diagram --mermaid          # Mermaid 流程图（--files：每对文件一个箭头）
+cognoia diagram -o ARCHITECTURE.md # 放在代码块中的 Mermaid；GitHub 和编辑器可直接渲染
+cognoia diagram --json --tests     # 全部内容，包括测试文件
+```
+
+**待审查项：** 文件之间的循环（附最弱的一条联系，即最适合切断之处）、依赖不稳定模块的稳定模块（不稳定度 = 使用数 / (使用数 + 被使用数)）、大型核心模块以及最常被使用的模块。如需检查分层，请在 `.cognoia/config.toml` 中自上而下列出各层（模式写法同 `.gitignore`）；下层使用上层的联系会以橙色显示：
+
+```toml
+layers = [
+  ["src/app/cli.py", "src/app/api/"],
+  ["src/app/services/"],
+  ["src/app/storage/"],
+]
+```
+
+智能体可通过 `graph_overview(mode="architecture")` 获得相同的摘要。
+
 ### MCP 服务器（7 个整合的 tools）
 
 由智能体通过 `cognoia mcp` 自动启动：
@@ -444,7 +467,7 @@ cognoia doctor --fix      # 执行安全的修复
 | `inspect_context` | 一个符号及其相邻节点的上下文；传入记忆 id 时返回该记忆的全文 |
 | `query_brain` | 在符号和记忆中搜索 |
 | `trace_path` | 两个符号之间的路径 |
-| `graph_overview` | `stats`、`hubs`、`clusters`、`diagnostics`、`health` |
+| `graph_overview` | `stats`、`hubs`、`clusters`、`diagnostics`、`architecture`、`health` |
 | `remember` | 保存带有 `what`/`why`/`where`/`learned` 和 `topic_key` 的记忆 |
 | `session_summary` | 会话结束 handoff |
 | `memory_ops` | `history`、`confirm`、`supersede`、`topics`、`suggest_topic`、`compare`、`judge` |

@@ -181,6 +181,13 @@ Já existe no Cognoia: obsolescência por hash de assinatura/corpo, abstenção 
 `recall_min_score`, importância adiada (ADR-023). Pedir os links de pstack e termo-nuclear.
 Cada item: ADR, teste de regressão, benchmark antes/depois.
 
+**Arquitetura (feito 2026-12-14, ADR-046, ideia do gitdiagram sem o LLM):** aba Arquitetura,
+`cognoia diagram` (texto/Mermaid/Markdown/JSON) e `graph_overview(mode="architecture")`, com
+ciclos, camadas do `config.toml`, instabilidade e módulos grandes. Pendências do próprio
+Cognoia que o diagrama mostrou: ciclos `indexer ⇄ refresh` e `extract ⇄ sql_docs`;
+`storage/health.py` usando `memory_engine` e `ast_engine`; `storage/db.py` grande (66 símbolos).
+Ideia seguinte: o agente nomeia e descreve cada pasta uma vez e isso vira memória, mostrada na aba.
+
 Referências (só nomes no GitHub, não verificadas): concorrentes para comparar desenho:
 cq27-dev/rag-rat, DeusData/codebase-memory-mcp, kage-core/Kage, robo-cortex,
 kyle641320/true-memory-fragments, kamysh/muninn, getdomovoi/osnova, layermap, graphpilot,

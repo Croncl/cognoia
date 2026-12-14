@@ -480,6 +480,29 @@ The health check covers SQLite integrity, schema migration (useful after a `git 
 
 **Unused code:** the diagnostics list functions and classes that nothing in the project seems to use, on the current branch only. It is a list of candidates to review; nothing is deleted. To avoid false alarms, it leaves out tests, decorated symbols (commands, routes, fixtures), special methods (`__init__`...), methods that override a library (`do_GET`) and any name mentioned elsewhere in the code (callbacks, `__all__`, type annotations). The list also appears under "Code health" in the viewer and in `graph_overview(mode="diagnostics")` over MCP.
 
+### Architecture (`cognoia diagram` and the Architecture tab)
+
+A simple map of the project, built from the graph with no LLM and no tokens spent: folders in layers (users above what they use), files inside them and the links between folders, counting calls, imports and table uses. In the viewer it is the **Arquitetura** tab: hover a box to see that file's links, and click "Abrir no grafo" to see its symbols.
+
+```bash
+cognoia diagram                    # layers, folders, links and what to review (text)
+cognoia diagram --mermaid          # Mermaid flowchart (--files: one arrow per pair of files)
+cognoia diagram -o ARCHITECTURE.md # Mermaid in a fenced block; GitHub and editors draw it
+cognoia diagram --json --tests     # everything, test files included
+```
+
+**What to review:** cycles between files (with the weakest link, the best one to cut), stable modules that depend on unstable ones (instability = uses / (uses + used by)), large central modules, and the most used ones. To check layers, list them top-down in `.cognoia/config.toml` (patterns as in `.gitignore`); a lower layer using an upper one shows in orange:
+
+```toml
+layers = [
+  ["src/app/cli.py", "src/app/api/"],
+  ["src/app/services/"],
+  ["src/app/storage/"],
+]
+```
+
+Agents get the same summary with `graph_overview(mode="architecture")`.
+
 ### MCP server (7 consolidated tools)
 
 Started automatically by the agents through `cognoia mcp`:
@@ -489,7 +512,7 @@ Started automatically by the agents through `cognoia mcp`:
 | `inspect_context` | context of a symbol and its neighbours; given a memory id, returns its full text |
 | `query_brain` | search across symbols and memories |
 | `trace_path` | path between two symbols |
-| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `health` |
+| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `health` |
 | `remember` | saves a memory with `what`/`why`/`where`/`learned` and `topic_key` |
 | `session_summary` | end-of-session handoff |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |

@@ -697,6 +697,79 @@ def view(
     console.print("Cognoia viewer stopped.")
 
 
+@app.command()
+def diagram(
+    mermaid: Annotated[bool, typer.Option("--mermaid", help="Print a Mermaid flowchart.")] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="Print the full architecture as JSON.")] = False,
+    files: Annotated[
+        bool, typer.Option("--files", help="Mermaid: one arrow per pair of files instead of per pair of folders.")
+    ] = False,
+    tests: Annotated[bool, typer.Option("--tests", help="Include test files.")] = False,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write to a file; .md wraps the Mermaid in a code fence.")
+    ] = None,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """Architecture without tokens: folders in layers, their links, cycles and layer violations (ADR-046)."""
+    from cognoia.ast_engine.architecture import architecture_summary, build_architecture, to_mermaid
+
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        arch = build_architecture(db, git_ctx.branch, root, include_tests=tests)
+    if json_output:
+        text = json.dumps(arch, indent=2, ensure_ascii=False) + "\n"
+    elif mermaid or (output is not None and output.suffix.lower() in (".md", ".mmd")):
+        text = to_mermaid(arch, files=files)
+        if output is not None and output.suffix.lower() == ".md":
+            text = f"# Architecture ({git_ctx.branch})\n\n```mermaid\n{text}```\n"
+    else:
+        text = _architecture_text(architecture_summary(arch))
+    if output is None:
+        typer.echo(text, nl=False)
+        return
+    output.write_text(text, encoding="utf-8")
+    console.print(f"[green]Wrote[/green] {output}")
+
+
+def _architecture_text(s: dict) -> str:
+    t = s["totals"]
+    lines = [
+        (
+            f"Branch {s['branch']}: {t['modules']} {'files' if s['level'] == 'file' else 'folders'}, "
+            f"{t['edges']} links, {t['cycle_edges']} in cycles"
+        ),
+        "",
+        "Layers (top uses bottom):",
+    ]
+    lines += [f"  {i}. {', '.join(band)}" for i, band in enumerate(s["layers_top_down"])]
+    lines += ["", "Folders:"]
+    for folder, mods in s["folders"].items():
+        lines.append(f"  {folder}")
+        lines += [f"    {m}" for m in mods]
+    if s["folder_links"]:
+        lines += ["", "Folder links (weight = calls, imports, queries):"]
+        lines += [f"  {x}" for x in s["folder_links"]]
+    d = s["diagnostics"]
+    problems: list[str] = []
+    for c in d["cycles"]:
+        cut = ", ".join(f"{e['src']} -> {e['dst']}" for e in c["cut"])
+        problems.append(f"cycle: {' <-> '.join(c['modules'])}" + (f" (cut: {cut})" if cut else ""))
+    for v in d["layer_violations"]:
+        problems.append(
+            f"layer violation: {v['src']} (layer {v['src_layer']}) -> {v['dst']} (layer {v['dst_layer']}), {v['weight']}x"
+        )
+    for u in d["unstable_dependencies"]:
+        problems.append(
+            f"stable depends on unstable: {u['src']} (I={u['src_instability']}) -> {u['dst']} (I={u['dst_instability']})"
+        )
+    for m in d["large_modules"]:
+        problems.append(f"large: {m['module']} ({m['symbols']} symbols, used by {m['fan_in']}, uses {m['fan_out']})")
+    lines += ["", "To review:" if problems else "Nothing to review."]
+    lines += [f"  - {p}" for p in problems]
+    return "\n".join(lines) + "\n"
+
+
 @sync_app.command("export")
 def sync_export(
     file: Annotated[Path | None, typer.Option("--file", "-f", help="Output JSONL path.")] = None,

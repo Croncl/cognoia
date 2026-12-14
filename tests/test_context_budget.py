@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cognoia.agents.mcp_server import create_mcp_server
 
-TOOLS_CEILING_CHARS = 4617  # 7 tool schemas, 2026-12-12 (remember.rejected); 5499 before 2026-12-09
+TOOLS_CEILING_CHARS = 4659  # 7 tool schemas, 2026-12-14 (graph_overview architecture); 5499 before 2026-12-09
 SKILL_CEILING_CHARS = 5148  # SKILL.md, measured 2026-12-12 (doc/PDF chunk text note)
 
 SKILL = Path(__file__).resolve().parents[1] / "src" / "cognoia" / "agents" / "SKILL.md"

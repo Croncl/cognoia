@@ -5,17 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cognoia Viewer</title>
   <style>/*__CSS__*/</style>
+  <script>
+  // Theme before first paint: saved choice (light/dark) or the system's (auto).
+  (function () {
+    var t = 'auto';
+    try { t = localStorage.getItem('cognoia-theme') || 'auto'; } catch (e) {}
+    var dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+  </script>
 </head>
 <body>
   <header class="topbar">
     <span class="brand">Cognoia</span>
+    <nav class="tabs" id="tabs">
+      <button data-tab="graph" class="on">Grafo</button>
+      <button data-tab="arch">Arquitetura</button>
+    </nav>
     <span id="branch" class="pill"></span>
     <div id="chips" class="chips"></div>
     <span class="spacer"></span>
+    <button id="btn-theme" class="btn theme-btn" title="Tema: automático (segue o sistema), claro ou escuro"></button>
     <a id="btn-svg" class="btn" href="/api/graph.svg">Exportar SVG</a>
   </header>
   <div class="shell">
     <aside class="sidebar">
+     <div id="side-graph">
       <p class="note trunc" id="trunc-note" hidden></p>
       <section>
         <input id="search" type="search" placeholder="Buscar símbolo, arquivo ou memória…" autocomplete="off" />
@@ -84,8 +99,56 @@
         <summary>Economia de tokens (estimada)</summary>
         <div id="telemetry"></div>
       </details>
+     </div>
+     <div id="side-arch" hidden>
+      <section>
+        <p class="note" id="a-note"></p>
+      </section>
+      <section>
+        <h3>Ligações</h3>
+        <div class="seg" id="a-level">
+          <button data-level="group" class="on">Entre pastas</button>
+          <button data-level="file">Entre arquivos</button>
+        </div>
+        <p class="note">Entre pastas é o resumo; passe o mouse num arquivo para ver as ligações dele.</p>
+      </section>
+      <section>
+        <h3>Mostrar</h3>
+        <label><input type="checkbox" id="a-tests" /> Testes</label>
+        <label><input type="checkbox" id="a-sql" checked /> Uso de tabelas SQL</label>
+        <label><input type="checkbox" id="a-inf" /> Ligações deduzidas só pelo nome</label>
+        <label class="range">Esconder ligações com menos de <b id="a-minw-v">1</b>
+          <input type="range" id="a-minw" min="1" max="10" value="1" /></label>
+      </section>
+      <section>
+        <h3>Como ler</h3>
+        <div class="legend">
+          <dl>
+            <dt><span class="lg-group"></span></dt><dd><b>Bloco</b>: pasta</dd>
+            <dt><span class="lg-box"></span></dt><dd><b>Caixa</b>: <span id="a-unit">arquivo</span>, com nº de símbolos</dd>
+            <dt><span class="lg-entry"></span></dt><dd>ponto de entrada (nada no projeto o usa)</dd>
+            <dt><span class="mk alert"></span></dt><dd>faz parte de um ciclo</dd>
+          </dl>
+          <h4>Ligações <small>(de quem usa para quem é usado)</small></h4>
+          <dl>
+            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>código: chamadas, imports, herança; mais grossa = mais ligações</dd>
+            <dt><svg class="lg-line sql" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="5 3"/></svg></dt><dd>uso de tabela SQL</dd>
+            <dt><svg class="lg-line inf" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="2 3"/></svg></dt><dd>deduzida só pelo nome (pode ser engano)</dd>
+            <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>ciclo entre arquivos</dd>
+            <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="7 4"/></svg></dt><dd>ponto mais fraco do ciclo: melhor lugar para cortá-lo</dd>
+            <dt><svg class="lg-line viol" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>contra as camadas do <code>config.toml</code>: camada de baixo usando a de cima</dd>
+          </dl>
+          <p class="note">De cima para baixo: quem chama fica acima de quem é chamado.</p>
+        </div>
+      </section>
+      <section>
+        <h3>Dependências a revisar</h3>
+        <div id="a-issues"></div>
+      </section>
+     </div>
     </aside>
     <main class="stage" id="stage">
+     <div class="view" id="view-graph">
       <svg id="graph" xmlns="http://www.w3.org/2000/svg">
         <defs id="defs"></defs>
         <g id="viewport">
@@ -98,6 +161,19 @@
         <button id="z-fit" title="Ajustar à tela">Ajustar</button>
       </div>
       <div class="hint">Arraste para mover · roda do mouse para zoom · clique para fixar · Esc limpa</div>
+     </div>
+     <div class="view" id="view-arch" hidden>
+      <svg id="arch" xmlns="http://www.w3.org/2000/svg">
+        <defs id="a-defs"></defs>
+        <g id="a-vp"><g id="a-groups"></g><g id="a-edges"></g><g id="a-hits"></g><g id="a-mods"></g></g>
+      </svg>
+      <div class="zoom">
+        <button id="az-out" title="Diminuir">−</button>
+        <button id="az-in" title="Aumentar">+</button>
+        <button id="az-fit" title="Ajustar à tela">Ajustar</button>
+      </div>
+      <div class="hint">Passe o mouse numa caixa ou ligação · clique para detalhes e para abrir no grafo</div>
+     </div>
       <div id="tooltip" hidden></div>
     </main>
     <aside id="details" hidden>

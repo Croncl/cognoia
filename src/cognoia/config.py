@@ -56,6 +56,10 @@ class CognoiaConfig:
     # was ignored in real use), "advise" only suggests, "off" disables the guard.
     guard_mode: str = "advise"
     ignore_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_PATTERNS))
+    # Optional architecture layers, top (may use everything below) to bottom. Each layer is a
+    # list of gitignore-style patterns; a file belongs to the first layer that matches it and
+    # a use of a file in a higher layer is reported as a layer violation (viewer, diagram).
+    layers: list[list[str]] = field(default_factory=list)
 
     @property
     def team_mode(self) -> bool:
@@ -121,7 +125,20 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         recall_min_score=float(raw.get("recall_min_score", defaults.recall_min_score)),
         guard_mode=str(raw.get("guard_mode", defaults.guard_mode)),
         ignore_patterns=list(raw.get("ignore_patterns", defaults.ignore_patterns)),
+        layers=_parse_layers(raw.get("layers", [])),
     )
+
+
+def _parse_layers(raw: object) -> list[list[str]]:
+    """`layers = [["src/app/cli.py", "src/app/api/"], "src/core/ src/db/"]`: lists or space-separated strings."""
+    if not isinstance(raw, list):
+        return []
+    out: list[list[str]] = []
+    for layer in raw:
+        patterns = layer.split() if isinstance(layer, str) else [str(p) for p in layer] if isinstance(layer, list) else []
+        if patterns:
+            out.append(patterns)
+    return out
 
 
 def save_config(repo_root: Path, cfg: CognoiaConfig) -> Path:

@@ -480,6 +480,29 @@ A verificação de saúde cobre integridade do SQLite, migração do schema (út
 
 **Código sem uso:** o diagnóstico lista funções e classes que nada no projeto parece usar, só na branch atual. É uma lista de candidatos para revisar; nada é apagado. Para evitar falsos alarmes, ficam de fora testes, símbolos com decorador (comandos, rotas, fixtures), métodos especiais (`__init__`...), métodos que sobrescrevem uma biblioteca (`do_GET`) e qualquer nome citado em outro ponto do código (callbacks, `__all__`, anotações de tipo). A lista também aparece em "Saúde do código" no viewer e em `graph_overview(mode="diagnostics")` no MCP.
 
+### Arquitetura (`cognoia diagram` e aba Arquitetura)
+
+Um mapa simples do projeto, montado a partir do grafo, sem LLM e sem gastar tokens: pastas em camadas (quem usa fica acima de quem é usado), arquivos dentro delas e as ligações entre pastas, com a contagem de chamadas, imports e usos de tabela. No viewer, é a aba **Arquitetura**: passe o mouse numa caixa para ver as ligações daquele arquivo, e clique em "Abrir no grafo" para ver os símbolos dele.
+
+```bash
+cognoia diagram                    # camadas, pastas, ligações e o que revisar (texto)
+cognoia diagram --mermaid          # fluxograma Mermaid (--files: uma seta por par de arquivos)
+cognoia diagram -o ARQUITETURA.md  # Mermaid em bloco cercado; GitHub e editores desenham
+cognoia diagram --json --tests     # tudo, incluindo arquivos de teste
+```
+
+**O que revisar:** ciclos entre arquivos (com a ligação mais fraca, a melhor para cortar), módulos estáveis que dependem de instáveis (instabilidade = usa / (usa + usado)), módulos grandes e centrais, e os mais usados. Para conferir camadas, liste-as de cima para baixo em `.cognoia/config.toml` (padrões como no `.gitignore`); uma camada de baixo que usa uma de cima aparece em laranja:
+
+```toml
+layers = [
+  ["src/app/cli.py", "src/app/api/"],
+  ["src/app/services/"],
+  ["src/app/storage/"],
+]
+```
+
+Agentes recebem o mesmo resumo com `graph_overview(mode="architecture")`.
+
 ### Servidor MCP (7 tools consolidadas)
 
 Iniciado automaticamente pelos agentes via `cognoia mcp`:
@@ -489,7 +512,7 @@ Iniciado automaticamente pelos agentes via `cognoia mcp`:
 | `inspect_context` | contexto de um símbolo e seus vizinhos; com o id de uma memória, devolve o texto completo dela |
 | `query_brain` | busca em símbolos e memórias |
 | `trace_path` | caminho entre dois símbolos |
-| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `health` |
+| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `health` |
 | `remember` | salva memória com `what`/`why`/`where`/`learned` e `topic_key` |
 | `session_summary` | handoff de fim de sessão |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
