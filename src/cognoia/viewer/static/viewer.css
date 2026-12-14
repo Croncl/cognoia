@@ -201,3 +201,9 @@ button.btn { cursor: pointer; font: inherit; font-size: 12px; }
 .lg-box.dv-ai { border-left: 4px solid var(--k-class); } .lg-box.dv-store { border-left: 4px solid var(--k-table); border-radius: 6px; }
 .dv-flow { margin: 2px 0 6px; }
 .dv-fl b { font-weight: 600; }
+/* "?" help bubbles */
+.qm { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 5px; border: 1px solid var(--box-line); border-radius: 50%; font: 600 10px/1 system-ui, sans-serif; color: var(--muted); background: var(--box); cursor: help; vertical-align: 1px; text-transform: none; letter-spacing: 0; flex-shrink: 0; }
+.qm:hover, .qm:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+#helptip { position: fixed; z-index: 50; max-width: 320px; padding: 10px 12px; border: 1px solid var(--box-line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+#helptip ul { margin: 6px 0; padding-left: 16px; } #helptip li { margin: 3px 0; }
+#helptip b { font-weight: 600; } #helptip code { font-size: 11px; }

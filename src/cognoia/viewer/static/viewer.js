@@ -515,3 +515,71 @@ if (!EMBEDDED_DATA) {
   media.addEventListener('change', () => { if (choice === 'auto') apply(); });
   apply();
 })();
+
+// ---------- "?" help bubbles ----------
+// Short explanations of the less obvious terms. Markup: <span class="qm" data-help="key"></span>.
+const HELP = {
+  community: '<b>Comunidade</b> é um grupo de símbolos que se chamam, importam ou herdam mais entre si do que com o resto do projeto. O algoritmo de Louvain encontra os grupos olhando só as ligações, sem considerar as pastas, e o resultado é recalculado a cada <code>cognoia index</code>.' +
+    '<ul><li><b>Na prática</b>: é o “módulo de verdade”. Quem mexe num símbolo costuma ter que olhar a comunidade dele, e uma mudança tende a ficar dentro dela.</li>' +
+    '<li><b>Ligações entre comunidades</b> são o acoplamento do projeto: quanto menos, mais fácil mudar uma parte sem quebrar a outra.</li>' +
+    '<li><b>Sinal de alerta</b>: uma comunidade espalhada por várias pastas, ou uma pasta partida em várias comunidades, mostra que as pastas não acompanham como o código se usa.</li></ul>' +
+    'O título do bloco é o símbolo mais usado da comunidade. Comunidades com menos de 4 símbolos são reunidas por pasta.',
+  private: 'Nomes que começam com <code>_</code> são internos ao arquivo por convenção. Escondê-los deixa só a parte pública, que o resto do código deve usar. Mudar um privado costuma ter efeito só dentro do próprio arquivo.',
+  superseded: 'Versões antigas de uma memória que foram trocadas por uma nova (<code>--supersedes</code>). Ficam como histórico: o agente não as recebe nas buscas, mas dá para ver o que mudou e por quê.',
+  edges: 'Ligações <b>extraídas</b> vêm direto do código: chamada, import ou herança que o parser reconheceu.' +
+    ' As <b>deduzidas</b> (INFERRED) são um palpite pelo nome, por exemplo <code>obj.salvar()</code> ligado a uma função <code>salvar</code> quando o tipo de <code>obj</code> não é conhecido. Elas podem estar erradas.' +
+    ' <b>Consultas SQL</b> ligam o código às tabelas que ele lê ou grava.',
+  markers: '<ul><li><b>Número</b>: quantos símbolos usam este (fan-in). Quanto maior, mais código pode quebrar se ele mudar, e mais vale ter testes nele.</li>' +
+    '<li><b>Barra de alerta</b>: faz parte de um ciclo ou é um ponto crítico (veja “Saúde do código”).</li>' +
+    '<li><b>Bolinha de memória</b>: existe uma decisão ou causa de bug registrada sobre ele; leia antes de mudar.</li></ul>',
+  health: '<ul><li><b>Ciclo</b>: A usa B, que usa A. Um não pode ser entendido, testado ou trocado sem o outro.</li>' +
+    '<li><b>Ponto crítico</b>: muitos dos caminhos entre outras partes do código passam por ele (centralidade de intermediação). Uma falha ou mudança aqui se espalha para longe.</li>' +
+    '<li><b>Muito usado</b>: muitos dependentes diretos. Mude a assinatura com cuidado.</li>' +
+    '<li><b>Depende de muitos</b>: usa muitos outros símbolos. É difícil de testar isolado e é candidato a dividir.</li>' +
+    '<li><b>Sem uso</b>: nada no projeto aponta para ele. Pode ser código morto, ou ser chamado de fora (CLI, framework, testes, reflexão), então confira antes de apagar.</li></ul>',
+  tokens: 'Estimativa de quanto o agente deixou de ler porque respondeu pelo grafo e pelas memórias, em vez de abrir arquivos inteiros.' +
+    '<ul><li><b>Recalls descartados</b>: notas que o hook não injetou no prompt por terem baixa confiança.</li>' +
+    '<li><b>Redirecionamentos do guard</b>: vezes em que o agente tentou grep ou cat e foi orientado a usar o grafo.</li></ul>',
+  inferred: 'Ligações deduzidas só pelo nome: chamadas como <code>obj.metodo()</code> em que o tipo de <code>obj</code> não é conhecido, ligadas a algum <code>metodo</code> do projeto. Ajudam a ver o desenho geral, mas podem criar ciclos ou dependências que não existem.',
+  entry: 'Nada dentro do projeto usa este código: ele é chamado de fora, pela linha de comando, por um servidor, por testes ou por um framework. Mudar a interface dele afeta quem usa o programa, não o resto do código.',
+  cut: 'Entre as ligações que formam o ciclo, esta é a que vai contra a ordem das camadas e tem menos chamadas. Mover ou inverter essas poucas chamadas costuma bastar para desfazer o ciclo.',
+  layers: 'Em <code>.cognoia/config.toml</code> você lista as camadas de cima para baixo (por exemplo CLI → serviços → banco). Quem está em cima pode usar quem está embaixo, nunca o contrário. Uma seta para cima indica que a camada de baixo passou a depender da de cima, o que gera ciclos e dificulta trocar uma parte.',
+  issues: '<ul><li><b>Ciclo</b>: pastas ou arquivos que dependem um do outro; a sugestão de corte é a ligação mais fraca.</li>' +
+    '<li><b>Estável depende de instável</b>: instabilidade = usa ÷ (usa + é usado). Um módulo de que muitos dependem (estável) não deveria depender de um que muda muito (instável), senão as mudanças deste chegam a todos.</li>' +
+    '<li><b>Grande e central</b>: muitos símbolos e muitas ligações nos dois sentidos. É candidato a dividir por assunto.</li></ul>',
+  flows: 'Cada linha segue o dado de ponta a ponta: um modelo de IA ou biblioteca é usado num arquivo, que grava o resultado numa tabela ou índice. Por exemplo, um modelo de embeddings gera vetores que vão para o índice de vetores. Mostra o que é afetado se você trocar o modelo ou mudar o formato de uma tabela.',
+  stores: '<ul><li><b>Tabela</b>: dados em linhas e colunas (SQL).</li>' +
+    '<li><b>Busca textual</b> (FTS): índice de palavras, que acha termos exatos rapidamente.</li>' +
+    '<li><b>Vetores</b>: guardam embeddings, números que representam o significado de um texto. A busca acha textos parecidos mesmo sem palavras em comum.</li></ul>' +
+    'Trocar o modelo de embeddings invalida os vetores já gravados: eles precisam ser recalculados.',
+};
+(function () {
+  const pop = document.createElement('div');
+  pop.id = 'helptip'; pop.setAttribute('role', 'tooltip'); pop.hidden = true;
+  document.body.appendChild(pop);
+  let cur = null;
+  for (const q of document.querySelectorAll('.qm[data-help]')) {
+    q.textContent = '?'; q.tabIndex = 0; q.setAttribute('role', 'button');
+    q.setAttribute('aria-label', 'O que é isso?');
+  }
+  function show(q) {
+    const html = HELP[q.dataset.help]; if (!html) return;
+    cur = q; pop.innerHTML = html; pop.hidden = false;
+    const r = q.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    let x = r.right + 8, y = r.top - 6;
+    if (x + w > innerWidth - 8) x = Math.max(8, r.left - w - 8);
+    if (y + h > innerHeight - 8) y = Math.max(8, innerHeight - h - 8);
+    pop.style.left = x + 'px'; pop.style.top = y + 'px';
+  }
+  const hide = () => { cur = null; pop.hidden = true; };
+  const qOf = (e) => e.target.closest?.('.qm[data-help]');
+  document.addEventListener('mouseover', (e) => { const q = qOf(e); if (q && q !== cur) show(q); });
+  document.addEventListener('mouseout', (e) => { if (qOf(e) && !pop.contains(e.relatedTarget)) hide(); });
+  pop.addEventListener('mouseleave', hide);
+  document.addEventListener('focusin', (e) => { const q = qOf(e); if (q) show(q); });
+  document.addEventListener('focusout', (e) => { if (qOf(e)) hide(); });
+  // Inside a <label> or <summary> a click would toggle the control: the "?" only opens the help.
+  document.addEventListener('click', (e) => { const q = qOf(e); if (q) { e.preventDefault(); e.stopPropagation(); cur === q ? hide() : show(q); } }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  addEventListener('scroll', hide, true);
+})();

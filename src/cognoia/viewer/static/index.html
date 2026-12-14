@@ -38,7 +38,7 @@
         <div id="search-results"></div>
       </section>
       <section>
-        <h3>Organizar por</h3>
+        <h3>Organizar por <span class="qm" data-help="community"></span></h3>
         <div class="seg" id="group-mode">
           <button data-mode="community" class="on">Comunidade</button>
           <button data-mode="folder">Pasta</button>
@@ -49,12 +49,12 @@
         <h3>Mostrar</h3>
         <label><input type="checkbox" id="f-docs" /> Documentação <span class="n" id="n-docs"></span></label>
         <label><input type="checkbox" id="f-tests" checked /> Testes <span class="n" id="n-tests"></span></label>
-        <label><input type="checkbox" id="f-priv" checked /> Símbolos privados (<code>_nome</code>)</label>
+        <label><input type="checkbox" id="f-priv" checked /> Símbolos privados (<code>_nome</code>) <span class="qm" data-help="private"></span></label>
         <label><input type="checkbox" id="f-mem" checked /> Memórias <span class="n" id="n-mem"></span></label>
-        <label><input type="checkbox" id="f-hist" /> Memórias substituídas <span class="n" id="n-hist"></span></label>
+        <label><input type="checkbox" id="f-hist" /> Memórias substituídas <span class="qm" data-help="superseded"></span> <span class="n" id="n-hist"></span></label>
       </section>
       <section>
-        <h3>Conexões</h3>
+        <h3>Conexões <span class="qm" data-help="edges"></span></h3>
         <label><input type="radio" name="emode" value="hover" checked /> Só do item sob o mouse</label>
         <label><input type="radio" name="emode" value="all" /> Todas (traço fraco)</label>
         <div id="edge-types"></div>
@@ -64,7 +64,7 @@
         <div class="legend">
           <h4>Organização</h4>
           <dl>
-            <dt><span class="lg-box"></span></dt><dd><b>Bloco</b>: comunidade de símbolos que se usam entre si</dd>
+            <dt><span class="lg-box"></span></dt><dd><b>Bloco</b>: comunidade de símbolos que se usam entre si <span class="qm" data-help="community"></span></dd>
             <dt><span class="lg-file"></span></dt><dd><b>Cabeçalho cinza</b>: arquivo</dd>
             <dt><span class="lg-row"></span></dt><dd><b>Linha</b>: um símbolo</dd>
           </dl>
@@ -78,7 +78,7 @@
             <dt><span class="badge k-doc">§</span></dt><dd>doc</dd>
           </dl>
 
-          <h4>Marcadores</h4>
+          <h4>Marcadores <span class="qm" data-help="markers"></span></h4>
           <dl>
             <dt><span class="lg-num">12</span></dt><dd>quantos símbolos usam este</dd>
             <dt><span class="mk alert"></span></dt><dd>alerta: ciclo ou ponto crítico</dd>
@@ -93,11 +93,11 @@
         </div>
       </section>
       <section>
-        <h3>Saúde do código</h3>
+        <h3>Saúde do código <span class="qm" data-help="health"></span></h3>
         <div id="health"></div>
       </section>
       <details>
-        <summary>Economia de tokens (estimada)</summary>
+        <summary>Economia de tokens (estimada) <span class="qm" data-help="tokens"></span></summary>
         <div id="telemetry"></div>
       </details>
      </div>
@@ -117,7 +117,7 @@
         <h3>Mostrar</h3>
         <label><input type="checkbox" id="a-tests" /> Testes</label>
         <label><input type="checkbox" id="a-sql" checked /> Uso de tabelas SQL</label>
-        <label><input type="checkbox" id="a-inf" /> Ligações deduzidas só pelo nome</label>
+        <label><input type="checkbox" id="a-inf" /> Ligações deduzidas só pelo nome <span class="qm" data-help="inferred"></span></label>
         <label class="range">Esconder ligações com menos de <b id="a-minw-v">1</b>
           <input type="range" id="a-minw" min="1" max="10" value="1" /></label>
       </section>
@@ -127,7 +127,7 @@
           <dl>
             <dt><span class="lg-group"></span></dt><dd><b>Bloco</b>: pasta</dd>
             <dt><span class="lg-box"></span></dt><dd><b>Caixa</b>: <span id="a-unit">arquivo</span>, com nº de símbolos</dd>
-            <dt><span class="lg-entry"></span></dt><dd>ponto de entrada (nada no projeto o usa)</dd>
+            <dt><span class="lg-entry"></span></dt><dd>ponto de entrada (nada no projeto o usa) <span class="qm" data-help="entry"></span></dd>
             <dt><span class="mk alert"></span></dt><dd>faz parte de um ciclo</dd>
           </dl>
           <h4>Ligações <small>(de quem usa para quem é usado)</small></h4>
@@ -136,14 +136,14 @@
             <dt><svg class="lg-line sql" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="5 3"/></svg></dt><dd>uso de tabela SQL</dd>
             <dt><svg class="lg-line inf" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="2 3"/></svg></dt><dd>deduzida só pelo nome (pode ser engano)</dd>
             <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>ciclo entre arquivos</dd>
-            <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="7 4"/></svg></dt><dd>ponto mais fraco do ciclo: melhor lugar para cortá-lo</dd>
-            <dt><svg class="lg-line viol" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>contra as camadas do <code>config.toml</code>: camada de baixo usando a de cima</dd>
+            <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="7 4"/></svg></dt><dd>ponto mais fraco do ciclo: melhor lugar para cortá-lo <span class="qm" data-help="cut"></span></dd>
+            <dt><svg class="lg-line viol" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>contra as camadas do <code>config.toml</code>: camada de baixo usando a de cima <span class="qm" data-help="layers"></span></dd>
           </dl>
           <p class="note">De cima para baixo: quem chama fica acima de quem é chamado.</p>
         </div>
       </section>
       <section>
-        <h3>Dependências a revisar</h3>
+        <h3>Dependências a revisar <span class="qm" data-help="issues"></span></h3>
         <div id="a-issues"></div>
       </section>
      </div>
@@ -159,7 +159,7 @@
         <label><input type="checkbox" id="d-create" /> Onde cada tabela é criada</label>
       </section>
       <section>
-        <h3>Caminho dos dados <small>(modelo → código → índice)</small></h3>
+        <h3>Caminho dos dados <small>(modelo → código → índice)</small> <span class="qm" data-help="flows"></span></h3>
         <div id="d-flows"></div>
       </section>
       <section>
@@ -168,7 +168,7 @@
           <dl>
             <dt><span class="lg-box dv-ai"></span></dt><dd><b>Esquerda</b>: modelos de IA e bibliotecas</dd>
             <dt><span class="lg-box"></span></dt><dd><b>Meio</b>: arquivos de código que os usam</dd>
-            <dt><span class="lg-box dv-store"></span></dt><dd><b>Direita</b>: tabelas, índices de texto e de vetores</dd>
+            <dt><span class="lg-box dv-store"></span></dt><dd><b>Direita</b>: tabelas, índices de texto e de vetores <span class="qm" data-help="stores"></span></dd>
           </dl>
           <h4>Ligações</h4>
           <dl>
