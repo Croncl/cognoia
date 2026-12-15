@@ -887,6 +887,82 @@ def diagram(
     console.print(f"[green]Wrote[/green] {output}")
 
 
+@app.command()
+def impact(
+    base: Annotated[str, typer.Option("--base", "-b", help="Compare the working tree with this git ref.")] = "HEAD",
+    depth: Annotated[int, typer.Option("--depth", "-d", help="How many dependency steps to follow (1-6).")] = 3,
+    json_output: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """What your uncommitted changes touch: changed symbols and who depends on them (ADR-059).
+
+    Compares the working tree (untracked files included) with --base, finds the symbols whose
+    lines changed, then follows calls, imports, inheritance and table reads backwards."""
+    from cognoia.ast_engine.impact import diff_impact
+
+    root = _resolve_root(path)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        result = diff_impact(db, git_ctx.branch, root, base=base, max_depth=max(1, min(depth, 6)))
+    if json_output:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    if not result["available"]:
+        console.print(f"[red]No impact:[/red] {result['reason']} ({base})")
+        raise typer.Exit(1)
+    c = result["counts"]
+    console.print(
+        f"Against [bold]{base}[/bold]: files={c['files']} changed symbols={c['changed']} "
+        f"impacted={c['impacted']} (tests: {c['tests']}) by depth={c['by_depth']}"
+    )
+    if result["unindexed_files"]:
+        console.print(f"[yellow]Not in the graph (run cognoia index):[/yellow] {', '.join(result['unindexed_files'][:10])}")
+    for title, rows in (("Changed", result["changed"]), ("Impacted", result["impacted"])):
+        if not rows:
+            continue
+        table = Table(title=title)
+        table.add_column("Depth")
+        table.add_column("Symbol", style="cyan")
+        table.add_column("Kind")
+        table.add_column("Where")
+        table.add_column("Via")
+        for r in rows[:60]:
+            via = f"{r.get('edge_type', '')} {r.get('via', '').rsplit('::', 1)[-1]}".strip()
+            table.add_row(str(r["depth"]), r["name"], r["kind"], f"{r['file_path']}:{r['start_line']}", via)
+        console.print(table)
+
+
+@app.command()
+def tour(
+    limit: Annotated[int, typer.Option("--limit", "-n", help="Number of steps (3-30).")] = 12,
+    json_output: Annotated[bool, typer.Option("--json", help="Print the tour as JSON.")] = False,
+    path: RepoPathOption = Path("."),
+    source: SourceOption = None,
+) -> None:
+    """Guided tour: the symbols to read first, in order, each with why it matters (ADR-061).
+
+    Chosen from the graph alone: entry points, the center of each large group of symbols that
+    work together, the most used symbols and tables. Ordered from the entry points inwards."""
+    from cognoia.ast_engine.tour import build_tour
+
+    root = _resolve_root(path, source)
+    git_ctx = get_git_context(root)
+    with CognoiaDB(root, enable_vec=False) as db:
+        result = build_tour(db, git_ctx.branch, root, limit=max(3, min(limit, 30)))
+    if json_output:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    if not result["steps"]:
+        console.print("[yellow]No tour: the graph has no symbols yet (run cognoia index).[/yellow]")
+        return
+    console.print(f"[bold]Guided tour[/bold] of {result['total_symbols']} symbols on {git_ctx.branch}:")
+    for s in result["steps"]:
+        console.print(f"\n[bold cyan]{s['step']}. {s['name']}[/bold cyan] ({s['kind']}) {s['file_path']}:{s['start_line']}")
+        console.print(f"   {s['reason']}")
+        if s["file_summary"]:
+            console.print(f"   [dim]{s['file_summary']}[/dim]")
+
+
 def _diagram_data(
     root: Path, branch: str, *, mermaid: bool, json_output: bool, tests: bool, output: Path | None
 ) -> None:

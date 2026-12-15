@@ -19,7 +19,10 @@ const svg = $('arch'), vp = $('a-vp'), tip = $('tooltip');
 const AS = {
   cache: {}, data: null, lay: null, edges: [], cam: { x: 0, y: 0, k: 1 }, hover: null, selected: null,
   tests: false, sql: true, inf: false, minW: 1, level: 'group', gedges: [], tab: 'graph', graphSeen: true, fitted: false,
+  role: null,
 };
+// Short tags for the automatic roles (ADR-060); `core` has none, it is the default.
+const ROLE_TAG = { ui: 'UI', cli: 'CLI', api: 'API', data: 'dados', util: 'util', config: 'config', test: 'teste' };
 
 // ---------- data ----------
 async function load() {
@@ -160,7 +163,8 @@ function render() {
       `<rect class="am-box" width="${A.MW}" height="${A.MH}" rx="6" style="stroke:hsla(${h},var(--g-sat),var(--g-light),.8)"/>` +
       (m.entry ? `<rect class="am-entry" width="4" height="${A.MH}" rx="2"/>` : '') +
       (inCycle.has(m.id) ? `<rect class="am-cyc" x="${A.MW - 4}" width="4" height="${A.MH}" rx="2"/>` : '') +
-      `<text class="am-title" x="10" y="17">${esc(trunc(m.label, A.MW - 18, 7.2))}</text>` +
+      (ROLE_TAG[m.role] ? `<text class="am-role" x="${A.MW - 8}" y="16" text-anchor="end">${ROLE_TAG[m.role]}</text>` : '') +
+      `<text class="am-title" x="10" y="17">${esc(trunc(m.label, A.MW - (ROLE_TAG[m.role] ? 58 : 18), 7.2))}</text>` +
       `<text class="am-sub" x="10" y="33">${m.symbols} símb · usa ${m.fan_out} · usado ${m.fan_in}</text></g>`;
   }
   const byFile = AS.level === 'file';
@@ -182,7 +186,12 @@ function render() {
   AS.grpEdgeEls = [...$('a-edges').querySelectorAll('.grp')];
   AS.modEls = new Map([...$('a-mods').children].map((el) => [el.dataset.mod, el]));
   focus();
+  applyRole();
   renderSidebar();
+}
+function applyRole() {
+  svg.classList.toggle('searching-arch', !!AS.role);
+  for (const [id, el] of AS.modEls) el.classList.toggle('match', !!AS.role && modOf(id)?.role === AS.role);
 }
 
 // ---------- focus, tooltip, details ----------
@@ -234,6 +243,7 @@ function describeModule(id, full) {
       : m.instability >= 0.7 ? 'instável: depende de muitos, pouco usado; fácil de mudar' : 'intermediário';
     h += `<div class="tt-rel"><b>Instabilidade ${m.instability.toFixed(2)}:</b> <span>${word}</span></div>`;
   }
+  if (m.role) h += `<div class="tt-rel"><b>Papel:</b> <span>${esc(AS.data.roles?.[m.role] || m.role)} (deduzido do caminho)</span></div>`;
   if (m.layer !== null && m.layer !== undefined) h += `<div class="tt-rel"><b>Camada:</b> <span>${m.layer + 1}ª do config.toml</span></div>`;
   const list = (title, edges, other) => {
     if (!edges.length) return '';
@@ -332,6 +342,11 @@ function renderSidebar() {
     (D.level === 'folder' ? '<br>Muitos arquivos: cada caixa é uma pasta.' : '');
   const maxW = Math.max(1, ...D.edges.map((e) => e.weight));
   $('a-minw').max = String(Math.min(maxW, 20));
+
+  const count = {};
+  for (const m of D.modules) count[m.role] = (count[m.role] || 0) + 1;
+  $('a-roles').innerHTML = Object.entries(D.roles || {}).map(([r, label]) =>
+    `<button class="btn${AS.role === r ? ' on' : ''}" data-role="${esc(r)}">${esc(label)} <b>${count[r] || 0}</b></button>`).join('');
 
   // Problems come from the server (`diagnostics`), computed on the whole project.
   const G = D.diagnostics, lab = (x) => esc(modOf(x)?.label || x), unit = D.level === 'file' ? 'arquivos' : 'pastas';
@@ -460,6 +475,12 @@ $('a-level').addEventListener('click', (e) => {
   const lv = e.target.dataset.level; if (!lv || lv === AS.level) return;
   AS.level = lv; for (const b of $('a-level').children) b.classList.toggle('on', b.dataset.level === lv);
   reRender();
+});
+$('a-roles').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-role]'); if (!b) return;
+  AS.role = AS.role === b.dataset.role ? null : b.dataset.role;
+  for (const x of $('a-roles').children) x.classList.toggle('on', x.dataset.role === AS.role);
+  applyRole();
 });
 $('a-sql').addEventListener('change', (e) => { AS.sql = e.target.checked; reRender(); });
 $('a-inf').addEventListener('change', (e) => { AS.inf = e.target.checked; reRender(); });

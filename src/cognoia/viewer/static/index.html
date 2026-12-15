@@ -35,8 +35,26 @@
      <div id="side-graph">
       <p class="note trunc" id="trunc-note" hidden></p>
       <section>
-        <input id="search" type="search" placeholder="Buscar símbolo, arquivo ou memória…" autocomplete="off" />
+        <input id="search" type="search" placeholder="Buscar símbolo, arquivo ou memória…" title="Busca aproximada: várias palavras precisam bater todas; aceita pedaços, iniciais (ggc → get_git_context) e letras salteadas (idxrepo → index_repository)" autocomplete="off" />
         <div id="search-results"></div>
+      </section>
+      <section id="impact-sec">
+        <h3>Impacto das mudanças <span class="qm" data-help="impact"></span></h3>
+        <div class="inline-form">
+          <input id="impact-base" type="text" value="HEAD" title="Comparar o código atual com este commit, branch ou tag" autocomplete="off" />
+          <button id="impact-run" class="btn">Calcular</button>
+          <button id="impact-clear" class="btn" hidden>Limpar</button>
+        </div>
+        <div id="impact"></div>
+      </section>
+      <section id="tour-sec">
+        <h3>Tour guiado <span class="qm" data-help="tour"></span></h3>
+        <div class="inline-form">
+          <button id="tour-start" class="btn">Começar o tour</button>
+          <button id="tour-prev" class="btn" hidden>‹ Anterior</button>
+          <button id="tour-next" class="btn" hidden>Próximo ›</button>
+        </div>
+        <div id="tour"></div>
       </section>
       <section>
         <h3>Organizar por <span class="qm" data-help="community"></span></h3>
@@ -139,6 +157,10 @@
           <button data-level="file">Entre arquivos</button>
         </div>
         <p class="note">Entre pastas é o resumo; passe o mouse num arquivo para ver as ligações dele.</p>
+      </section>
+      <section>
+        <h3>Papéis <span class="qm" data-help="roles"></span></h3>
+        <div class="role-chips" id="a-roles"></div>
       </section>
       <section>
         <h3>Mostrar</h3>

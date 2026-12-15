@@ -131,7 +131,7 @@ def create_mcp_server(repo_root: Path):
     @mcp.tool()
     @tolerant
     def graph_overview(mode: str = "stats", source: str = "") -> dict[str, Any]:
-        """mode: stats|hubs|clusters|diagnostics|architecture (layers/cycles)|data (SQL, vectors, AI)|health."""
+        """mode: stats|hubs|clusters|diagnostics|architecture|data (SQL/vec/AI)|health|impact (git diff)|tour"""
         return svc_for(source).graph_overview(mode=mode)
 
     @mcp.tool()

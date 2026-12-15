@@ -40,8 +40,8 @@ code, .mono { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; fon
 .sidebar .n { margin-left: auto; color: var(--muted); font-size: 12px; }
 .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
 .note.trunc { margin: 0 0 14px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; color: var(--text); }
-input[type="search"] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
-input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type="search"], .inline-form input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+input[type="search"]:focus, .inline-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #search-results { margin-top: 6px; max-height: 260px; overflow-y: auto; }
 .res { display: flex; gap: 6px; align-items: baseline; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
 .res:hover { background: var(--hover); }
@@ -231,3 +231,31 @@ button.btn { cursor: pointer; font: inherit; font-size: 12px; }
 .m-detail h3 { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); word-break: break-all; }
 .m-detail h4 { margin: 14px 0 4px; font-size: 11px; font-weight: 600; } .m-detail h4 small { font-weight: 400; color: var(--muted); }
 .lg-box.lg-other { border-style: dashed; }
+
+/* diff impact (ADR-059): changed rows in red, dependents in amber fading with distance */
+.inline-form { display: flex; gap: 6px; margin-bottom: 6px; }
+.inline-form input { flex: 1; min-width: 0; }
+.impact .row:not([data-imp]):not(.file) { opacity: .3; }
+.row[data-imp="0"] .row-bg { fill: color-mix(in srgb, var(--alert) 30%, transparent); }
+.row[data-imp="1"] .row-bg { fill: color-mix(in srgb, var(--warn) 32%, transparent); }
+.row[data-imp="2"] .row-bg { fill: color-mix(in srgb, var(--warn) 20%, transparent); }
+.row[data-imp="3"] .row-bg, .row[data-imp="4"] .row-bg, .row[data-imp="5"] .row-bg, .row[data-imp="6"] .row-bg { fill: color-mix(in srgb, var(--warn) 10%, transparent); }
+.h-item.d0 { border-left-color: var(--alert); }
+.h-item.d2, .h-item.d3 { border-left-color: var(--box-line); }
+.imp-head { margin: 8px 0 4px; font-weight: 600; }
+
+/* automatic roles in the Arquitetura tab (ADR-060) */
+.am-role { fill: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; }
+.role-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.role-chips .btn { padding: 3px 8px; }
+.role-chips .btn b { color: var(--muted); font-weight: 600; margin-left: 2px; }
+.role-chips .btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.role-chips .btn.on b { color: var(--on-accent); }
+
+/* guided tour (ADR-061) */
+.tour-card { padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--bg); border-radius: 0 4px 4px 0; margin-bottom: 8px; }
+.tour-card .t-step { color: var(--muted); font-size: 11px; }
+.tour-card .t-name { font-weight: 600; font-size: 14px; }
+.tour-card .t-loc { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
+.tour-card p { margin: 6px 0 0; }
+.tour-list .res.on { background: var(--hover); font-weight: 600; }

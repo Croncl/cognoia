@@ -533,6 +533,42 @@
 - **Medido:** cópia de `kernel/` do Linux: 30,4 s com 1 processo, 21,1 s com 8, mesma contagem de nós e arestas (23.123 nós; CALLS 27.123 EXTRACTED e 12.542 INFERRED; 606 IMPORTS). O ganho é limitado pela resolução e gravação, que seguem em série.
 - **Verificação:** `tests/test_parallel_index.py` (grafo paralelo igual ao em série, com o pool de fato usado; pool quebrado cai para série).
 
+### ADR-059 — Impacto das Mudanças pelo `git diff` e pelo Grafo ao Contrário
+- **Origem:** comparação com o Understand-Anything, que mostra o impacto de um diff no grafo. O Cognoia já tinha o grafo e o `git diff`, mas nenhum jeito de perguntar "o que esta mudança pode quebrar?".
+- **Decisão:** `ast_engine/impact.py`. `changed_lines` lê a árvore de trabalho contra uma base (`HEAD` por padrão) com pygit2, com arquivos não rastreados e `context_lines=0`, e devolve, por arquivo, os intervalos de linhas novas de cada trecho; arquivo novo, não rastreado ou apagado conta inteiro. Arquivos ignorados (`.cognoia/`) ficam fora. `diff_impact` marca como **alterados** os símbolos cujas linhas cruzam esses intervalos (o nó de arquivo só conta se o arquivo inteiro é novo) e anda o grafo ao contrário por CALLS, IMPORTS, INHERITS, IMPLEMENTS, REFERENCES, QUERIES e CELL_USES, até 3 passos (1 a 6), guardando a distância e por qual ligação cada **impactado** foi alcançado. Testes impactados são marcados (`is_test_path`).
+- **Onde aparece:** `cognoia impact` (`--base`, `--depth`, `--json`), `/api/impact` e a seção "Impacto das mudanças" do viewer (vermelho para alterados, âmbar mais fraco com a distância, o resto apagado), e `graph_overview(mode="impact")` com linhas compactas (no máximo 60, sem ids).
+- **Limites:** usa o grafo do último índice, então arquivos que ele não conhece vão para `unindexed_files`. Ligações INFERRED também propagam (pode haver falsos positivos). Sem repositório, base desconhecida ou HEAD sem commit: `available: false`.
+- **Medido:** no próprio Cognoia contra `HEAD~1`: 22 arquivos, 85 símbolos alterados, 114 impactados (93 testes), por distância 58 / 47 / 9.
+- **Verificação:** `tests/test_impact.py` (corpo alterado marca o símbolo e não o vizinho, distâncias e ligação, teste marcado, arquivo novo não indexado, `.cognoia/` ignorado, `max_depth`, árvore limpa, base ruim, sem git, CLI, MCP e rota do viewer).
+
+### ADR-060 — Papéis dos Arquivos pelo Caminho, Só Descritivos
+- **Origem:** o Understand-Anything classifica camadas com LLM. Aqui a pergunta era se regras de caminho bastam para dizer o papel de cada arquivo em projetos reais (frontend, Rust, C/C++), sem custo de tokens.
+- **Decisão:** `ast_engine/roles.py`. `path_role` dá um entre ui, cli, api, core, data, util, config e test, nesta ordem de regras: teste; `main`/`__main__` é cli; palavras do nome do arquivo (separadas por `_ - .` e camelCase); palavras fracas de interface (`view`, `hook`, `layout`, `template`, `style`, `theme`) só com extensão de UI ou JS; pastas, da mais funda para a raiz; extensão (`.tsx`, `.vue`, `.css` → ui; `.sql`, `.prisma`, `.graphql` → data); o resto é core. Pastas recebem o papel pelo mesmo critério. `build_architecture` põe `role` em cada módulo e grupo e a legenda em `roles`; `architecture_summary` lista arquivos por papel. Na aba Arquitetura, o papel aparece no canto da caixa e a seção "Papéis" destaca os arquivos de um papel.
+- **`is_test_path` ampliado:** `__tests__/`, `*.spec.ts`, `*.test.js`, `*_test.go`, `conftest.py`. Antes os testes do vue (`__tests__/*.spec.ts`) contavam como código.
+- **Rejeitado: avisos de camada pelos papéis.** Medimos "papel de baixo usando papel de cima" (por exemplo, util usando core, data usando ui): excalidraw 20, vue 16, tokio 23, leveldb 8 avisos, quase todos padrões normais (ações usando componentes, utilitários usando o núcleo, tudo incluindo `include/leveldb`). Ruído demais para um aviso. A conferência de camadas continua sendo a explícita (`layers` no `config.toml`, ADR-046).
+- **Ajustes vindos da medição:** `env`/`environment` saíram de config (`env_windows.cc` é código do leveldb); `hooks.py` e `data_view.py` em Python não são UI (por isso as palavras fracas exigem extensão de UI/JS).
+- **Medido:** Cognoia: test 51, core 37, data 11, ui 4, api 2, cli 1, config 1. excalidraw: ui 308, core 242, test 197. tokio: core 351, test 308, util 148. Erros conhecidos: `keyboardNavHandlers.ts` sai como api, `defineOptions.ts` como config.
+- **Verificação:** `tests/test_roles.py` (casos por linguagem, pastas, testes JS/spec, papéis na arquitetura e no resumo).
+
+### ADR-061 — Tour Guiado Determinístico pelo Grafo
+- **Origem:** o Understand-Anything gera um tour do projeto com LLM. Um roteiro de leitura pode sair só do grafo, igual a cada execução e sem tokens.
+- **Decisão:** `ast_engine/tour.py`, `build_tour` (até 12 passos, 3 a 30). Considera funções, métodos, classes, interfaces, enums e tabelas, fora testes e pastas periféricas (`examples`, `benchmarks`, `demo`, `fuzz`, `scripts`, `deps`, `vendor`, `third_party`, `external`, `node_modules`, `docs`). Usa as ligações de fluxo (CALLS, INHERITS, IMPLEMENTS, REFERENCES, QUERIES, CELL_USES); fan-in conta chamadores distintos. Importância = `sqrt(fan_in) × log2(2 + min(usa, 30))`, para que uma folha muito chamada (um `strlen`) não domine.
+  1. **Pontos de entrada:** fan-in 0, chama ao menos 2, nome público e que não é invólucro (`wrapper`, `inner`, `callback`...); nomes convencionais (`main`, `app`, `cli`...) e arquivos de papel cli/api primeiro, depois quem alcança mais (até 4 passos). Até 3, cada um alcançando ao menos 3 símbolos.
+  2. **Centros das maiores comunidades** (tamanho ≥ 4): o membro público de maior importância, com fan-in ≥ 2.
+  3. Até 2 **tabelas** mais usadas, depois os **mais usados** (fan-in ≥ 2) por importância.
+  - No máximo um passo por arquivo. Ordem: distância a partir dos pontos de entrada (BFS), depois fan-in.
+- Cada passo traz o motivo em texto, o papel (ADR-060), o resumo do arquivo, quem usa, o que usa e quais outros passos ele chama.
+- **Onde aparece:** `cognoia tour` (`--limit`, `--json`, `--source`), `/api/tour`, a seção "Tour guiado" do viewer (Anterior / Próximo, cada passo leva o grafo ao símbolo) e `graph_overview(mode="tour")`.
+- **Erro achado nos testes:** a seleção dos mais usados parava (`break`) no primeiro com fan-in < 2, mas a ordem é por importância, que também pesa o fan-out: um símbolo com um chamador e muitas chamadas encerrava a lista antes dos hubs. Agora filtra antes de ordenar.
+- **Medido:** Cognoia: `init`, `run_job`, `do_GET`, `CognoiaDB`, `get_git_context`, `code_nodes`... vue: `mount`, `patch`, `genNode`... redis: os três `main`, `sds`/`zmalloc`/`dict`, `decrRefCount`, `addReply`.
+- **Limite:** depende da qualidade das ligações. No tokio (Rust), com menos chamadas resolvidas (ADR-057), os centros e hubs saem menos certeiros.
+- **Verificação:** `tests/test_tour.py` (ponto de entrada primeiro, um passo por arquivo, testes e exemplos fora, resultado igual em duas execuções, CLI, MCP e rota do viewer).
+
+### ADR-062 — Busca Aproximada no Viewer
+- **Origem:** a busca do viewer era `includes` da frase inteira: `git ctx` ou `idxrepo` não achavam nada.
+- **Decisão:** em `viewer.js`, cada palavra da busca precisa bater (E). Pontos por palavra: nome igual 100, começo do nome 85, começo de uma parte (camelCase, snake_case, ponto) 70, dentro do nome 55, iniciais (`ggc` → `get_git_context`) 50, letras salteadas num trecho de até 2,5× o tamanho da palavra 20 a 40, caminho 20, corpo 8. Ordena por pontos, depois pelo nome mais curto. A chave de busca de cada nó é calculada uma vez.
+- **Por que no navegador:** o viewer já tem todos os nós carregados; a busca do MCP (`query_brain`, FTS5 + vetores) não muda.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

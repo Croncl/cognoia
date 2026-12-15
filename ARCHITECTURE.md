@@ -122,7 +122,7 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 1. `inspect_context(target, depth=1)`
 2. `query_brain(question, scope="all", limit=6)`
 3. `trace_path(src, dst)`
-4. `graph_overview(mode)` — `stats` | `hubs` | `clusters` | `diagnostics` (inclui código sem uso) | `health`
+4. `graph_overview(mode)` — `stats` | `hubs` | `clusters` | `diagnostics` (inclui código sem uso) | `architecture` | `data` | `health` | `impact` (git diff) | `tour`
 5. `remember(kind, title, what, why, where, learned, targets, topic_key, scope, supersedes_id, body)`
 6. `session_summary(goal, discoveries, completed, next_steps, files)`
 7. `memory_ops(action, ...)` — `history` | `confirm` | `supersede` | `topics` | `suggest_topic` | `compare` | `judge`
@@ -131,6 +131,8 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 **Fontes externas (ADR-054).** `sources.py`: outro repositório, pasta, dump do gitingest ou arquivo grande indexado pelo mesmo indexador, com os dados em `sources_home()/<nome>/data` (desvio por `config.register_data_dir`). Só grafo + FTS no ingest; vetores por pasta depois (`embed_source_folder`, nice 10).
 
 **Mapa por pastas (ADR-055).** `ast_engine/folder_map.py` resume o grafo por arquivo (símbolos e ligações entre arquivos); o viewer soma esse índice por nível (`/api/map`, `/api/map/detail`) e abre o grafo de uma pasta (`/api/graph?path=`). Índice e diagnóstico ficam em cache pelo mtime do banco e do `-wal`, lido antes de abrir a conexão.
+
+**Impacto, papéis e tour (ADR-059 a ADR-061), sem LLM.** `ast_engine/impact.py` cruza os trechos do `git diff` (árvore de trabalho contra uma base, pygit2) com as linhas dos símbolos e anda o grafo ao contrário até 3 passos. `ast_engine/roles.py` dá a cada arquivo e pasta um papel (ui, cli, api, core, data, util, config, test) só pelo caminho; é descritivo e não gera avisos. `ast_engine/tour.py` monta um roteiro determinístico: pontos de entrada, centros das maiores comunidades, tabelas e mais usados, um por arquivo, em ordem de chamada. Os três aparecem na CLI (`impact`, `tour`, `diagram`), no viewer (`/api/impact`, `/api/tour`, aba Arquitetura) e em `graph_overview`. A busca do viewer é aproximada e roda no navegador (ADR-062).
 
 Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028; só em mensagens do usuário, com nota mínima e sem repetir o que a sessão já recebeu — ADR-037), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
 

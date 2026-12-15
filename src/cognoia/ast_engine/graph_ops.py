@@ -538,11 +538,13 @@ def analyze_graph_diagnostics(
     }
 
 
-_TEST_FILE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.\w+$|conftest\.py$)")
+_TEST_FILE = re.compile(
+    r"(^|/)(tests?/|__tests__/|test_[^/]*$|[^/]*_(test|spec)\.\w+$|[^/]*\.(test|spec)\.\w+$|conftest\.py$)"
+)
 
 
 def is_test_path(path: str) -> bool:
-    """True for test files and test directories (tests/, test_*.py, *_test.go, conftest.py)."""
+    """True for test files and test directories (tests/, __tests__/, test_*.py, *_test.go, *.spec.ts, conftest.py)."""
     return bool(_TEST_FILE.search(path))
 
 

@@ -19,6 +19,7 @@ import networkx as nx
 import pathspec
 
 from cognoia.ast_engine.graph_ops import is_test_path
+from cognoia.ast_engine.roles import ROLE_LABEL, ROLE_ORDER, path_role
 from cognoia.config import load_config
 from cognoia.storage.db import CognoiaDB
 
@@ -463,6 +464,8 @@ def build_architecture(
         m: round(fan_out[m] / (fan_in[m] + fan_out[m]), 2) if fan_in[m] + fan_out[m] else None for m in modules
     }
     layer_of = _assign_layers(modules, level, layers)
+    # Descriptive only: roles by path rules are too rough to flag "wrong direction" links (ADR-060).
+    role_of = {m: path_role(m, is_folder=level != "file") for m in modules}
     violations = {
         (a, b)
         for (a, b) in weights
@@ -489,6 +492,7 @@ def build_architecture(
             "order": group_order[g],
             "summary": summary_for(group_path[g], "folder") if group_path[g] != "." and group_part[g] == 1 else None,
             "modules": len(members_of[g]),
+            "role": Counter(role_of[m] for m in members_of[g]).most_common(1)[0][0],
         }
         for g in groups
     ]
@@ -508,6 +512,7 @@ def build_architecture(
             "entry": fan_in[m] == 0 and fan_out[m] > 0,
             "instability": instability[m],
             "layer": layer_of.get(m),
+            "role": role_of[m],
             "summary": summary_for(m, level),
         }
         for m in modules
@@ -544,6 +549,7 @@ def build_architecture(
         "modules": out_modules,
         "edges": out_edges,
         "layers": layers,
+        "roles": {r: ROLE_LABEL[r] for r in sorted({*role_of.values()}, key=ROLE_ORDER.index)},
         "diagnostics": _diagnostics(
             modules, weights, edge_class, module_cycle, upward, violations, layer_of,
             symbols, fan_in, fan_out, instability,
@@ -585,6 +591,10 @@ def architecture_summary(arch: dict[str, Any], *, max_links: int = 40) -> dict[s
         "layers_top_down": [bands[r] for r in sorted(bands)],
         "folders": dict(folders),
         "entry_points": [m["path"] for m in arch["modules"] if m["entry"]],
+        "roles": {
+            role: [m["path"] for m in arch["modules"] if m.get("role") == role][:15]
+            for role in arch.get("roles", {})
+        },
         "folder_links": [
             f"{_group_name(groups[a])} -> {_group_name(groups[b])} ({w})" for (a, b), w in links.most_common(max_links)
         ],

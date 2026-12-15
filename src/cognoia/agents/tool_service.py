@@ -522,7 +522,7 @@ class CognoiaToolService:
             return result
 
     def graph_overview(self, mode: str = "stats") -> dict[str, Any]:
-        """Inspect `hubs`, `clusters`, `stats`, `diagnostics`, `architecture` or `data` for the current branch."""
+        """Inspect `hubs`, `clusters`, `stats`, `diagnostics`, `architecture`, `data`, `impact` or `tour` for the current branch."""
         git_ctx = get_git_context(self.repo_root)
         if mode == "health":
             return {"mode": "health", **run_health_check(self.repo_root)}
@@ -535,6 +535,29 @@ class CognoiaToolService:
             elif mode == "data":
                 view = build_data_view(db, git_ctx.branch, self.repo_root)
                 result = {"mode": "data", **data_summary(view)}
+            elif mode == "tour":
+                from cognoia.ast_engine.tour import build_tour
+
+                full_tour = build_tour(db, git_ctx.branch, self.repo_root)
+                keep = ("step", "name", "kind", "file_path", "start_line", "why", "reason", "file_summary")
+                result = {
+                    "mode": "tour",
+                    "branch": git_ctx.branch,
+                    "steps": [{k: s[k] for k in keep if s.get(k)} for s in full_tour["steps"]],
+                }
+            elif mode == "impact":
+                from cognoia.ast_engine.impact import diff_impact
+
+                full = diff_impact(db, git_ctx.branch, self.repo_root)
+
+                def _brief(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                    keep = ("name", "kind", "file_path", "start_line", "depth", "edge_type", "test")
+                    return [{k: r[k] for k in keep if k in r} for r in rows[:60]]
+
+                result = {"mode": "impact", **full}
+                if full.get("available"):
+                    result["changed"] = _brief([r for r in full["changed"] if r["kind"] != "file"])
+                    result["impacted"] = _brief(full["impacted"])
             elif mode == "diagnostics":
                 result = {
                     "mode": "diagnostics",

@@ -536,6 +536,23 @@ def make_viewer_handler(
                 self._send_json(view)
                 return
 
+            if url.path == "/api/tour":
+                from cognoia.ast_engine.tour import build_tour
+
+                git_ctx = get_git_context(resolved)
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    self._send_json(build_tour(db, git_ctx.branch, resolved))
+                return
+
+            if url.path == "/api/impact":
+                from cognoia.ast_engine.impact import diff_impact
+
+                base = (query.get("base") or ["HEAD"])[0] or "HEAD"
+                git_ctx = get_git_context(resolved)
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    self._send_json(diff_impact(db, git_ctx.branch, resolved, base=base))
+                return
+
             if self.path.startswith("/api/history/"):
                 mem_id = unquote(self.path.removeprefix("/api/history/"))
                 with CognoiaDB(resolved, enable_vec=False) as db:

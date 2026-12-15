@@ -34,7 +34,7 @@ const edgeKey = (t) => (EDGE[t] ? t : (t === 'SUPERSEDES' ? t : 'MEMORY'));
 const S = {
   data: null, diag: null, nodes: new Map(), out: new Map(), inn: new Map(), alerts: new Map(),
   layout: null, rowEls: new Map(), hover: null, selected: null, cam: { x: 0, y: 0, k: 1 },
-  mode: 'community', edgeMode: 'hover', edgeTypes: new Set(), query: '',
+  mode: 'community', edgeMode: 'hover', edgeTypes: new Set(), query: '', impact: null,
 };
 const $ = (id) => document.getElementById(id);
 const svg = $('graph'), viewport = $('viewport');
@@ -195,7 +195,7 @@ function render() {
   }
   $('l-boxes').innerHTML = boxes; $('l-rows').innerHTML = rows;
   S.rowEls = new Map(); for (const el of $('l-rows').children) S.rowEls.set(el.dataset.id, el);
-  drawAllEdges(); applyFocus(); applySearch();
+  drawAllEdges(); applyFocus(); applySearch(); applyImpact();
   const nc = S.layout.groups.filter((g) => g.key.startsWith('c:')).length;
   const noComm = S.layout.groups.reduce((t, g) => t + (g.memory ? 0 : g.members.filter((n) => n.community_id == null).length), 0);
   const note = $('group-note');
@@ -345,26 +345,126 @@ function zoomAt(mx, my, factor) {
 }
 
 // ---------- search ----------
+// Fuzzy search (ADR-062): every word of the query must match somewhere (AND); names rank above
+// paths and bodies. A word matches a name exactly, by prefix, at a word start (camelCase, snake_case,
+// dots), inside it, by initials ("ggc" → get_git_context) or as a compact subsequence ("idxrepo").
+function searchKey(n) {
+  if (n._sk) return n._sk;
+  const name = String(n.name || '');
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return (n._sk = { name: name.toLowerCase(), words, initials: words.map((w) => w[0]).join(''),
+    path: String(n.file_path || '').toLowerCase(), body: String(n.body || '').toLowerCase() });
+}
+function subseqSpan(t, s) {  // length of the shortest-from-left span of s holding t in order, or 0
+  let i = 0, start = -1;
+  for (let j = 0; j < s.length && i < t.length; j++) if (s[j] === t[i]) { if (start < 0) start = j; i++; if (i === t.length) return j - start + 1; }
+  return 0;
+}
+function tokenScore(t, k) {
+  if (k.name === t) return 100;
+  if (k.name.startsWith(t)) return 85;
+  if (k.words.some((w) => w.startsWith(t))) return 70;
+  if (k.name.includes(t)) return 55;
+  if (t.length >= 2 && k.initials.startsWith(t)) return 50;
+  if (t.length >= 3) { const span = subseqSpan(t, k.name); if (span && span <= t.length * 2.5) return 40 - Math.min(20, span - t.length); }
+  if (k.path.includes(t)) return 20;
+  if (k.body.includes(t)) return 8;
+  return 0;
+}
+function fuzzyScore(tokens, n) {
+  const k = searchKey(n);
+  let total = 0;
+  for (const t of tokens) { const s = tokenScore(t, k); if (!s) return 0; total += s; }
+  return total;
+}
 function applySearch() {
-  const q = S.query;
+  const q = S.query.trim();
   for (const el of $('l-rows').querySelectorAll('.match')) el.classList.remove('match');
   svg.classList.toggle('searching', !!q);
   const res = $('search-results');
   if (!q) { res.innerHTML = ''; return; }
+  const tokens = q.split(/\s+/);
   const hits = [];
   for (const n of S.nodes.values()) {
     if (n.kind === 'file') continue;
-    const hay = (n.name + ' ' + (n.file_path || '') + ' ' + (n.body || '')).toLowerCase();
-    if (hay.includes(q)) hits.push(n);
+    const sc = fuzzyScore(tokens, n);
+    if (sc) hits.push([sc, n]);
   }
-  hits.sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) || a.name.length - b.name.length);
-  for (const n of hits) S.rowEls.get(n.id)?.classList.add('match');
-  res.innerHTML = hits.slice(0, 40).map((n) => {
+  hits.sort((a, b) => b[0] - a[0] || a[1].name.length - b[1].name.length || (a[1].name < b[1].name ? -1 : 1));
+  for (const [, n] of hits) S.rowEls.get(n.id)?.classList.add('match');
+  res.innerHTML = hits.slice(0, 40).map(([, n]) => {
     const [l, , c] = n.layer === 'memory' ? [(MEM_KIND[n.kind] || ['?'])[0], '', 'k-mem'] : (KIND[n.kind] || ['?', '', 'k-fn']);
     return `<div class="res" data-goto="${esc(n.id)}"><span class="badge ${c}">${esc(l)}</span>${esc(n.name)}<small>${esc(base(n.file_path || ''))}</small></div>`;
   }).join('') + (hits.length > 40 ? `<div class="note">+${hits.length - 40} resultados</div>` : '') + (hits.length ? '' : '<div class="note">Nada encontrado.</div>');
-  S.firstHit = hits[0]?.id;
+  S.firstHit = hits[0]?.[1].id;
 }
+
+// ---------- diff impact (ADR-059) ----------
+function applyImpact() {
+  for (const el of $('l-rows').querySelectorAll('[data-imp]')) el.removeAttribute('data-imp');
+  svg.classList.toggle('impact', !!S.impact);
+  if (S.impact) for (const [id, d] of S.impact) S.rowEls.get(id)?.setAttribute('data-imp', d);
+}
+function impactItem(x) {
+  const via = x.via ? ` · ${x.edge_type === 'CALLS' ? 'chama' : x.edge_type === 'IMPORTS' ? 'importa' : x.edge_type.toLowerCase()} ${esc(nodeName(x.via))}` : '';
+  const off = S.nodes.has(x.id) ? '' : ' title="fora do recorte exibido"';
+  return `<div class="h-item d${x.depth}" data-goto="${esc(x.id)}"${off}><b>${esc(x.name)}</b><small>${esc(x.kind)} · ${esc(base(x.file_path))}:${x.start_line ?? ''}${via}${x.test ? ' · teste' : ''}</small></div>`;
+}
+async function runImpact() {
+  const ref = $('impact-base').value.trim() || 'HEAD';
+  $('impact').innerHTML = '<div class="note">Calculando…</div>';
+  let r;
+  try { r = await (await fetch('/api/impact?base=' + encodeURIComponent(ref))).json(); } catch { r = { available: false, reason: 'o servidor não respondeu' }; }
+  $('impact-clear').hidden = false;
+  if (!r.available) { S.impact = null; applyImpact(); $('impact').innerHTML = `<div class="note">Sem resultado: ${esc(r.reason)}.</div>`; return; }
+  S.impact = new Map([...r.changed, ...r.impacted].map((x) => [x.id, x.depth]));
+  applyImpact();
+  const c = r.counts, more = (n, shown) => (n > shown ? `<div class="note">+${n - shown} não listados</div>` : '');
+  let h = `<div class="note">Contra <b>${esc(r.base)}</b>: ${c.files} arquivos mudados, ${c.changed} símbolos alterados, ${c.impacted} afetados (${c.tests} em testes).</div>`;
+  if (r.unindexed_files.length) h += `<div class="note trunc">Fora do grafo (rode <code>cognoia index</code>): ${r.unindexed_files.slice(0, 5).map(esc).join(', ')}</div>`;
+  const code = (xs) => xs.filter((x) => x.kind !== 'file' && x.kind !== 'doc_section');
+  const changed = code(r.changed);
+  if (changed.length) h += `<div class="imp-head">Alterados (${changed.length})</div>` + changed.slice(0, 25).map(impactItem).join('') + more(changed.length, 25);
+  for (const d of [1, 2, 3, 4, 5, 6]) {
+    const xs = r.impacted.filter((x) => x.depth === d);
+    if (!xs.length) continue;
+    h += `<div class="imp-head">${d === 1 ? 'Usam diretamente' : `A ${d} passos`} (${xs.length})</div>` + xs.slice(0, 25).map(impactItem).join('') + more(xs.length, 25);
+  }
+  if (!changed.length && !r.impacted.length) h += '<div class="note">Nenhum símbolo de código alterado.</div>';
+  $('impact').innerHTML = h;
+}
+$('impact-run').onclick = runImpact;
+$('impact-base').addEventListener('keydown', (e) => { if (e.key === 'Enter') runImpact(); });
+$('impact-clear').onclick = () => { S.impact = null; applyImpact(); $('impact').innerHTML = ''; $('impact-clear').hidden = true; };
+if (EMBEDDED_DATA) $('impact-sec').hidden = true;
+
+// ---------- guided tour (ADR-061) ----------
+const TOUR = { steps: [], i: -1 };
+function showTourStep(i) {
+  const n = TOUR.steps.length; if (!n) return;
+  TOUR.i = clamp(i, 0, n - 1);
+  const st = TOUR.steps[TOUR.i];
+  const why = { entry: 'Ponto de entrada', community: 'Centro de grupo', hub: 'Muito usado', table: 'Tabela' }[st.why] || '';
+  $('tour').innerHTML = `<div class="tour-card"><div class="t-step">Passo ${TOUR.i + 1} de ${n} · ${esc(why)} · ${esc(st.role_label)}</div>` +
+    `<div class="t-name">${esc(st.name)}</div><div class="t-loc">${esc(st.file_path)}:${st.start_line ?? ''}</div>` +
+    `<p>${esc(st.reason)}</p>` + (st.file_summary ? `<p class="note">Arquivo: ${esc(st.file_summary)}</p>` : '') + '</div>' +
+    '<div class="tour-list">' + TOUR.steps.map((x, k) =>
+      `<div class="res${k === TOUR.i ? ' on' : ''}" data-tour="${k}"><span class="lg-num">${k + 1}</span>${esc(x.name)}<small>${esc(base(x.file_path))}</small></div>`).join('') + '</div>';
+  $('tour-prev').disabled = TOUR.i === 0; $('tour-next').disabled = TOUR.i === n - 1;
+  openNode(st.id, st.file_path);
+}
+async function startTour() {
+  $('tour').innerHTML = '<div class="note">Montando o tour…</div>';
+  try { TOUR.steps = (await (await fetch('/api/tour')).json()).steps || []; } catch { TOUR.steps = []; }
+  if (!TOUR.steps.length) { $('tour').innerHTML = '<div class="note">Sem símbolos para o tour: rode <code>cognoia index</code>.</div>'; return; }
+  $('tour-start').hidden = true; $('tour-prev').hidden = false; $('tour-next').hidden = false;
+  showTourStep(0);
+}
+$('tour-start').onclick = startTour;
+$('tour-prev').onclick = () => showTourStep(TOUR.i - 1);
+$('tour-next').onclick = () => showTourStep(TOUR.i + 1);
+$('tour').addEventListener('click', (e) => { const r = e.target.closest('[data-tour]'); if (r) showTourStep(+r.dataset.tour); });
+if (EMBEDDED_DATA) $('tour-sec').hidden = true;
 
 // ---------- sidebar ----------
 function renderSidebar() {
@@ -530,6 +630,10 @@ if (!EMBEDDED_DATA) {
 // ---------- "?" help bubbles ----------
 // Short explanations of the less obvious terms. Markup: <span class="qm" data-help="key"></span>.
 const HELP = {
+  impact: 'Mostra o que as suas mudanças ainda não commitadas podem afetar. O Cognoia compara o código atual (arquivos novos incluídos) com o commit indicado, normalmente <code>HEAD</code>, e marca:' +
+    '<ul><li><b>Em vermelho</b>: símbolos cujas linhas mudaram.</li>' +
+    '<li><b>Em âmbar</b>: quem depende deles, por chamada, import, herança ou leitura de tabela, até 3 passos. Quanto mais fraco, mais longe.</li></ul>' +
+    'Use antes de um commit para saber o que testar, ou com <code>main</code> para revisar uma branch inteira. As ligações deduzidas pelo nome também contam, então a lista pode ter alguns falsos positivos. Mesma coisa no terminal: <code>cognoia impact</code>.',
   map: '<b>Mapa</b> mostra o projeto por pastas, para repositórios grandes demais para o grafo inteiro. Cada caixa é uma pasta ou arquivo; <b>a área cresce com o número de símbolos</b> e a cor indica o tipo de conteúdo que predomina.' +
     '<ul><li><b>Clique numa pasta</b> para entrar nela; o caminho no topo (ou Backspace) volta.</li>' +
     '<li><b>Passe o mouse ou clique</b> numa caixa para ver as ligações dela com as outras: a espessura é o número de chamadas, imports e heranças entre as duas.</li>' +
@@ -566,6 +670,19 @@ const HELP = {
   inferred: 'Ligações deduzidas só pelo nome: chamadas como <code>obj.metodo()</code> em que o tipo de <code>obj</code> não é conhecido, ligadas a algum <code>metodo</code> do projeto. Ajudam a ver o desenho geral, mas podem criar ciclos ou dependências que não existem.',
   entry: 'Nada dentro do projeto usa este código: ele é chamado de fora, pela linha de comando, por um servidor, por testes ou por um framework. Mudar a interface dele afeta quem usa o programa, não o resto do código.',
   cut: 'Entre as ligações que formam o ciclo, esta é a que vai contra a ordem das camadas e tem menos chamadas. Mover ou inverter essas poucas chamadas costuma bastar para desfazer o ciclo.',
+  tour: 'Um roteiro de leitura para quem chega ao projeto: até 12 símbolos, em ordem, cada um com o motivo da escolha. Sai só do grafo, sem IA, e é sempre o mesmo para o mesmo código.' +
+    '<ul><li><b>Pontos de entrada</b>: nada no projeto os chama, e eles alcançam muito código (main, comandos, rotas).</li>' +
+    '<li><b>Centro de grupo</b>: o símbolo que mais liga cada grande comunidade.</li>' +
+    '<li><b>Muito usado</b> e <b>tabelas</b>: o que o resto do código mais usa e os dados que ele guarda.</li></ul>' +
+    'A ordem vai dos pontos de entrada para dentro, seguindo as chamadas. Exemplos, benchmarks, testes e código de terceiros (<code>vendor/</code>, <code>deps/</code>) ficam de fora. No terminal: <code>cognoia tour</code>.',
+  roles: 'Cada arquivo ganha um <b>papel</b>, deduzido só do caminho, sem IA: o nome do arquivo, depois as pastas, depois a extensão.' +
+    '<ul><li><b>Interface</b>: componentes, telas, páginas, <code>.tsx</code>, <code>.vue</code>, HTML e CSS.</li>' +
+    '<li><b>Linha de comando</b>: <code>cli</code>, <code>main</code>, <code>cmd/</code>, <code>bin/</code>.</li>' +
+    '<li><b>API / rotas</b>: rotas, controllers, handlers, servidores.</li>' +
+    '<li><b>Dados</b>: modelos, schema, banco, storage, migrations, SQL.</li>' +
+    '<li><b>Utilitário</b> e <b>configuração</b>: <code>utils</code>, <code>helpers</code>, <code>common</code>; <code>config</code>, <code>settings</code>.</li>' +
+    '<li><b>Núcleo</b>: o resto, a lógica do projeto (sem selo na caixa).</li></ul>' +
+    'Clique num papel para destacar os arquivos dele. É uma pista para se orientar e pode errar num nome ambíguo. Para regras de dependência entre camadas, use <code>layers</code> no <code>config.toml</code>.',
   layers: 'Em <code>.cognoia/config.toml</code> você lista as camadas de cima para baixo (por exemplo CLI → serviços → banco). Quem está em cima pode usar quem está embaixo, nunca o contrário. Uma seta para cima indica que a camada de baixo passou a depender da de cima, o que gera ciclos e dificulta trocar uma parte.',
   issues: '<ul><li><b>Ciclo</b>: pastas ou arquivos que dependem um do outro; a sugestão de corte é a ligação mais fraca.</li>' +
     '<li><b>Estável depende de instável</b>: instabilidade = usa ÷ (usa + é usado). Um módulo de que muitos dependem (estável) não deveria depender de um que muda muito (instável), senão as mudanças deste chegam a todos.</li>' +

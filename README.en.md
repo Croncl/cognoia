@@ -498,6 +498,10 @@ cognoia digest ~/Downloads/api-manual.pdf    # copies to docs/inputs/ and indexe
 cognoia ingest https://github.com/redis/redis.git
 cognoia query "event loop" --source redis
 
+# What uncommitted changes affect, and a reading order for the project
+cognoia impact
+cognoia tour
+
 # Opens the local web viewer in the browser: Grafo, Arquitetura and Dados e IA tabs and,
 # on large projects, Mapa (folders in levels).
 # Stops by itself 30 s after you close the tab (or with Ctrl+C).
@@ -558,6 +562,12 @@ layers = [
 
 Agents get the same summary with `graph_overview(mode="architecture")`.
 
+**Roles ([ADR-060](DECISIONS.md)):** every file and folder gets a role inferred from its path alone, with no LLM: **UI** (`components/`, `pages/`, `.tsx`, `.vue`, `.css`...), **command line** (`cli.py`, `cmd/`, `main.go`, `__main__.py`), **API / routes** (`api/`, `routes/`, `controllers/`, `handlers/`), **data** (`models/`, `db/`, `storage/`, `migrations/`, `.sql`, `.prisma`), **utility** (`utils/`, `helpers/`), **configuration** (`config/`, `settings.py`), **test**, and **core** (everything else). In the Arquitetura tab each box shows its role in the corner, and the **Papéis** section of the sidebar highlights every file of a role with one click. The `graph_overview(mode="architecture")` summary lists files by role.
+
+Roles only describe; they raise no warnings. We tried flagging "a lower layer using an upper one" from roles, and on real projects nearly every hit was a normal pattern (excalidraw: 20 warnings, tokio: 23, leveldb: 8, such as actions using components). To check layers, use `layers` in `config.toml`, above.
+
+Tests are recognized by folder (`tests/`, `test/`, `__tests__/`) and by name (`test_*.py`, `*_test.go`, `*.test.ts`, `*.spec.ts`, `conftest.py`). This applies to diagnostics, roles, impact and the tour.
+
 ### Data and AI (`cognoia diagram --data` and the Data and AI tab)
 
 Where the project stores data and where it uses AI, found in the code text without running anything:
@@ -578,6 +588,50 @@ cognoia diagram --data --json      # everything
 ```
 
 Agents get the summary with `graph_overview(mode="data")`. **Not visible:** names built at runtime, dynamic SQL, and what is sent to external APIs.
+
+### Change impact (`cognoia impact` and in the viewer)
+
+Before a commit: what your changes may break ([ADR-059](DECISIONS.md)). Cognoia compares the current code with a commit (default `HEAD`), including new files not yet added to git, and:
+
+1. finds the symbols whose lines changed (**changed**);
+2. walks the graph backwards (calls, imports, inheritance, implementation, references and table reads) and lists who depends on them, up to 3 steps away (**impacted**), with the edge it came through;
+3. marks which impacted symbols are tests: those are the tests to run.
+
+```bash
+cognoia impact                 # uncommitted changes against HEAD
+cognoia impact --base main     # everything the branch changed since main
+cognoia impact --depth 1       # direct users only
+cognoia impact --json          # for scripts
+```
+
+In the viewer, the **Impacto das mudanças** section of the Grafo tab does the same: type the base, click **Calcular**, and the graph turns red (changed) and amber (impacted, fainter the farther away); the rest fades. Agents get the list with `graph_overview(mode="impact")`.
+
+**Limits:** the graph is the one from the last `cognoia index`, so run it if you changed many files (files the index does not know yet show up as "unindexed"). Edges inferred from names count too, so there can be some false positives. Dynamic calls (by string, reflection, injection) do not show up.
+
+### Guided tour (`cognoia tour` and in the viewer)
+
+A reading order for someone new to the project: up to 12 symbols, in order, each with the reason it was picked ([ADR-061](DECISIONS.md)). It comes from the graph alone, with no LLM, and is always the same for the same code.
+
+- **Entry points:** nothing in the project calls them, and they reach much of the code (`main`, commands, routes). They come first.
+- **Group centers:** in each large community of the graph, the symbol that ties it together the most.
+- **Tables** and **most used symbols**.
+- At most one step per file. The order follows the calls from the entry points.
+- Tests, examples, benchmarks, demos and third-party code (`vendor/`, `deps/`, `third_party/`, `node_modules/`) are left out.
+
+```bash
+cognoia tour                   # 12 steps, with reason and file summary
+cognoia tour -n 20             # more steps (3 to 30)
+cognoia tour --source redis    # tour of an external source
+cognoia tour --json
+```
+
+In the viewer, the **Tour guiado** section of the Grafo tab has **Começar o tour** and Previous / Next buttons; each step moves the graph to the symbol. Agents get the tour with `graph_overview(mode="tour")`.
+
+**Limits:** the tour depends on the graph's edges. In languages where Cognoia resolves fewer calls (Rust, for example), centers and hubs are less accurate.
+
+### Viewer search
+
+The search box of the Grafo tab is fuzzy: several words must all match (`git ctx`), and each may match the whole name, its start, the start of a part (`camelCase`, `snake_case`), its middle, its initials (`ggc` → `get_git_context`) or letters with gaps (`idxrepo` → `index_repository`). Names weigh more than paths, and paths more than bodies. Enter goes to the first result.
 
 ### Large projects: Mapa tab
 
@@ -611,6 +665,8 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia sources list` / `update <name>` / `vec <name> [folder]` / `remove <name>` | manages external sources | `update`: `--full` |
 | `cognoia doctor` | graph diagnostics and database health | `--health`, `--fix`, `--top/-n N`, `--include-inferred` (cycles through guessed links), `--json` |
 | `cognoia diagram` | architecture, or data and AI with `--data` | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <file>`, `--source/-s <source>` |
+| `cognoia impact` | symbols changed since a commit and who depends on them, with the tests to run | `--base/-b <commit>` (default `HEAD`), `--depth/-d N` (1 to 6, default 3), `--json` |
+| `cognoia tour` | reading order: entry points, group centers and most used symbols, with the reason | `--limit/-n N` (3 to 30, default 12), `--json`, `--source/-s <source>` |
 | `cognoia view` | browser viewer: Grafo, Arquitetura, Dados e IA and Mapa (large projects) tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
 | `cognoia setup <agent>` | installs skill, MCP and hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | `post-commit`, `post-checkout` and `post-merge` git hooks that keep the index fresh | |
@@ -631,7 +687,7 @@ Started automatically by the agents through `cognoia mcp`:
 | `inspect_context` | context of a symbol and its neighbours; given a memory id, returns its full text |
 | `query_brain` | search across symbols and memories |
 | `trace_path` | path between two symbols |
-| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `data`, `health` |
+| `graph_overview` | `stats`, `hubs`, `clusters`, `diagnostics`, `architecture`, `data`, `health`, `impact` (git diff), `tour` |
 | `remember` | saves a memory with `what`/`why`/`where`/`learned` and `topic_key` |
 | `session_summary` | end-of-session handoff |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
