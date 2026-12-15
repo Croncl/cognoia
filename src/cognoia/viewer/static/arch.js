@@ -378,13 +378,15 @@ function zoomAt(mx, my, f) {
 async function setTab(tab) {
   AS.tab = tab;
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
-  const arch = tab === 'arch', data = tab === 'data', graph = tab === 'graph';
+  const arch = tab === 'arch', data = tab === 'data', graph = tab === 'graph', map = tab === 'map';
+  $('view-map').hidden = !map; $('side-map').hidden = !map;
   $('view-arch').hidden = !arch; $('side-arch').hidden = !arch;
   $('view-data').hidden = !data; $('side-data').hidden = !data;
   $('view-graph').hidden = !graph; $('side-graph').hidden = !graph;
   tip.hidden = true;
   window.CognoiaViewer?.select(null); AS.selected = null;
-  history.replaceState(null, '', arch ? '#arquitetura' : data ? '#dados' : location.pathname + location.search);
+  history.replaceState(null, '', arch ? '#arquitetura' : data ? '#dados' : map ? '#mapa' : location.pathname + location.search);
+  if (map) { window.CognoiaMap?.show(); return; }
   if (graph) {
     if (!AS.graphSeen) { AS.graphSeen = true; window.CognoiaViewer?.fit(); }
     return;

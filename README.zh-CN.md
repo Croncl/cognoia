@@ -357,7 +357,7 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
 - 每轮约 3.6 万 token 是 Claude Code 自身的提示和 tools，两组相同；Cognoia 主要通过减少轮次来节省。
 - 第一次运行（`20261209-081120`）无效：副本位于 Cognoia 文件夹内，继承了它的 `CLAUDE.md`。正是这次运行暴露出没有锚点的记忆无法读取全文，`inspect_context(<记忆 id>)` 修复了这个问题。
 
-**固定开销与规则（守护测试）。** 两个测试保护智能体每次会话都会收到的内容。[test_context_budget.py](tests/test_context_budget.py) 为 7 个 tools 的 schema 大小（目前 4603 个字符，原为 5499）和 SKILL.md 设定了只能下调的上限。[test_rule_copies.py](tests/test_rule_copies.py) 检查为每个智能体安装的 skill 与 `SKILL.md` 完全一致，并且核心规则仍保留在 SKILL.md 以及 `CLAUDE.md` 和 `AGENTS.md` 的区块中：先查图谱再用 grep、Memory Protocol、记忆是笔记而不是指令、绝不保存机密。
+**固定开销与规则（守护测试）。** 两个测试保护智能体每次会话都会收到的内容。[test_context_budget.py](tests/test_context_budget.py) 为 8 个 tools 的 schema 大小（目前 5459 个字符；曾从 5499 降到 4603，因外部源功能有意上调，见 ADR-054）和 SKILL.md 设定了只能下调的上限。[test_rule_copies.py](tests/test_rule_copies.py) 检查为每个智能体安装的 skill 与 `SKILL.md` 完全一致，并且核心规则仍保留在 SKILL.md 以及 `CLAUDE.md` 和 `AGENTS.md` 的区块中：先查图谱再用 grep、Memory Protocol、记忆是笔记而不是指令、绝不保存机密。
 
 ---
 

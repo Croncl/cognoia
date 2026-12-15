@@ -145,17 +145,29 @@ class VectorStore(StoreBase):
                         gone,
                     )
 
-    def code_texts_for_branch(self, branch: str) -> list[tuple[str, str, str | None, str]]:
-        """(id, name, signature, stored FTS text) of every code node of the branch."""
-        rows = self.struct_conn.execute(
-            """
+    def code_texts_for_branch(
+        self, branch: str, path_prefix: str | None = None
+    ) -> list[tuple[str, str, str | None, str]]:
+        """(id, name, signature, stored FTS text) of every code node of the branch, or only of
+        the files under the folder `path_prefix` (vectors by folder, ADR-054)."""
+        sql = """
             SELECT n.id, n.name, n.signature, s.content FROM code_nodes n
             JOIN search_fts s ON s.entity_type = 'code' AND s.entity_id = n.id
             WHERE n.branch = ?
-            """,
-            (branch,),
-        ).fetchall()
+        """
+        params: list[str] = [branch]
+        prefix = (path_prefix or "").strip().strip("/")
+        if prefix and prefix != ".":
+            sql += " AND n.file_id IN (SELECT id FROM files WHERE branch = ? AND (path = ? OR path LIKE ? ESCAPE '\\'))"
+            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params += [branch, prefix, f"{escaped}/%"]
+        rows = self.struct_conn.execute(sql, params).fetchall()
         return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+    def count_code_vectors(self, branch: str, path_prefix: str | None = None) -> tuple[int, int]:
+        """(nodes with a vector key, nodes) of the branch or of a folder."""
+        ids = [c[0] for c in self.code_texts_for_branch(branch, path_prefix)]
+        return len(self.get_vec_keys(ids)), len(ids)
 
     def prune_orphan_code_vectors(self) -> int:
         """Drop vectors and keys of code nodes that no longer exist (a renamed or removed

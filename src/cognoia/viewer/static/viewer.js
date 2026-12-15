@@ -370,9 +370,15 @@ function applySearch() {
 function renderSidebar() {
   const D = S.data, st = D.stats || {};
   $('branch').textContent = 'branch ' + D.branch;
-  const T = D.truncated;
-  $('trunc-note').hidden = !T;
-  if (T) $('trunc-note').textContent = `Projeto grande: mostrando ${T.shown_symbols.toLocaleString('pt-BR')} de ${T.total_symbols.toLocaleString('pt-BR')} símbolos (os com memórias e os mais conectados). Para o resto, use a busca do agente (/cg).`;
+  const T = D.truncated, N = D.needs_scope, fmtN = (v) => v.toLocaleString('pt-BR');
+  const toMap = ' <a href="#mapa" data-to-map>Escolha uma parte no Mapa</a>.';
+  let note = '';
+  if (N) note = `Projeto grande demais para desenhar de uma vez (${fmtN(N.total_symbols)} símbolos).` + toMap;
+  else if (D.scope) note = `Mostrando só <b>${esc(D.scope)}</b>` + (T ? `: ${fmtN(T.shown_symbols)} de ${fmtN(T.total_symbols)} símbolos (os com memórias e os mais conectados).` : '.')
+    + ` <a href="/#mapa:${encodeURIComponent(D.scope)}">Voltar ao mapa</a> · <a href="/">projeto inteiro</a>`;
+  else if (T) note = `Projeto grande: mostrando ${fmtN(T.shown_symbols)} de ${fmtN(T.total_symbols)} símbolos (os com memórias e os mais conectados). Para o resto, use a busca do agente (/cg) ou o Mapa.`;
+  $('trunc-note').hidden = !note;
+  $('trunc-note').innerHTML = note;
   const alerts = [...S.alerts.values()].filter((a) => a.some((x) => x.level === 'high')).length;
   $('chips').innerHTML = [[st.files, 'arquivos'], [st.nodes, 'símbolos'], [st.edges, 'conexões'], [st.memories_active, 'memórias'], [alerts, 'alertas']]
     .map(([v, l]) => `<span><b>${v ?? 0}</b>${l}${l === 'símbolos' ? QM('symbol') : ''}</span>`).join('');
@@ -488,9 +494,12 @@ if (!EMBEDDED_DATA) {
 
 // ---------- boot ----------
 (async () => {
-  S.data = EMBEDDED_DATA || await (await fetch('/api/graph')).json();
-  try { S.diag = EMBEDDED_DIAG || await (await fetch('/api/diagnostics')).json(); } catch { S.diag = {}; }
+  const params = new URLSearchParams(location.search), scope = params.get('path') || '';
+  S.data = EMBEDDED_DATA || await (await fetch('/api/graph' + (scope ? '?path=' + encodeURIComponent(scope) : ''))).json();
+  // a huge repository sends no symbols (needs_scope): the diagnostics would scan all of them
+  try { S.diag = EMBEDDED_DIAG || (S.data.needs_scope ? {} : await (await fetch('/api/diagnostics')).json()); } catch { S.diag = {}; }
   buildIndex(); renderSidebar(); render(); fit();
+  if (params.get('node')) openNode(params.get('node'), scope);
 })();
 })();
 
@@ -521,6 +530,14 @@ if (!EMBEDDED_DATA) {
 // ---------- "?" help bubbles ----------
 // Short explanations of the less obvious terms. Markup: <span class="qm" data-help="key"></span>.
 const HELP = {
+  map: '<b>Mapa</b> mostra o projeto por pastas, para repositórios grandes demais para o grafo inteiro. Cada caixa é uma pasta ou arquivo; <b>a área cresce com o número de símbolos</b> e a cor indica o tipo de conteúdo que predomina.' +
+    '<ul><li><b>Clique numa pasta</b> para entrar nela; o caminho no topo (ou Backspace) volta.</li>' +
+    '<li><b>Passe o mouse ou clique</b> numa caixa para ver as ligações dela com as outras: a espessura é o número de chamadas, imports e heranças entre as duas.</li>' +
+    '<li><b>Ligações principais</b> mostra, apagadas, as 30 mais fortes do nível.</li>' +
+    '<li><b>Abrir no grafo</b> carrega só aquela pasta no grafo detalhado, rápido mesmo num projeto enorme.</li></ul>' +
+    'Pastas pequenas demais para caber são reunidas em “(outros)”. O mapa abre sozinho quando o projeto passa de alguns milhares de símbolos; em projetos pequenos o grafo continua sendo a primeira aba.',
+  mapuses: '<b>Usa</b>: para onde esta pasta ou arquivo aponta (chamadas, imports e heranças que saem daqui). <b>Usado por</b>: quem aponta para cá. O número é a quantidade de ligações entre os dois.' +
+    ' Muitas ligações saindo indicam dependência; muitas chegando indicam uma peça central, que quebra muita coisa se mudar.',
   symbol: '<b>Símbolo</b> é um nome definido no código. Em programação, a palavra costuma valer para qualquer nome: classe, função, método, variável, constante. <b>No Cognoia, entra no grafo só o que é definição de algo que se usa</b>:' +
     '<ul><li>função e método (inclusive arrow functions em JS/TS)</li><li>classe (e struct, object), interface (trait) e enum</li>' +
     '<li>tabela SQL, seção de documentação (§) e célula de notebook</li></ul>' +

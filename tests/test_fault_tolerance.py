@@ -98,3 +98,15 @@ def test_bom_prefixed_prompt_is_parsed_as_json(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(claude_hooks, "handle_prompt_submit", lambda root, prompt, *a, **k: seen.append(prompt) or {})
     dispatch_hook_stdin(tmp_path, "prompt-submit", '﻿{"prompt": "onde fica X?"}')
     assert seen == ["onde fica X?"]
+
+
+def test_deeply_nested_file_does_not_abort_extraction() -> None:
+    """A generated or minified file nested thousands of levels deep used to raise RecursionError
+    and kill the whole index; now that file keeps the symbols found before the limit."""
+    from cognoia.ast_engine.extract import extract_code_source
+
+    depth = 6000
+    src = "function first() { return 1; }\nconst deep = " + "[" * depth + "]" * depth + ";\n"
+    ext = extract_code_source(branch="b", rel_path="gen.js", language="javascript", source_text=src)
+    names = {n.id.split("::", 1)[1] for n in ext.nodes if n.kind != "file"}
+    assert "first" in names

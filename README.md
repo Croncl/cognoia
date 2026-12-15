@@ -95,7 +95,7 @@ Para o Claude Code, são criadas cinco coisas no projeto:
 
 | Arquivo | Para quê |
 |---|---|
-| `.mcp.json` | registra o servidor MCP `cognoia` (as 7 tools) |
+| `.mcp.json` | registra o servidor MCP `cognoia` (as 8 tools) |
 | `.claude/settings.json` | hooks `SessionStart`, `UserPromptSubmit` e `PreToolUse` |
 | `.claude/skills/cognoia/SKILL.md` | o Memory Protocol: quando e como o Claude deve usar a memória |
 | bloco no `CLAUDE.md` | a regra do projeto "use o grafo antes de grep/sed", que o Claude lê em toda sessão (o resto do seu `CLAUDE.md` não é tocado) |
@@ -127,11 +127,11 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 
 | Onde | Comando | Esperado |
 |---|---|---|
-| Claude Code | `/mcp` | `cognoia` **connected**, 7 tools |
+| Claude Code | `/mcp` | `cognoia` **connected**, 8 tools |
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | tudo `ok` |
 | Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
-| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura e Dados e IA (encerra 30 s após fechar a aba) |
+| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura e Dados e IA, mais Mapa em projetos grandes (encerra 30 s após fechar a aba) |
 
 ### 5. No dia a dia
 
@@ -172,7 +172,7 @@ Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,
 | Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code |
 |---|---|---|---|---|---|---|
 | Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill |
-| Servidor MCP (7 tools) registrado | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
+| Servidor MCP (8 tools) registrado | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
 | Hook de início de sessão (status + handoff) | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ |
 | Recall automático a cada prompt | ✓ | — | — | — | — | ✓ |
 | Guarda antes de Grep/Read | ✓ | — | — | ✓ | — | ✓ |
@@ -282,6 +282,35 @@ Ele mostra quantos trechos e páginas entraram, os tokens estimados, quantos sí
 
 Limites: `max_doc_bytes` (64 MiB) para documentos e `max_file_bytes` (1 MiB) para código, em `.cognoia/config.toml`. Por que isso fica no Cognoia e não num servidor à parte, e por que o OCR fica de fora: [ADR-044](DECISIONS.md).
 
+## Fontes externas: outro repositório, pasta ou dump grande como grafo
+
+Para analisar código que não é do projeto (uma biblioteca, outro repositório, um dump do [gitingest](https://gitingest.com), um arquivo enorme), colar o texto na conversa gasta o contexto lendo tudo. Com `cognoia ingest`, ele vira um grafo próprio, e o agente consulta só as partes que precisa, com as mesmas ferramentas do projeto ([ADR-054](DECISIONS.md)).
+
+```bash
+cognoia ingest https://github.com/redis/redis.git          # URL git (clone raso)
+cognoia ingest ~/projetos/outra-lib --name lib              # pasta local
+cognoia ingest ~/Downloads/digest.txt --name repo-x         # dump .txt do gitingest
+cognoia ingest ~/Downloads/dump.sql                         # arquivo único grande
+cognoia ingest https://github.com/torvalds/linux.git --vec fs/ext4   # já com vetores numa pasta
+
+cognoia sources list                     # fontes, nós e pastas com vetores
+cognoia sources update redis             # puxa o repositório de novo e atualiza o grafo
+cognoia sources vec redis src            # busca por significado numa pasta (prioridade baixa)
+cognoia sources remove redis
+
+cognoia query "event loop" --source redis
+cognoia stats --source redis
+cognoia view --source redis              # viewer, com a aba Mapa para fontes grandes
+cognoia diagram --source redis
+```
+
+**Como funciona.**
+- Cada fonte fica em `~/.local/share/cognoia/sources/<nome>/` (ou `$COGNOIA_SOURCES_DIR`), com a cópia ou clone em `tree/` e os bancos em `data/`. Nada é gravado na pasta original, e o grafo do projeto não se mistura com o da fonte.
+- **Por padrão só grafo e busca por texto (FTS)**, que são rápidos: o Redis inteiro (1572 arquivos, 16,5 mil nós) leva 19 s e 235 MB. Os vetores rodam na CPU (cerca de 1 símbolo por segundo), por isso entram depois, **por pasta**, com `sources vec` ou `--vec`, em prioridade baixa para a máquina continuar usável. Se for interrompido, retoma de onde parou.
+- O `.txt` do gitingest é reconhecido pelo cabeçalho `FILE:` e desempacotado em arquivos de volta.
+
+**Pelo agente (MCP).** Não é automático: o agente chama a tool `sources(action="add", origin="<caminho ou URL>")`, que roda em segundo plano e responde na hora. Depois, `sources(action="status", name=...)` mostra o andamento, e `query_brain(..., source="redis")`, `inspect_context(..., source="redis")` etc. consultam a fonte. Quando você cola uma mensagem muito grande (40 mil caracteres ou mais), o hook do Claude Code lembra o agente de sugerir, uma vez, passar o caminho ou a URL em vez do texto.
+
 ## Linguagens
 
 | Nível | Linguagens |
@@ -292,6 +321,14 @@ Limites: `max_doc_bytes` (64 MiB) para documentos e `max_file_bytes` (1 MiB) par
 | Só símbolos básicos (padrão genérico) | Dart, Elixir, Haskell, Zig, Julia, R e as demais do `tree-sitter-language-pack` |
 
 O palpite por nome (quando o import não diz de onde vem a função) só liga arquivos da mesma família de linguagem, para que um `parse()` em Ruby não aponte para um `parse` em C (ADR-043).
+
+**C e C++ em projetos grandes** ([ADR-056](DECISIONS.md)):
+- `#include "x.h"` é ligado ao arquivo certo pelo caminho (relativo ao arquivo, depois o mais próximo), e incluir `x.h` torna o `x.c` ao lado alcançável. Com isso, as chamadas entre arquivos passam de palpite a confirmadas.
+- Funções definidas por macro, como `SYSCALL_DEFINE(openat, ...) { }` e `TEST_BEGIN(test_x) { }`, entram com o nome do argumento. Macros de laço dentro de funções (`for_each_cpu(...) { }`) não viram símbolo.
+- Uma função `static` de um `.c` nunca recebe chamadas de outro arquivo. Entre funções de mesmo nome, ganha a do diretório mais próximo.
+- Medido no `fs/` do kernel do Linux: chamadas entre arquivos confirmadas passaram de 2 para 34.646, e as ambíguas de 2566 para 226. As que sobram são variantes reais de `#ifdef`.
+
+Um arquivo gerado ou minificado, aninhado milhares de níveis, não derruba mais a indexação: fica com os símbolos lidos até ali e o resto do projeto segue.
 
 ## Memory Protocol
 
@@ -402,7 +439,7 @@ O que os números dizem:
 - Cerca de 36 mil tokens por turno são o prompt e as tools do próprio Claude Code, iguais nos dois braços; o Cognoia economiza principalmente quando evita turnos.
 - O primeiro run (`20261209-081120`) é inválido: as cópias ficavam dentro da pasta do Cognoia e herdavam o `CLAUDE.md` dele. Foi ele que revelou que memórias sem âncora não tinham como ter o texto completo lido, o que o `inspect_context(<id da memória>)` corrigiu.
 
-**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 7 tools (hoje 4603 caracteres, eram 5499) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
+**Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 8 tools (hoje 5459 caracteres; desceu de 5499 para 4603 e subiu de propósito com as fontes externas, [ADR-054](DECISIONS.md)) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
 
 ---
 
@@ -444,7 +481,12 @@ cognoia setup claudecode
 # Leva um documento grande (PDF, Markdown, texto) para o grafo, em trechos
 cognoia digest ~/Downloads/manual-da-api.pdf    # copia para docs/inputs/ e indexa
 
-# Abre o visualizador web local no navegador: abas Grafo, Arquitetura e Dados e IA.
+# Indexa outro repositório, pasta ou dump grande como grafo próprio e consulta com --source
+cognoia ingest https://github.com/redis/redis.git
+cognoia query "event loop" --source redis
+
+# Abre o visualizador web local no navegador: abas Grafo, Arquitetura, Dados e IA e,
+# em projetos grandes, Mapa (pastas em níveis).
 # Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # não encerra ao fechar a aba
@@ -524,6 +566,21 @@ cognoia diagram --data --json      # tudo
 
 Agentes recebem o resumo com `graph_overview(mode="data")`. **Não aparecem:** nomes montados em tempo de execução, SQL dinâmico e o conteúdo enviado a APIs externas.
 
+### Projetos grandes: aba Mapa
+
+O grafo do navegador mostra no máximo 3000 símbolos. Para projetos maiores, a aba **Mapa** mostra o projeto por pastas, em níveis ([ADR-055](DECISIONS.md)):
+
+- Cada caixa é uma pasta ou arquivo. **A área cresce com o número de símbolos**, e a cor indica o tipo de conteúdo que predomina.
+- **Clique numa pasta para entrar nela.** O caminho no topo, ou Backspace, volta um nível.
+- **Passe o mouse ou clique numa caixa** para ver as ligações dela com as outras. A espessura é o número de chamadas, imports e heranças entre as duas. "Ligações principais" mostra as 30 mais fortes do nível.
+- O painel lateral mostra os símbolos mais usados da caixa, para onde ela aponta e quem aponta para ela.
+- **Abrir no grafo** (ou duplo clique num arquivo) carrega só aquela pasta no grafo detalhado, rápido mesmo num projeto enorme.
+- Pastas pequenas demais para caber num nível (mais de 150 caixas) são reunidas em "(outros)".
+
+É automático: o Mapa abre como primeira aba quando o projeto passa de 3000 símbolos. Acima de 50 mil símbolos, o grafo só abre por pasta. Projetos pequenos continuam abrindo no grafo. Cada nível é calculado de um índice por arquivo, guardado em memória até o banco mudar: no `fs/` do Linux (45 mil símbolos), o primeiro nível leva 0,2 s e os seguintes 0,01 s.
+
+As abas Diagnóstico, Arquitetura e Dados também foram ajustadas para projetos grandes: no mesmo `fs/`, o diagnóstico leva 15 s na primeira vez (antes passava de 10 minutos) e fica em cache até o código ou as memórias mudarem.
+
 ### Referência de comandos
 
 Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `--help`.
@@ -532,14 +589,16 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 |---|---|---|
 | `cognoia init` | configura o projeto (ou atualiza uma configuração antiga) e indexa | `--mode standard\|light\|team`, `--no-vec` (só FTS5), `--dim N` (dimensão dos vetores, padrão 1024), `--agent <agente>\|none`, `--git-hooks/--no-git-hooks` (padrão: instala) |
 | `cognoia index` | atualiza o grafo pelo `git diff` | `--full` (refaz do zero), `--no-diff` (varre tudo em vez de usar o `git diff`), `--no-vec` |
-| `cognoia query "<texto>"` | busca em símbolos e memórias | `--scope all\|code\|memory`, `--limit/-n N`, `--rerank` (ColBERT nos casos ambíguos), `--no-vec` |
+| `cognoia query "<texto>"` | busca em símbolos e memórias | `--scope all\|code\|memory`, `--limit/-n N`, `--rerank` (ColBERT nos casos ambíguos), `--no-vec`, `--source/-s <fonte>` |
 | `cognoia digest <arquivos>` | indexa documentos grandes em trechos | `--copy-to <pasta>` (para arquivos de fora do repositório, padrão `docs/inputs`) |
 | `cognoia remember` | salva uma memória | `--title`, `--kind`, `--what`, `--why`, `--where`, `--learned`, `--rejected`, `--body/-b`, `--topic`, `--target`, `--relation/-r ABOUT\|FIXED_IN\|CONSTRAINS\|OBSERVED_IN`, `--scope/-s symbol\|module\|global`, `--supersedes <id>` |
 | `cognoia stale` | lista memórias `stale` e `needs_review` | `--confirm <id>` (revalida), `--supersede <id>` |
-| `cognoia stats` | tamanho do grafo, hubs, memórias e tokens economizados | `--json` |
+| `cognoia stats` | tamanho do grafo, hubs, memórias e tokens economizados | `--json`, `--source/-s <fonte>` |
+| `cognoia ingest <origem>` | indexa outro repositório, pasta, dump do gitingest ou arquivo grande como fonte externa (grafo + FTS) | `--name/-n`, `--vec <pasta>` (repetível; `.` = tudo), `--full` |
+| `cognoia sources list` / `update <nome>` / `vec <nome> [pasta]` / `remove <nome>` | gerencia as fontes externas | `update`: `--full` |
 | `cognoia doctor` | diagnóstico do grafo e saúde do banco | `--health`, `--fix`, `--top/-n N`, `--include-inferred` (ciclos com ligações por palpite), `--json` |
-| `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>` |
-| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>` |
+| `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>`, `--source/-s <fonte>` |
+| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA e Mapa (projetos grandes) | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
 | `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
 | `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |
@@ -550,7 +609,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |
 
-### Servidor MCP (7 tools consolidadas)
+### Servidor MCP (8 tools consolidadas)
 
 Iniciado automaticamente pelos agentes via `cognoia mcp`:
 
@@ -563,6 +622,9 @@ Iniciado automaticamente pelos agentes via `cognoia mcp`:
 | `remember` | salva memória com `what`/`why`/`where`/`learned` e `topic_key` |
 | `session_summary` | handoff de fim de sessão |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
+| `sources` | fontes externas: `add` (pasta, URL git, dump do gitingest ou arquivo; roda em segundo plano), `status`, `list`, `vec` (vetores para uma pasta) |
+
+`inspect_context`, `query_brain`, `trace_path` e `graph_overview` aceitam `source="<nome>"` para consultar uma fonte externa em vez do projeto.
 
 Resultados de código vêm sempre só da branch atual; memórias valem em todas as branches. Memórias não verificadas aparecem com `verified: false` e o conteúdo retido.
 

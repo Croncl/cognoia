@@ -36,7 +36,7 @@ A especificação inicial completa (`primeiro.md`) foi removida por estar supera
 | Dois storages (`graph.json` + SQLite) | Dois SQLites especializados (`structure.db` + `memory.db`) com `ATTACH DATABASE` para queries cruzadas | Zero duplicação de nós; leitura pontual sem carregar JSON em RAM |
 | Dois grafos desconexos | Grafo heterogêneo único: nós de código ligados a nós de memória por `ABOUT`, `FIXED_IN`, `CONSTRAINS`, `OBSERVED_IN` | Uma query devolve impacto estrutural e armadilhas históricas juntas |
 | Dois conjuntos de hooks duplicados | Dispatcher único com orçamento de tokens por turno e gating rígido | Elimina injeção duplicada; latência pré-ação reduzida |
-| ~15 tools MCP competindo no prompt | 7 tools consolidadas com schemas simples gerados por `fastmcp` | Centenas de tokens de definição de schema economizados por turno |
+| ~15 tools MCP competindo no prompt | 8 tools consolidadas com schemas simples gerados por `fastmcp` | Centenas de tokens de definição de schema economizados por turno |
 | Dois visualizadores | Um viewer local com filtro por camada: Estrutura, Memórias, Histórico | Interface única de inspeção e auditoria |
 
 ---
@@ -116,7 +116,7 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 
 ## 7. Ferramentas MCP e Política de Hooks
 
-7 tools consolidadas via `fastmcp`:
+8 tools consolidadas via `fastmcp` (as quatro primeiras aceitam `source="<nome>"` para consultar uma fonte externa, ADR-054):
 1. `inspect_context(target, depth=1)`
 2. `query_brain(question, scope="all", limit=6)`
 3. `trace_path(src, dst)`
@@ -124,12 +124,17 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 5. `remember(kind, title, what, why, where, learned, targets, topic_key, scope, supersedes_id, body)`
 6. `session_summary(goal, discoveries, completed, next_steps, files)`
 7. `memory_ops(action, ...)` — `history` | `confirm` | `supersede` | `topics` | `suggest_topic` | `compare` | `judge`
+8. `sources(action, origin, name, folder)` — `add` (job em segundo plano) | `status` | `list` | `vec`
+
+**Fontes externas (ADR-054).** `sources.py`: outro repositório, pasta, dump do gitingest ou arquivo grande indexado pelo mesmo indexador, com os dados em `sources_home()/<nome>/data` (desvio por `config.register_data_dir`). Só grafo + FTS no ingest; vetores por pasta depois (`embed_source_folder`, nice 10).
+
+**Mapa por pastas (ADR-055).** `ast_engine/folder_map.py` resume o grafo por arquivo (símbolos e ligações entre arquivos); o viewer soma esse índice por nível (`/api/map`, `/api/map/detail`) e abre o grafo de uma pasta (`/api/graph?path=`). Índice e diagnóstico ficam em cache pelo mtime do banco e do `-wal`, lido antes de abrir a conexão.
 
 Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028; só em mensagens do usuário, com nota mínima e sem repetir o que a sessão já recebeu — ADR-037), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
 
 O hook aceita entrada com BOM UTF-8. Um JSON que não é objeto (`null`, lista, número) vale como entrada vazia (ADR-039).
 
-**Custo fixo de contexto.** Schemas e descrições das tools entram em toda sessão. Por isso parâmetros opcionais de texto aparecem como `str = ""`, sem o `anyOf [string, null]`; a camada MCP converte `""` em `None` antes de chamar o `CognoiaToolService`, que não mudou. O `tests/test_context_budget.py` mantém um teto que só desce: 4603 caracteres para as 7 tools e 5148 para o SKILL.md. A lógica das tools fica em `agents/tool_service.py`; `mcp_server.py` só registra os wrappers.
+**Custo fixo de contexto.** Schemas e descrições das tools entram em toda sessão. Por isso parâmetros opcionais de texto aparecem como `str = ""`, sem o `anyOf [string, null]`; a camada MCP converte `""` em `None` antes de chamar o `CognoiaToolService`, que não mudou. O `tests/test_context_budget.py` mantém um teto que só desce, salvo decisão registrada: 5459 caracteres para as 8 tools (subiu de 4603 com as fontes externas, ADR-054) e 5148 para o SKILL.md. A lógica das tools fica em `agents/tool_service.py`; `mcp_server.py` só registra os wrappers.
 
 **Fonte única das regras.** `setup.py` gera a skill de cada agente copiando `src/cognoia/agents/SKILL.md`, e os blocos do `CLAUDE.md` e do `AGENTS.md` saem de `_CLAUDE_MD_BLOCK` e `_AGENTS_MD_BLOCK`. O `tests/test_rule_copies.py` falha se uma cópia divergir ou se uma regra essencial sumir.
 

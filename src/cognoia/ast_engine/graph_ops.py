@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections import Counter
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +175,8 @@ def _compute_distance_metrics(
 
     undirected = graph.to_undirected()
     components = sorted(nx.connected_components(undirected), key=len, reverse=True)
-    largest = undirected.subgraph(components[0])
+    # a real copy: BFS over a subgraph view filters every neighbour and is several times slower
+    largest = undirected.subgraph(components[0]).copy()
     n_comp = largest.number_of_nodes()
 
     if n_comp < 2:
@@ -185,7 +188,7 @@ def _compute_distance_metrics(
         }
 
     # Bound all-pairs shortest path computation for large repositories
-    sample_nodes = sorted(largest.nodes) if n_comp <= 250 else sorted(largest.nodes)[:40]
+    sample_nodes = sorted(largest.nodes) if n_comp <= 250 else sorted(largest.nodes)[: 40 if n_comp <= 5000 else 15]
     total_dist = 0
     pair_count = 0
     max_dist = 0
@@ -298,11 +301,23 @@ def analyze_graph_diagnostics(
         if n_metric > 1
         else dict.fromkeys(metric_graph.nodes, 0.0)
     )
+    # Closeness for every node costs one BFS per node (hours on a 50k-symbol repo); only the
+    # few nodes that get reported need it, so it is computed on demand above a small size.
     cl_scores: dict[str, float] = (
-        nx.closeness_centrality(metric_graph)
-        if n_metric > 1
-        else dict.fromkeys(metric_graph.nodes, 0.0)
+        nx.closeness_centrality(metric_graph) if 1 < n_metric <= 2000 else {}
     )
+
+    # Same formula as networkx (incoming distance, Wasserman-Faust scaling) on a reversed view:
+    # nx.closeness_centrality(u=...) copies the whole graph on every call.
+    reversed_view = metric_graph.reverse(copy=False) if metric_graph.is_directed() else metric_graph
+
+    def _closeness(nid: str) -> float:
+        if nid not in cl_scores:
+            lengths = nx.single_source_shortest_path_length(reversed_view, nid)
+            total = sum(lengths.values())
+            reach = len(lengths) - 1
+            cl_scores[nid] = (reach / total) * (reach / (n_metric - 1)) if total > 0 and n_metric > 1 else 0.0
+        return cl_scores[nid]
 
     def _entry(nid: str) -> dict[str, Any]:
         ndata = metric_graph.nodes[nid]
@@ -315,7 +330,7 @@ def analyze_graph_diagnostics(
             "in_degree": int(metric_graph.in_degree(nid)),
             "out_degree": int(metric_graph.out_degree(nid)),
             "betweenness": round(float(bw_scores.get(nid, 0.0)), 4),
-            "closeness": round(float(cl_scores.get(nid, 0.0)), 4),
+            "closeness": round(float(_closeness(nid)), 4),
         }
 
     # Test helpers called by many tests (fixtures, builders) are not architectural hotspots:
@@ -323,23 +338,42 @@ def analyze_graph_diagnostics(
     def _is_test(nid: str) -> bool:
         return bool(_TEST_FILE.search(str(metric_graph.nodes[nid].get("file_path") or "")))
 
+    # Filter first, build entries for the top_k only (an entry costs a BFS for its closeness).
     chokepoints = [
         _entry(nid)
-        for nid, score in sorted(bw_scores.items(), key=lambda kv: kv[1], reverse=True)
-        if score > 0.0 and not _is_test(nid)
-    ][:top_k]
+        for nid in islice(
+            (
+                nid
+                for nid, score in sorted(bw_scores.items(), key=lambda kv: kv[1], reverse=True)
+                if score > 0.0 and not _is_test(nid)
+            ),
+            top_k,
+        )
+    ]
 
     high_fan_in = [
         _entry(nid)
-        for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.in_degree(n), reverse=True)
-        if metric_graph.in_degree(nid) > 0 and not _is_test(nid)
-    ][:top_k]
+        for nid in islice(
+            (
+                nid
+                for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.in_degree(n), reverse=True)
+                if metric_graph.in_degree(nid) > 0 and not _is_test(nid)
+            ),
+            top_k,
+        )
+    ]
 
     high_fan_out = [
         _entry(nid)
-        for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.out_degree(n), reverse=True)
-        if metric_graph.out_degree(nid) > 0 and not _is_test(nid)
-    ][:top_k]
+        for nid in islice(
+            (
+                nid
+                for nid in sorted(metric_graph.nodes, key=lambda n: metric_graph.out_degree(n), reverse=True)
+                if metric_graph.out_degree(nid) > 0 and not _is_test(nid)
+            ),
+            top_k,
+        )
+    ]
 
     # 3. Distances & diameter
     dist_metrics = _compute_distance_metrics(metric_graph, top_k=top_k)
@@ -585,23 +619,34 @@ def find_unused_symbols(db: CognoiaDB, branch: str) -> list[dict[str, Any]]:
             "SELECT path FROM files WHERE branch = ? AND kind IN ('code', 'notebook')", (branch,)
         )
     ]
-    texts: dict[str, list[str]] = {}
+    # One pass over the code counting identifier tokens; a candidate is mentioned when its name
+    # occurs more often than inside its own definition (the old per-candidate regex scan over
+    # every line was O(candidates x lines): hours on a 50k-symbol repo).
+    token = re.compile(r"[\w$]+")
+    names = {c["name"] for c in candidates}
+    total: Counter[str] = Counter()
+    lines_of: dict[str, list[str]] = {}
+    candidate_files = {c["file_path"] for c in candidates}
     for rel in code_files:
         try:
-            texts[rel] = (root / rel).read_text(encoding="utf-8", errors="ignore").splitlines()
+            text = (root / rel).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
+        total.update(t for t in token.findall(text) if t in names)
+        if rel in candidate_files:
+            lines_of[rel] = text.splitlines()
 
     unused = []
     for c in candidates:
-        word = re.compile(rf"(?<![\w$]){re.escape(c['name'])}(?![\w$])")
-        own_lines = range((c["start_line"] or 1), (c["end_line"] or c["start_line"] or 1) + 1)
-        mentioned = any(
-            word.search(line)
-            for rel, lines in texts.items()
-            for i, line in enumerate(lines, start=1)
-            if not (rel == c["file_path"] and i in own_lines)
+        start = c["start_line"] or 1
+        end = c["end_line"] or start
+        own = sum(
+            1
+            for line in lines_of.get(c["file_path"], [])[start - 1 : end]
+            for t in token.findall(line)
+            if t == c["name"]
         )
+        mentioned = total[c["name"]] > own
         if not mentioned:
             unused.append(
                 {

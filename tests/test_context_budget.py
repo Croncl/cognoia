@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cognoia.agents.mcp_server import create_mcp_server
 
-TOOLS_CEILING_CHARS = 4603  # 7 tool schemas, 2026-12-14 (terser graph_overview/memory_ops); 5499 before 2026-12-09
+TOOLS_CEILING_CHARS = 5459  # 8 tool schemas, 2026-12-15 (sources tool + source param, ADR-054); 4603 with 7 tools
 SKILL_CEILING_CHARS = 5148  # SKILL.md, measured 2026-12-12 (doc/PDF chunk text note)
 
 SKILL = Path(__file__).resolve().parents[1] / "src" / "cognoia" / "agents" / "SKILL.md"
@@ -24,7 +24,7 @@ def test_tool_schemas_fit_ceiling(tmp_path: Path) -> None:
     # `meta` (_meta) goes to the client, not to the model: it is not part of the fixed cost.
     sizes = {t.name: len(json.dumps(t.to_mcp_tool().model_dump(exclude_none=True, exclude={"meta"})))
              for t in tools}
-    assert len(sizes) == 7
+    assert len(sizes) == 8
     assert sum(sizes.values()) <= TOOLS_CEILING_CHARS, sizes
 
 

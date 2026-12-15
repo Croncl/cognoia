@@ -73,8 +73,22 @@ class CognoiaConfig:
 LEGACY_DATA_DIR = ".syngraph"  # name before the rename to Cognoia
 
 
+# Ingested external sources keep their data outside the tree they index (ADR-054): the tree
+# may be a folder the user does not want written to. `cognoia.sources` registers it here.
+_DATA_DIR_OVERRIDES: dict[Path, Path] = {}
+
+
+def register_data_dir(repo_root: Path, data_dir: Path) -> None:
+    """Keep the Cognoia data of `repo_root` in `data_dir` instead of `repo_root/.cognoia`."""
+    _DATA_DIR_OVERRIDES[repo_root.resolve()] = data_dir
+
+
 def cognoia_dir(repo_root: Path) -> Path:
     """`.cognoia/`; falls back to a legacy `.syngraph/` until it is migrated."""
+    if _DATA_DIR_OVERRIDES:
+        override = _DATA_DIR_OVERRIDES.get(repo_root.resolve())
+        if override is not None:
+            return override
     current = repo_root / ".cognoia"
     legacy = repo_root / LEGACY_DATA_DIR
     if not current.exists() and legacy.is_dir():

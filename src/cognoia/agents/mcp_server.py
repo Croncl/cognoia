@@ -1,4 +1,4 @@
-"""Consolidated 7-tool FastMCP server over CognoiaToolService."""
+"""Consolidated 8-tool FastMCP server over CognoiaToolService."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.config import load_config
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.sources import open_source, sources_action
 from cognoia.storage.db import CognoiaDB
 
 # Rules for every MCP client, sent once in the initialize response. Claude Code puts them in
@@ -81,44 +82,65 @@ UPFRONT = {"anthropic/alwaysLoad": True}
 
 
 def create_mcp_server(repo_root: Path):
-    """Build a FastMCP server exposing the 7 consolidated Cognoia tools."""
+    """Build a FastMCP server exposing the 8 consolidated Cognoia tools."""
     from fastmcp import FastMCP  # type: ignore[import-not-found]
 
     mcp = FastMCP("cognoia", instructions=SERVER_INSTRUCTIONS)
     svc = CognoiaToolService(repo_root)
     first_call = FirstCallContext(repo_root)
+    source_services: dict[str, CognoiaToolService] = {}
+
+    def svc_for(source: str) -> CognoiaToolService:
+        """The project's service, or one over an ingested source's graph (ADR-054)."""
+        if not source:
+            return svc
+        if source not in source_services:
+            src = open_source(source)
+            source_services[source] = CognoiaToolService(src.root_path, refresh=False, state_root=repo_root)
+        return source_services[source]
 
     def tolerant(fn):
         return _tolerant(repo_root, fn, first_call)
 
     @mcp.tool(meta=UPFRONT)
     @tolerant
-    def inspect_context(target: str, depth: int = 1, token_budget: int | None = None) -> dict[str, Any]:
+    def inspect_context(
+        target: str, depth: int = 1, token_budget: int | None = None, source: str = ""
+    ) -> dict[str, Any]:
         """Symbol or file details: signature, `lines` (start-end), callers/callees grouped by
         file ("->CALLS name 12-30" outgoing, "<-" incoming) and anchored memories with bodies.
         `target`: name, file path or query_brain hit id."""
-        return svc.inspect_context(target=target, depth=depth, token_budget=token_budget)
+        return svc_for(source).inspect_context(target=target, depth=depth, token_budget=token_budget)
 
     @mcp.tool(meta=UPFRONT)
     @tolerant
     def query_brain(
-        question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None
+        question: str, scope: str = "all", limit: int = 6, token_budget: int | None = None, source: str = ""
     ) -> dict[str, Any]:
         """Hybrid search over code and memories. Hits: code {id, lines, sig}, memory
-        {id, memory, summary}. inspect_context(hit id): details, full memory body."""
-        return svc.query_brain(question=question, scope=scope, limit=limit, token_budget=token_budget)
+        {id, memory, summary}. inspect_context(hit id): details, full memory body.
+        `source`: an ingested external source (see sources)."""
+        return svc_for(source).query_brain(question=question, scope=scope, limit=limit, token_budget=token_budget)
 
     @mcp.tool()
     @tolerant
-    def trace_path(src: str, dst: str) -> dict[str, Any]:
+    def trace_path(src: str, dst: str, source: str = "") -> dict[str, Any]:
         """Shortest dependency path between two symbols plus reverse impact callers."""
-        return svc.trace_path(src=src, dst=dst)
+        return svc_for(source).trace_path(src=src, dst=dst)
 
     @mcp.tool()
     @tolerant
-    def graph_overview(mode: str = "stats") -> dict[str, Any]:
+    def graph_overview(mode: str = "stats", source: str = "") -> dict[str, Any]:
         """mode: stats|hubs|clusters|diagnostics|architecture (layers/cycles)|data (SQL, vectors, AI)|health."""
-        return svc.graph_overview(mode=mode)
+        return svc_for(source).graph_overview(mode=mode)
+
+    @mcp.tool()
+    @tolerant
+    def sources(action: str = "list", origin: str = "", name: str = "", folder: str = "") -> dict[str, Any]:
+        """Index large external code/text as its own graph; query it with source=name instead of
+        reading it. action: add (origin: folder, git URL, gitingest .txt, file; background) |
+        status | list | vec (name, folder: add search by meaning)."""
+        return sources_action(action, origin=origin, name=name, folder=folder)
 
     @mcp.tool()
     @tolerant

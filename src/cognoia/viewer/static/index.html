@@ -19,6 +19,7 @@
   <header class="topbar">
     <span class="brand">Cognoia</span>
     <nav class="tabs" id="tabs">
+      <button data-tab="map" id="tab-map" hidden>Mapa</button>
       <button data-tab="graph" class="on">Grafo</button>
       <button data-tab="arch">Arquitetura</button>
       <button data-tab="data">Dados e IA</button>
@@ -100,6 +101,32 @@
         <summary>Economia de tokens (estimada) <span class="qm" data-help="tokens"></span></summary>
         <div id="telemetry"></div>
       </details>
+     </div>
+     <div id="side-map" hidden>
+      <section>
+        <div class="crumbs" id="m-crumbs"></div>
+        <p class="note" id="m-note"></p>
+      </section>
+      <section>
+        <label><input type="checkbox" id="m-main" checked /> Ligações mais fortes sempre visíveis</label>
+      </section>
+      <section id="m-detail" class="m-detail"></section>
+      <section>
+        <h3>Como ler <span class="qm" data-help="map"></span></h3>
+        <div class="legend">
+          <dl>
+            <dt><span class="lg-box"></span></dt><dd><b>Caixa</b>: pasta (▸) ou arquivo deste nível; a área cresce com o nº de símbolos <span class="qm" data-help="symbol"></span></dd>
+            <dt><span class="lg-box lg-other"></span></dt><dd>itens pequenos somados numa caixa só</dd>
+            <dt><span class="mk mem"></span></dt><dd>tem memória</dd>
+          </dl>
+          <h4>Ligações <small>(ao passar o mouse)</small></h4>
+          <dl>
+            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>o que ela usa; mais grossa = mais ligações</dd>
+            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="3 3"/></svg></dt><dd>quem usa ela</dd>
+          </dl>
+          <p class="note">Clique numa pasta para entrar; a trilha no topo volta (ou Backspace). “Abrir no grafo” mostra os símbolos só daquela parte.</p>
+        </div>
+      </section>
      </div>
      <div id="side-arch" hidden>
       <section>
@@ -196,6 +223,13 @@
         <button id="z-fit" title="Ajustar à tela">Ajustar</button>
       </div>
       <div class="hint">Arraste para mover · roda do mouse para zoom · clique para fixar · Esc limpa</div>
+     </div>
+     <div class="view" id="view-map" hidden>
+      <svg id="map" xmlns="http://www.w3.org/2000/svg">
+        <defs id="m-defs"></defs>
+        <g id="m-boxes"></g><g id="m-links"></g>
+      </svg>
+      <div class="hint">Clique numa pasta para entrar · passe o mouse para ver as ligações · duplo clique num arquivo abre no grafo</div>
      </div>
      <div class="view" id="view-arch" hidden>
       <svg id="arch" xmlns="http://www.w3.org/2000/svg">

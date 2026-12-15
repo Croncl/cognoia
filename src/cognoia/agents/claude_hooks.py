@@ -312,6 +312,15 @@ def memory_nudge(root: Path) -> str:
     return text
 
 
+# A pasted dump is already paid for when it arrives; the next one need not be (ADR-054).
+LARGE_PASTE_CHARS = 40_000
+LARGE_PASTE_HINT = (
+    "Cognoia: this message carries ~{tokens} tokens of pasted material. Once, tell the user "
+    "that giving its path or URL instead lets the sources tool index it as a graph, so later "
+    "questions read only the parts they need."
+)
+
+
 def handle_prompt_submit(
     repo_root: Path,
     prompt: str,
@@ -328,6 +337,9 @@ def handle_prompt_submit(
         return {"inject": False, "confidence": "MISS", "text": "", "tokens": 0, "system": True}
     res = _prompt_recall(repo_root, prompt, embedder=embedder, session_id=session_id)
     nudge = memory_nudge(repo_root.resolve())
+    if len(prompt) >= LARGE_PASTE_CHARS:
+        paste = LARGE_PASTE_HINT.format(tokens=estimate_tokens(prompt))
+        nudge = f"{nudge}\n{paste}" if nudge else paste
     if not nudge:
         return res
     text = f"{res['text']}\n{nudge}" if res["inject"] else nudge

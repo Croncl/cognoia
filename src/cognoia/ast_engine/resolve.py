@@ -5,6 +5,7 @@ Used by the full/incremental indexer and by the live refresh before each query.
 
 from __future__ import annotations
 
+import re
 from functools import partial
 from pathlib import Path, PurePosixPath
 
@@ -99,6 +100,50 @@ def _language_family(path: str) -> str:
     return _FAMILY_BY_EXT.get(ext, ext)
 
 
+# C/C++ (ADR-056): `#include` names a path, not a module, and a call reaches its target by
+# name only; these narrow the guess.
+_C_IMPL_EXT = (".c", ".cc", ".cpp", ".cxx")
+_C_HEADER_EXT = (".h", ".hh", ".hpp", ".hxx")
+_STATIC_RE = re.compile(r"\bstatic\b")
+
+
+def _common_dirs(a: str, b: str) -> int:
+    """Leading folders two paths share."""
+    n = 0
+    for x, y in zip(a.split("/")[:-1], b.split("/")[:-1], strict=False):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _nearest(src_file: str, paths: list[str]) -> list[str]:
+    best = max(_common_dirs(src_file, p) for p in paths)
+    return [p for p in paths if _common_dirs(src_file, p) == best]
+
+
+def _resolve_c_include(src_file: str, target: str, files_by_basename: dict[str, list[str]]) -> list[str]:
+    """`#include "x.h"` next to the file, else any file ending in the path (`<linux/x.h>` is
+    include/linux/x.h); of several, the nearest to the including file."""
+    name = target.strip()
+    cands = files_by_basename.get(PurePosixPath(name).name, [])
+    if not name or name.startswith("/") or not cands:
+        return []
+    parts: list[str] = []
+    for part in (PurePosixPath(src_file).parent / name).parts:
+        if part == "..":
+            if not parts:
+                break
+            parts.pop()
+        elif part != ".":
+            parts.append(part)
+    else:
+        if "/".join(parts) in cands:
+            return ["/".join(parts)]
+    hits = [p for p in cands if p == name or p.endswith("/" + name)]
+    return _nearest(src_file, hits) if len(hits) > 1 else hits
+
+
 def _bare_call_reachable(
     ref: RawEdgeRef,
     src_file: str,
@@ -131,6 +176,9 @@ def resolve_raw_edges(
     file_path_by_node_id: dict[str, str] = {}
     kind_by_node_id: dict[str, str] = {}
     nodes_by_file_and_name: dict[str, dict[str, list[str]]] = {}
+    file_node_by_path: dict[str, str] = {}
+    files_by_basename: dict[str, list[str]] = {}
+    c_static_impl: set[str] = set()  # `static` functions of .c files: unreachable from other files
 
     for row in all_nodes:
         nid = row["id"]
@@ -142,7 +190,15 @@ def resolve_raw_edges(
         by_name.setdefault(name, []).append(nid)
         nodes_by_file_and_name.setdefault(rel_path, {}).setdefault(name, []).append(nid)
 
+        if (
+            kind in ("function", "method")
+            and rel_path.endswith(_C_IMPL_EXT)
+            and _STATIC_RE.search((row["signature"] or "").split("(", 1)[0])
+        ):
+            c_static_impl.add(nid)
         if kind == "file":
+            file_node_by_path[rel_path] = nid
+            files_by_basename.setdefault(PurePosixPath(rel_path).name, []).append(rel_path)
             rel_no_ext = rel_path.rsplit(".", 1)[0]
             file_by_rel_no_ext[rel_no_ext] = nid
             stem = rel_no_ext.replace("/", ".")
@@ -173,7 +229,11 @@ def resolve_raw_edges(
         src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
         targets: list[str] = []
         rel_resolved = _resolve_relative_import(src_file, ref.target_name)
-        if ref.exact_module:
+        if _language_family(src_file) == "c":
+            targets = [
+                file_node_by_path[p] for p in _resolve_c_include(src_file, ref.target_name, files_by_basename)
+            ]
+        elif ref.exact_module:
             targets = file_by_stem.get(ref.target_name, [])
         elif rel_resolved is not None:
             for cand in (rel_resolved, f"{rel_resolved}/__init__", f"{rel_resolved}/index"):
@@ -201,6 +261,14 @@ def resolve_raw_edges(
                     source=ref.source,
                 )
             )
+
+    # C: including x.h makes the functions of the x.c beside it reachable as if imported.
+    for src_file, imps in imported_files_by_src.items():
+        if _language_family(src_file) != "c":
+            continue
+        for header in [h for h in imps if h.endswith(_C_HEADER_EXT)]:
+            stem = header.rsplit(".", 1)[0]
+            imps.update(stem + ext for ext in _C_IMPL_EXT if stem + ext in file_node_by_path and stem + ext != src_file)
 
     # Pass B: Resolve CALLS / INHERITS / DOCUMENTS prioritizing same-file & imported modules
     for ref in non_import_refs:
@@ -251,6 +319,13 @@ def resolve_raw_edges(
                 if not is_test_path(file_path_by_node_id.get(nid, ""))
                 and (not src_family or _language_family(file_path_by_node_id.get(nid, "")) == src_family)
             ])
+            if src_family == "c" and repo_hits:
+                # a `static` function of another .c file cannot be called from here; of the
+                # rest, the nearest in the tree (same folder, then parent) wins
+                repo_hits = [h for h in repo_hits if h not in c_static_impl]
+                if len(repo_hits) > 1:
+                    near = set(_nearest(src_file, [file_path_by_node_id.get(h, "") for h in repo_hits]))
+                    repo_hits = [h for h in repo_hits if file_path_by_node_id.get(h, "") in near]
             if ref.edge_type in ("CALLS", "DOCUMENTS") and len(repo_hits) > 3:
                 continue
             targets = repo_hits

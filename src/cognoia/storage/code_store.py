@@ -380,27 +380,58 @@ class CodeGraphStore(StoreBase):
             (node_id,),
         ).fetchone()
 
-    def get_all_nodes(self, branch: str) -> list[sqlite3.Row]:
+    @staticmethod
+    def _path_filter(column: str, path_prefix: str | None) -> tuple[str, list[str]]:
+        """SQL condition keeping the files at or under `path_prefix` (a folder or one file)."""
+        prefix = (path_prefix or "").strip().strip("/")
+        if not prefix or prefix == ".":
+            return "", []
+        esc = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f" AND ({column} = ? OR {column} LIKE ? ESCAPE '\\')", [prefix, f"{esc}/%"]
+
+    def get_all_nodes(self, branch: str, path_prefix: str | None = None) -> list[sqlite3.Row]:
+        cond, args = self._path_filter("f.path", path_prefix)
         return self.struct_conn.execute(
-            """
+            f"""
             SELECT cn.*, f.path AS file_path
             FROM code_nodes cn
             JOIN files f ON f.id = cn.file_id
-            WHERE cn.branch = ?
+            WHERE cn.branch = ?{cond}
             """,
-            (branch,),
+            (branch, *args),
         ).fetchall()
 
-    def get_all_edges(self, branch: str) -> list[sqlite3.Row]:
+    def get_all_edges(self, branch: str, path_prefix: str | None = None) -> list[sqlite3.Row]:
+        """Edges of the branch; with `path_prefix`, only those with both ends under it."""
+        cond_s, args_s = self._path_filter("fs.path", path_prefix)
+        cond_d, args_d = self._path_filter("fd.path", path_prefix)
+        if not cond_s:
+            return self.struct_conn.execute(
+                """
+                SELECT ce.*
+                FROM code_edges ce
+                JOIN code_nodes src ON src.id = ce.src_id
+                WHERE src.branch = ?
+                """,
+                (branch,),
+            ).fetchall()
         return self.struct_conn.execute(
-            """
+            f"""
             SELECT ce.*
             FROM code_edges ce
             JOIN code_nodes src ON src.id = ce.src_id
-            WHERE src.branch = ?
+            JOIN files fs ON fs.id = src.file_id
+            JOIN code_nodes dst ON dst.id = ce.dst_id
+            JOIN files fd ON fd.id = dst.file_id
+            WHERE src.branch = ?{cond_s}{cond_d}
             """,
-            (branch,),
+            (branch, *args_s, *args_d),
         ).fetchall()
+
+    def count_symbols(self, branch: str) -> int:
+        return self.struct_conn.execute(
+            "SELECT COUNT(*) FROM code_nodes WHERE branch = ? AND kind != 'file'", (branch,)
+        ).fetchone()[0]
 
     # ------------------------------------------------------------------
     # Search FTS5

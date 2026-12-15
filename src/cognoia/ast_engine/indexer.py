@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -130,6 +131,52 @@ def _files_pointing_at(db: CognoiaDB, node_ids: list[str] | set[str]) -> set[str
         ).fetchall()
         paths.update(r[0] for r in rows)
     return paths
+
+
+
+def embed_code_nodes(
+    db: CognoiaDB,
+    cfg: CognoiaConfig,
+    embedder: EmbedderProtocol,
+    candidates: list[tuple[str, str, str | None, str]],
+    *,
+    on_chunk: Callable[[int, int], None] | None = None,
+) -> int:
+    """Store vectors for `(id, name, signature, text)` candidates; return how many were reused.
+
+    A node whose text key is unchanged keeps its vectors, one with a donor of the same key gets
+    a copy (ADR-052); the rest is encoded in chunks committed one by one, so an interrupted run
+    keeps what it did and the next one resumes from the keys.
+    """
+    dim = cfg.embedding_dim
+    reused = 0
+    to_encode: list[tuple[str, str, str]] = []
+    stored = db.get_vec_keys([c[0] for c in candidates])
+    for node_id, name, signature, content in candidates:
+        text = code_embedding_text(name, signature, content)
+        key = vector_key(text, cfg)
+        if stored.get(node_id) == key and db.has_code_vectors(node_id, dim):
+            reused += 1
+        elif any(db.copy_code_vectors(d, node_id, dim) for d in db.vec_key_donors(key, node_id)):
+            db.set_vec_key(node_id, key)
+            reused += 1
+        else:
+            to_encode.append((node_id, text, key))
+    # Encode and store in chunks so memory stays flat however large the repository is.
+    for start in range(0, len(to_encode), EMBED_CHUNK):
+        chunk = to_encode[start : start + EMBED_CHUNK]
+        encoded = embedder.encode_code([text for _, text, _ in chunk])
+        for (node_id, _, key), dense_vec, sparse_vec in zip(chunk, encoded.dense, encoded.sparse, strict=True):
+            if sparse_vec:
+                db.upsert_sparse_vector(node_id, "code", sparse_vec)
+            if db.vec_loaded and dense_vec:
+                db.upsert_code_dense(node_id, dense_vec)
+            if sparse_vec and (dense_vec or not db.vec_loaded):
+                db.set_vec_key(node_id, key)
+        db.commit_structure()
+        if on_chunk is not None:
+            on_chunk(start + len(chunk), len(to_encode))
+    return reused
 
 
 def index_repository(
@@ -342,31 +389,7 @@ def index_repository(
             seen = {c[0] for c in candidates}
             candidates += [c for c in db.code_texts_for_branch(branch) if c[0] not in seen]
         if active_embedder is not None and candidates:
-            dim = active_cfg.embedding_dim
-            to_encode: list[tuple[str, str, str]] = []
-            stored = db.get_vec_keys([c[0] for c in candidates])
-            for node_id, name, signature, content in candidates:
-                text = code_embedding_text(name, signature, content)
-                key = vector_key(text, active_cfg)
-                if stored.get(node_id) == key and db.has_code_vectors(node_id, dim):
-                    reused_vectors += 1
-                elif any(db.copy_code_vectors(d, node_id, dim) for d in db.vec_key_donors(key, node_id)):
-                    db.set_vec_key(node_id, key)
-                    reused_vectors += 1
-                else:
-                    to_encode.append((node_id, text, key))
-            # Encode and store in chunks so memory stays flat however large the repository is.
-            for start in range(0, len(to_encode), EMBED_CHUNK):
-                chunk = to_encode[start : start + EMBED_CHUNK]
-                encoded = active_embedder.encode_code([text for _, text, _ in chunk])
-                for (node_id, _, key), dense_vec, sparse_vec in zip(chunk, encoded.dense, encoded.sparse, strict=True):
-                    if sparse_vec:
-                        db.upsert_sparse_vector(node_id, "code", sparse_vec)
-                    if db.vec_loaded and dense_vec:
-                        db.upsert_code_dense(node_id, dense_vec)
-                    if sparse_vec and (dense_vec or not db.vec_loaded):
-                        db.set_vec_key(node_id, key)
-                db.commit_structure()
+            reused_vectors = embed_code_nodes(db, active_cfg, active_embedder, candidates)
         if to_process or to_delete:
             db.prune_orphan_code_vectors()
 

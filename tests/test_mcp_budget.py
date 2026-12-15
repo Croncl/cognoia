@@ -38,7 +38,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
             scope="global",
         )
 
-    # Verify FastMCP registers all 7 consolidated tools with valid JSON schemas
+    # Verify FastMCP registers all 8 consolidated tools with valid JSON schemas
     mcp = create_mcp_server(tmp_path)
     assert mcp.name == "cognoia"
     tools = asyncio.run(mcp.list_tools())
@@ -50,6 +50,7 @@ def test_mcp_six_tools_and_token_budgets(tmp_path: Path) -> None:
         "graph_overview",
         "remember",
         "memory_ops",
+        "sources",
         "session_summary",
     }
     for tool in tools:

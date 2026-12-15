@@ -135,8 +135,14 @@ class CognoiaToolService:
         *,
         embedder: EmbedderProtocol | None = None,
         hub_degree_threshold: int = 12,
+        refresh: bool = True,
+        state_root: Path | None = None,
     ) -> None:
         self.repo_root = repo_root.resolve()
+        # an ingested source is a snapshot (updated by `cognoia sources update`), not a tree
+        # being edited, and the session state belongs to the project that asked (ADR-054)
+        self.refresh_on_query = refresh
+        self.state_root = (state_root or repo_root).resolve()
         self.cfg = load_config(self.repo_root)
         self.embedder = embedder if embedder is not None else get_embedder(self.cfg)
         self.hub_degree_threshold = hub_degree_threshold
@@ -146,6 +152,8 @@ class CognoiaToolService:
 
     def _refresh(self, db: CognoiaDB, branch: str) -> RefreshResult:
         """Bring uncommitted edits into the graph before answering (no embeddings)."""
+        if not self.refresh_on_query:
+            return RefreshResult()
         return refresh_working_tree(self.repo_root, db, branch, self.cfg)
 
     def _resolve_target_nodes(
@@ -209,7 +217,7 @@ class CognoiaToolService:
         anchored `memories` with their bodies. Over `token_budget` (default
         `token_budget_tool`), neighbors are dropped from the end, then memory bodies are cut.
         """
-        _mark_graph_queried(self.repo_root)
+        _mark_graph_queried(self.state_root)
         git_ctx = get_git_context(self.repo_root)
         depth = max(1, min(depth, 3))
 
@@ -393,7 +401,7 @@ class CognoiaToolService:
         {id, lines, sig}, memory hits {id, memory: title, summary} with one-line summaries;
         bodies come from `inspect_context`. Hits over `token_budget` are dropped from the end.
         """
-        _mark_graph_queried(self.repo_root)
+        _mark_graph_queried(self.state_root)
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
             refresh = self._refresh(db, git_ctx.branch)
@@ -469,7 +477,7 @@ class CognoiaToolService:
 
     def trace_path(self, src: str, dst: str) -> dict[str, Any]:
         """Find shortest path with confidence tags and reverse impact callers for `src`."""
-        _mark_graph_queried(self.repo_root)
+        _mark_graph_queried(self.state_root)
         git_ctx = get_git_context(self.repo_root)
         with self._open_db() as db:
             self._refresh(db, git_ctx.branch)

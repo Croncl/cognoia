@@ -18,7 +18,14 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from cognoia.ast_engine.architecture import build_architecture
 from cognoia.ast_engine.data_view import build_data_view
+from cognoia.ast_engine.folder_map import (
+    FolderIndex,
+    build_folder_index,
+    folder_detail,
+    folder_level,
+)
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
+from cognoia.config import memory_db_path, structure_db_path
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.storage.db import CognoiaDB
 
@@ -39,7 +46,9 @@ def _render_html(
     """Assemble the single-page viewer (HTML + inlined CSS/JS, optionally with embedded data)."""
     page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
     css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
-    js = "\n".join((_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js"))
+    js = "\n".join(
+        (_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js", "map.js")
+    )
     if embedded_data is not None:
         js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
     if embedded_diag is not None:
@@ -55,6 +64,9 @@ def _render_html(
 # 324k symbols, a 180 MB payload. Above this many symbols the viewer shows a subset.
 VIEWER_MAX_SYMBOLS = 3000
 VIEWER_EDGES_PER_SYMBOL = 7  # 21k edges at the default; more is an unreadable hairball
+# Past this many symbols even loading the whole graph to pick 3,000 costs gigabytes (the Linux
+# kernel has ~1M): the graph tab then needs a folder, chosen on the map (ADR-055).
+VIEWER_SCOPE_SYMBOLS = 50_000
 
 
 def _limit_graph(
@@ -88,14 +100,40 @@ def _limit_graph(
     }
 
 
-def build_viewer_payload(repo_root: Path, *, max_symbols: int = VIEWER_MAX_SYMBOLS) -> dict[str, Any]:
-    """Assemble JSON payload covering Structure, Memories, and History layers."""
+def build_viewer_payload(
+    repo_root: Path,
+    *,
+    max_symbols: int = VIEWER_MAX_SYMBOLS,
+    path: str = "",
+    scope_symbols: int = VIEWER_SCOPE_SYMBOLS,
+) -> dict[str, Any]:
+    """Assemble JSON payload covering Structure, Memories, and History layers.
+
+    With `path`, only the symbols under that folder (or file) and the edges between them.
+    Without it, a repository past `scope_symbols` gets no nodes, only `needs_scope`.
+    """
     root = repo_root.resolve()
     git_ctx = get_git_context(root)
+    scope = path.strip().strip("/")
+    scope = "" if scope == "." else scope
     with CognoiaDB(root, enable_vec=False) as db:
-        nodes = [dict(r) for r in db.get_all_nodes(git_ctx.branch)]
-        edges = [dict(r) for r in db.get_all_edges(git_ctx.branch)]
         memories = [asdict(m) for m in db.list_memories()]
+        total = db.count_symbols(git_ctx.branch)
+        if not scope and total > scope_symbols:
+            return {
+                "branch": git_ctx.branch,
+                "stats": db.stats(branch=git_ctx.branch),
+                "telemetry": db.get_telemetry_summary(),
+                "nodes": [],
+                "edges": [],
+                "truncated": None,
+                "needs_scope": {"total_symbols": total, "limit": scope_symbols},
+                "scope": "",
+                "memories": memories,
+                "memory_edges": [],
+            }
+        nodes = [dict(r) for r in db.get_all_nodes(git_ctx.branch, scope or None)]
+        edges = [dict(r) for r in db.get_all_edges(git_ctx.branch, scope or None)]
         anchored = {lnk["target_id"] for m in memories for lnk in m["links"]}
         nodes, edges, truncated = _limit_graph(nodes, edges, anchored, max_symbols)
 
@@ -129,9 +167,73 @@ def build_viewer_payload(repo_root: Path, *, max_symbols: int = VIEWER_MAX_SYMBO
             "nodes": nodes,
             "edges": edges,
             "truncated": truncated,
+            "scope": scope,
             "memories": memories,
             "memory_edges": memory_edges,
         }
+
+
+# One FolderIndex per database, rebuilt when the index changes (structure.db or its WAL).
+_MAP_CACHE: dict[tuple[str, str], tuple[tuple[float, float], FolderIndex]] = {}
+_MAP_LOCK = threading.Lock()
+
+
+def _db_stamp(root: Path) -> tuple[float, float]:
+    db_path = structure_db_path(root)
+    wal = db_path.with_name(db_path.name + "-wal")
+    return (
+        db_path.stat().st_mtime if db_path.exists() else 0.0,
+        wal.stat().st_mtime if wal.exists() else 0.0,
+    )
+
+
+_DIAG_CACHE: dict[tuple[str, str], tuple[tuple[float, ...], dict[str, Any]]] = {}
+_DIAG_LOCK = threading.Lock()
+
+
+def _cached_diagnostics(root: Path) -> dict[str, Any]:
+    """Diagnostics take seconds on a large repo (centrality, distances, unused-symbol scan); the
+    result is kept until the code or the memory database changes. The stamp is read before the
+    databases are opened, since opening one touches its -wal file."""
+    mem = memory_db_path(root)
+    stamp = (*_db_stamp(root), mem.stat().st_mtime if mem.exists() else 0.0)
+    branch = get_git_context(root).branch
+    key = (str(root), branch)
+    with _DIAG_LOCK:
+        hit = _DIAG_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        with CognoiaDB(root, enable_vec=False) as db:
+            diag = analyze_graph_diagnostics(db, branch)
+        _DIAG_CACHE[key] = (stamp, diag)
+        return diag
+
+
+def _folder_index(root: Path, db: CognoiaDB, branch: str, stamp: tuple[float, float]) -> FolderIndex:
+    key = (str(root), branch)
+    with _MAP_LOCK:
+        hit = _MAP_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        idx = build_folder_index(db, branch)
+        _MAP_CACHE[key] = (stamp, idx)
+        return idx
+
+
+def build_map_payload(repo_root: Path, path: str = "", *, detail: bool = False) -> dict[str, Any]:
+    """One level of the folder map (or the detail of one box), see `folder_map`."""
+    root = repo_root.resolve()
+    git_ctx = get_git_context(root)
+    stamp = _db_stamp(root)  # before opening: our own connection would touch the WAL
+    with CognoiaDB(root, enable_vec=False) as db:
+        idx = _folder_index(root, db, git_ctx.branch, stamp)
+        if detail:
+            return folder_detail(db, idx, path)
+        level = folder_level(idx, path)
+        level["total_symbols"] = idx.total_symbols
+        level["graph_limit"] = VIEWER_MAX_SYMBOLS
+        level["scope_limit"] = VIEWER_SCOPE_SYMBOLS
+        return level
 
 
 def _svg_node_color(kind: str, status: str | None = None) -> str:
@@ -387,8 +489,21 @@ def make_viewer_handler(
                 self.wfile.write(body)
                 return
 
-            if self.path == "/api/graph":
-                self._send_json(build_viewer_payload(resolved))
+            url = urlparse(self.path)
+            query = parse_qs(url.query)
+            if url.path == "/api/graph":
+                self._send_json(build_viewer_payload(resolved, path=(query.get("path") or [""])[0]))
+                return
+
+            if url.path in ("/api/map", "/api/map/detail"):
+                try:
+                    payload = build_map_payload(
+                        resolved, (query.get("path") or [""])[0], detail=url.path.endswith("/detail")
+                    )
+                except KeyError as exc:
+                    self._send_json({"error": str(exc.args[0])}, HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(payload)
                 return
 
             if self.path == "/api/graph.svg":
@@ -402,13 +517,9 @@ def make_viewer_handler(
                 return
 
             if self.path == "/api/diagnostics":
-                git_ctx = get_git_context(resolved)
-                with CognoiaDB(resolved, enable_vec=False) as db:
-                    diag = analyze_graph_diagnostics(db, git_ctx.branch)
-                self._send_json(diag)
+                self._send_json(_cached_diagnostics(resolved))
                 return
 
-            url = urlparse(self.path)
             if url.path == "/api/architecture":
                 tests = parse_qs(url.query).get("tests", ["0"])[0] == "1"
                 git_ctx = get_git_context(resolved)

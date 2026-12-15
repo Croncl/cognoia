@@ -69,6 +69,16 @@ from cognoia.memory_engine.safety import (
     load_trust,
     split_by_trust,
 )
+from cognoia.sources import (
+    SourceError,
+    embed_source_folder,
+    index_source,
+    list_sources,
+    load_source,
+    open_source,
+    prepare_source,
+    remove_source,
+)
 from cognoia.storage.db import CognoiaDB
 from cognoia.storage.sync_jsonl import (
     export_chunks,
@@ -97,9 +107,19 @@ app.add_typer(hooks_app, name="hooks")
 
 console = Console()
 RepoPathOption = Annotated[Path, typer.Option("--path", "-p", help="Repository root path.")]
+SourceOption = Annotated[
+    str | None, typer.Option("--source", "-s", help="Use an ingested external source (cognoia ingest) instead.")
+]
 
 
-def _resolve_root(path: Path) -> Path:
+def _resolve_root(path: Path, source: str | None = None) -> Path:
+    """The project at `path`, or the tree of an ingested source (its data lives elsewhere)."""
+    if source:
+        try:
+            return open_source(source).root_path.resolve()
+        except SourceError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from None
     return path.resolve()
 
 
@@ -253,6 +273,126 @@ def index(
         )
 
 
+def _print_source_summary(name: str, summary) -> None:
+    console.print(
+        f"[green]Source[/green] [bold]{name}[/bold]: indexed={summary.files_indexed} "
+        f"skipped={summary.files_skipped} deleted={summary.files_deleted} "
+        f"nodes={summary.nodes_total} edges={summary.edges_total}"
+    )
+
+
+@app.command()
+def ingest(
+    origin: Annotated[str, typer.Argument(help="Folder, git URL, gitingest .txt dump or any large file.")],
+    name: Annotated[str | None, typer.Option("--name", "-n", help="Source name (default: from the origin).")] = None,
+    vec: Annotated[
+        list[str] | None,
+        typer.Option("--vec", help="Also add vectors for this folder of the source ('.' = all); repeatable."),
+    ] = None,
+    full: Annotated[bool, typer.Option("--full", help="Rebuild the source's graph from scratch.")] = False,
+) -> None:
+    """Turn an external repository, folder, gitingest dump or large file into its own graph.
+
+    Kept apart from the project's graph, under ~/.local/share/cognoia/sources/<name>/. Query it
+    with `--source <name>` here or `source=<name>` in the MCP tools. Only the graph and full-text
+    search are built; vectors are added per folder with --vec or `cognoia sources vec`.
+    """
+    try:
+        src = prepare_source(origin, name)
+    except SourceError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    console.print(f"[dim]{src.kind}: {src.origin} → {src.root}[/dim]")
+    _print_source_summary(src.name, index_source(src, full=full))
+    for folder in [*src.vec_folders, *(vec or [])]:
+        _embed_folder(src, folder)
+
+
+def _embed_folder(src, folder: str) -> None:
+    label = folder if folder not in ("", ".") else "(all)"
+
+    def progress(done: int, total: int) -> None:
+        console.print(f"[dim]  {label}: {done}/{total} encoded[/dim]")
+
+    try:
+        res = embed_source_folder(src, "" if folder == "." else folder, on_chunk=progress)
+    except (SourceError, RuntimeError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    console.print(
+        f"[green]Vectors[/green] {src.name}/{label}: {res['with_vectors']}/{res['symbols']} symbols "
+        f"(encoded {res['encoded']}, reused {res['reused']})"
+    )
+
+
+sources_app = typer.Typer(help="List, update, add vectors to or remove ingested external sources.")
+app.add_typer(sources_app, name="sources")
+
+
+@sources_app.command("list")
+def sources_list() -> None:
+    """Show every ingested source with its origin, size and folders that have vectors."""
+    rows = list_sources()
+    if not rows:
+        console.print("[dim]No sources yet. Add one with `cognoia ingest <folder|git URL|file>`.[/dim]")
+        return
+    table = Table(title="Cognoia sources")
+    for col in ("Name", "Kind", "Origin", "Nodes", "Vectors in"):
+        table.add_column(col)
+    for src in rows:
+        nodes = "?"
+        try:
+            root = open_source(src.name).root_path
+            with CognoiaDB(root, config=load_config(root), enable_vec=False) as db:
+                nodes = str(db.stats(branch=get_git_context(root).branch)["nodes"])
+        except (SourceError, OSError, KeyError):
+            nodes = "tree missing"
+        folders = ", ".join(f or "(all)" for f in src.vec_folders) or "-"
+        table.add_row(src.name, src.kind, src.origin, nodes, folders)
+    console.print(table)
+
+
+@sources_app.command("update")
+def sources_update(
+    name: Annotated[str, typer.Argument(help="Source name.")],
+    full: Annotated[bool, typer.Option("--full", help="Rebuild the graph from scratch.")] = False,
+) -> None:
+    """Fetch the origin again (clone, dump or file; a folder is read in place) and re-index."""
+    try:
+        src = prepare_source(load_source(name).origin, name)
+    except SourceError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    _print_source_summary(src.name, index_source(src, full=full))
+    for folder in src.vec_folders:
+        _embed_folder(src, folder or ".")
+
+
+@sources_app.command("vec")
+def sources_vec(
+    name: Annotated[str, typer.Argument(help="Source name.")],
+    folder: Annotated[str, typer.Argument(help="Folder inside the source ('.' = the whole source).")] = ".",
+) -> None:
+    """Add vectors (search by meaning) for one folder, at low CPU priority; stop and rerun to resume."""
+    try:
+        src = open_source(name)
+    except SourceError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    _embed_folder(src, folder)
+
+
+@sources_app.command("remove")
+def sources_remove(name: Annotated[str, typer.Argument(help="Source name.")]) -> None:
+    """Delete a source's graph and data (and its clone; a folder given by path is left untouched)."""
+    try:
+        src = remove_source(name)
+    except SourceError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    console.print(f"[green]Removed source[/green] {src.name}")
+
+
 @app.command()
 def query(
     text: Annotated[str, typer.Argument(help="Symbol name or search query.")],
@@ -263,9 +403,10 @@ def query(
     ] = False,
     no_vec: Annotated[bool, typer.Option("--no-vec", help="Force FTS5-only search.")] = False,
     path: RepoPathOption = Path("."),
+    source: SourceOption = None,
 ) -> None:
     """Hybrid search across code symbols and versioned memories."""
-    root = _resolve_root(path)
+    root = _resolve_root(path, source)
     cfg = load_config(root)
     git_ctx = get_git_context(root)
     use_vec = False if no_vec else cfg.vec_enabled
@@ -470,9 +611,10 @@ def stats(
         bool, typer.Option("--json", help="Print graph and token telemetry stats as JSON.")
     ] = False,
     path: RepoPathOption = Path("."),
+    source: SourceOption = None,
 ) -> None:
     """Show graph size, hub nodes, memory counts, and estimated token savings."""
-    root = _resolve_root(path)
+    root = _resolve_root(path, source)
     git_ctx = get_git_context(root)
     with CognoiaDB(root, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
@@ -681,9 +823,10 @@ def view(
         typer.Option("--export", "-o", help="Export static graph image (.svg or standalone .html) instead of serving."),
     ] = None,
     path: RepoPathOption = Path("."),
+    source: SourceOption = None,
 ) -> None:
     """Launch local web viewer or export a static `.svg`/`.html` graph."""
-    root = _resolve_root(path)
+    root = _resolve_root(path, source)
     if export is not None:
         out = export_graph_file(root, export)
         console.print(f"[green]Exported graph[/green] to {out}")
@@ -714,6 +857,7 @@ def diagram(
         Path | None, typer.Option("--output", "-o", help="Write to a file; .md wraps the Mermaid in a code fence.")
     ] = None,
     path: RepoPathOption = Path("."),
+    source: SourceOption = None,
 ) -> None:
     """Architecture without tokens: folders in layers, their links, cycles and layer violations (ADR-046).
 
@@ -721,7 +865,7 @@ def diagram(
     reads or writes them (ADR-050)."""
     from cognoia.ast_engine.architecture import architecture_summary, build_architecture, to_mermaid
 
-    root = _resolve_root(path)
+    root = _resolve_root(path, source)
     git_ctx = get_git_context(root)
     if data:
         _diagram_data(root, git_ctx.branch, mermaid=mermaid, json_output=json_output, tests=tests, output=output)

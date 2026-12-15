@@ -240,6 +240,67 @@ def _extract_name(node: Node, source_bytes: bytes) -> str | None:
     return None
 
 
+# C/C++ through the preprocessor: tree-sitter sees the code before macro expansion (ADR-056).
+_C_LANGS = ("c", "cpp")
+_MACRO_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+_C_TOP = frozenset({
+    "translation_unit", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif",
+    "preproc_elifdef", "declaration_list", "linkage_specification",
+})
+
+
+def _declares_function(node: Node) -> bool:
+    """C/C++: the declarator chain of a definition holds a parameter list. Without one it is a
+    macro misread as a definition: `for_each_cpu(cpu) {` in a body, `namespace x {` in C."""
+    decl = node.child_by_field_name("declarator")
+    while decl is not None:
+        if decl.type == "function_declarator":
+            return True
+        decl = decl.child_by_field_name("declarator")
+    return False
+
+
+def _inside_c_function(node: Node) -> bool:
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "function_definition" and _declares_function(parent):
+            return True
+        parent = parent.parent
+    return False
+
+
+def _c_macro_definition_name(node: Node, source_bytes: bytes) -> str | None:
+    """`TEST_BEGIN(test_x) {...}`, `SYSCALL_DEFINE0(getpid) {...}`: a function written through a
+    macro (upper-case name); the identifier in parentheses names it."""
+    typ = node.child_by_field_name("type")
+    decl = node.child_by_field_name("declarator")
+    if typ is None or decl is None or decl.type != "parenthesized_declarator":
+        return None
+    if not _MACRO_NAME.fullmatch(_node_text(typ, source_bytes)):
+        return None
+    inner = decl.named_children
+    if len(inner) == 1 and inner[0].type == "identifier":
+        return _node_text(inner[0], source_bytes)
+    return None
+
+
+def _c_macro_call_name(stmt: Node | None, source_bytes: bytes) -> str | None:
+    """`SYSCALL_DEFINE3(open, const char __user *, filename, ...)` before a block parses as a call
+    statement and a loose block; the first argument names the function."""
+    if stmt is None or stmt.type != "expression_statement" or not stmt.named_children:
+        return None
+    call = stmt.named_children[0]
+    if call.type != "call_expression":
+        return None
+    fn, args = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+    if fn is None or args is None or fn.type != "identifier":
+        return None
+    if not _MACRO_NAME.fullmatch(_node_text(fn, source_bytes)) or not args.named_children:
+        return None
+    first = args.named_children[0]
+    return _node_text(first, source_bytes) if first.type == "identifier" else None
+
+
 def _go_receiver_type(node: Node, source_bytes: bytes) -> str | None:
     """Type name of a Go method receiver: `(r *Repo[T])` -> `Repo`. None elsewhere."""
     receiver = node.child_by_field_name("receiver")
@@ -439,7 +500,19 @@ def extract_code_source(
                 _walk(child, [*class_stack, owner] if owner else class_stack)
             return
         symbol_kind: str | None = None
-        if node.type in spec.class_types:
+        start_node, macro_sig, name = node, None, None
+        if (
+            language in _C_LANGS
+            and node.type == "compound_statement"
+            and node.parent is not None
+            and node.parent.type in _C_TOP
+        ):
+            prev = node.prev_named_sibling
+            name = _c_macro_call_name(prev, source_bytes)
+            if name and prev is not None:
+                symbol_kind, start_node = "function", prev
+                macro_sig = _normalize_ws(_node_text(prev, source_bytes)).rstrip(";")
+        elif node.type in spec.class_types:
             symbol_kind = "class"
         elif node.type in spec.interface_types:
             symbol_kind = "interface"
@@ -455,7 +528,12 @@ def extract_code_source(
             symbol_kind = None  # C/C++ `struct node *next`: a use of the type, not its definition
 
         if symbol_kind is not None:
-            name = _extract_name(node, source_bytes)
+            if macro_sig is not None:
+                pass  # name found above
+            elif language in _C_LANGS and node.type == "function_definition" and not _declares_function(node):
+                name = None if _inside_c_function(node) else _c_macro_definition_name(node, source_bytes)
+            else:
+                name = _extract_name(node, source_bytes)
             owner = _go_receiver_type(node, source_bytes) if node.type == "method_declaration" else None
             if owner and not class_stack:
                 symbol_kind = "method"  # Go `func (r *Repo) Load()` belongs to Repo
@@ -470,7 +548,7 @@ def extract_code_source(
                     # symbols can share a line (e.g. `xs.map(f => ...).filter(f => ...)`
                     # in JS/TS), so fall back to line:column, then a counter.
                     base_id = node_id
-                    row, col = node.start_point
+                    row, col = start_node.start_point
                     node_id = f"{base_id}@{row + 1}"
                     if node_id in seen_ids:
                         node_id = f"{base_id}@{row + 1}:{col + 1}"
@@ -480,8 +558,8 @@ def extract_code_source(
                         n += 1
                 seen_ids.add(node_id)
 
-                sig_text = _extract_signature_text(node, source_bytes, spec)
-                full_text = _node_text(node, source_bytes)
+                sig_text = macro_sig or _extract_signature_text(node, source_bytes, spec)
+                full_text = source_bytes[start_node.start_byte : node.end_byte].decode("utf-8", errors="replace")
                 # Normalize internal blank lines slightly while preserving code semantics
                 body_norm = "\n".join(line.rstrip() for line in full_text.splitlines()).strip()
 
@@ -492,7 +570,7 @@ def extract_code_source(
                         kind=symbol_kind,
                         name=name,
                         signature=sig_text,
-                        start_line=node.start_point[0] + 1,
+                        start_line=start_node.start_point[0] + 1,
                         end_line=node.end_point[0] + 1,
                         signature_hash=_sha256(sig_text),
                         body_hash=_sha256(body_norm),
@@ -534,7 +612,12 @@ def extract_code_source(
         for child in node.children:
             _walk(child, class_stack)
 
-    _walk(root, [])
+    try:
+        _walk(root, [])
+    except RecursionError:
+        # a generated or minified file nested thousands of levels deep: keep the symbols found
+        # so far instead of failing the whole index over one file
+        pass
     return extraction
 
 
