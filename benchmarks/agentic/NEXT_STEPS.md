@@ -138,21 +138,13 @@ Gemini/Qwen (antes nunca disparava no Gemini).
    repo e do índice locais). Conferir os requisitos atuais do ModelScope. Só com OK explícito
    (publicação é pública).
 
-## 3. Avaliar a análise effort-router + RAG-Anything (semana que vem, depois do item 1)
+## 3. Análise effort-router + RAG-Anything — avaliada (2026-12-15)
 
-Arquivo local (não versionado): `cognoia-analise-effort-router-e-rag-anything.md` na raiz.
-Objetivo: avaliar o que implementar como complemento do Cognoia, em passos seguros, e medir
-cada mudança com este benchmark. Pontos de partida (seção 0.2 do arquivo):
-
-- Medir tokens reais por turno (entrada, cache, saída, ferramentas) — parte já existe no
-  benchmark; avaliar telemetria fora dele.
-- `/cg` com `effort` no frontmatter (único caminho automático para esforço).
-- Orçamento estrutural no `inspect_context`; vetores por `body_hash` com cache por conteúdo;
-  indexação em duas fases (grafo/FTS já, vetores em segundo plano).
-- Effort Advisor (`advise` → `gate` opt-in) com sinais do grafo; texto de embedding
-  contextualizado; hooks mais baratos; subagente explorador barato.
-- Conferir o Apêndice B ("o que validar antes de decidir") e o Apêndice C (descartes) antes
-  de escolher.
+A análise (arquivo local, já apagado) foi avaliada e virou ADR-051 (`/cg` com `effort: low`),
+ADR-052 (vetores pela chave do texto, reuso por símbolo) e ADR-053 (grafo antes dos vetores).
+Texto de embedding com caminho/classe foi testado e descartado (ADR-052). Ficaram em aberto,
+sem prioridade: Effort Advisor, orçamento estrutural no `inspect_context`, hooks mais baratos,
+subagente explorador barato.
 
 Cada item escolhido: ADR em DECISIONS.md, teste de regressão, e rodada do benchmark antes/depois.
 
