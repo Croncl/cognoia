@@ -85,3 +85,12 @@ def test_include_resolution_static_filter_and_nearest_candidate(tmp_path: Path) 
     assert "net/proto.c::parse" not in from_inode, from_inode
     assert "fs/parse.c::parse" in from_inode, from_inode
     assert "drivers/parse.c::parse" not in from_inode, from_inode
+
+
+def test_gtest_style_macro_is_named_after_suite_and_test() -> None:
+    src = "TEST_F(DBTest, Empty) {\n  ASSERT_OK(Put(x));\n}\nTEST(Foo, Bar) { f(); }\nint MAX(int a) { return a; }\n"
+    ex = extract_code_source(branch="b", rel_path="db_test.cc", language="cpp", source_text=src)
+    names = [n.name for n in ex.nodes if n.kind != "file"]
+    assert names == ["DBTest.Empty", "Foo.Bar", "MAX"]
+    calls = {(e.src_id.rsplit("::", 1)[1], e.target_name) for e in ex.raw_edges if e.edge_type == "CALLS"}
+    assert ("DBTest.Empty", "Put") in calls

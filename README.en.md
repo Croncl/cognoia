@@ -73,6 +73,8 @@ It does everything it can on its own:
 
 Cognoia detects an NVIDIA (CUDA) or Apple (MPS) GPU by itself. Without either, embeddings run on the CPU in small batches and in blocks of 512 symbols written one at a time, so peak RAM stays around 3 GB whatever the repository size. The batch is 16 snippets with 8 GB or more of free RAM, 8 with 4 GB and 4 below that. To keep the editor responsive, Cognoia uses half the cores the process may use (respecting CPU affinity and container limits). You can tune this with `COGNOIA_EMBED_BATCH` (batch size) and `COGNOIA_EMBED_THREADS` (CPU threads).
 
+Reading the files (tree-sitter) runs in parallel when there are 200 or more files to process, with up to 8 processes (cores − 1). The result is the same as reading them one by one. If the system does not allow new processes, Cognoia goes on serially by itself. Tune it with `COGNOIA_INDEX_WORKERS` (`1` turns parallelism off). Measured on the Linux `kernel/` folder: 30.4 s with 1 process, 21.1 s with 8 ([ADR-058](DECISIONS.md)).
+
 At the end it shows a **Status**: ✓ for what is ready and **!** for what only you can do, with the exact command. For example:
 
 ```
@@ -327,6 +329,17 @@ The name-based guess (when the import does not say where a function comes from) 
 - Functions defined through a macro, such as `SYSCALL_DEFINE(openat, ...) { }` and `TEST_BEGIN(test_x) { }`, get the argument as their name. Loop macros inside functions (`for_each_cpu(...) { }`) are not symbols.
 - A `static` function of a `.c` file never receives calls from another file. Among functions with the same name, the one in the nearest directory wins.
 - Measured on the Linux kernel's `fs/`: confirmed calls between files went from 2 to 34,646, ambiguous ones from 2,566 to 226. What remains are real `#ifdef` variants.
+- gtest-style tests, such as `TEST_F(DBTest, Empty) { }`, become `DBTest.Empty` instead of one more function called `TEST_F` ([ADR-057](DECISIONS.md)).
+
+**JavaScript, TypeScript and TSX** ([ADR-057](DECISIONS.md)):
+- Arrow functions and function expressions get the name they are bound to: `const Button = () => {}`, `export const f: Fn = (x) => x`, `obj.on = function () {}`, `{ save: () => {} }`, class fields (`handle = () => {}`), also through `memo(...)`, `forwardRef(...)`, `useCallback(...)`, `as` and `satisfies`. Loose callbacks (`xs.map(x => x.id)`) are not symbols: their calls already count for the function that contains them.
+- Imports of the repository's own packages (monorepo/workspace) resolve through the `package.json` `name` (`@acme/common` → `packages/common/src/index.ts`, `@acme/common/colors` → `packages/common/src/colors.ts`), and `tsconfig.json`/`jsconfig.json` aliases (`"paths": {"@/*": ["./src/*"]}`) by path. `./util.js` inside TS code points at `util.ts`. Outside packages (`react`) give no edge, instead of a guess by the last part of the name.
+- Measured on excalidraw: code files with no symbol went from 532 to 126, confirmed calls between files from 77 to 2,589, and the 3,587 guessed imports gave way to 4,103 confirmed ones.
+
+**Rust** ([ADR-057](DECISIONS.md)):
+- `use` resolves by module path: `crate::` from the crate's `src/`, `self::` and `super::` from the current module, another workspace crate's name (from its `Cargo.toml`) from that crate's `src/`, and `mod foo;` links to `foo.rs` or `foo/mod.rs`. The longest prefix that is a module file wins. `std` and outside crates give no edge.
+- Items re-exported (`pub use`) by an imported `mod.rs`/`lib.rs` count as imported too.
+- `Foo::new()` only links to the `new` of type `Foo` (and `Self::new()` to the type of its own `impl`); `Vec::new()` does not land on some `new` in the project. Measured on tokio: targets per call went from 2.0 to 1.34 on average.
 
 A generated or minified file nested thousands of levels deep no longer aborts indexing: it keeps the symbols read up to that point and the rest of the project goes on.
 

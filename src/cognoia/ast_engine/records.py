@@ -30,6 +30,9 @@ class RawEdgeRef:
     # IMPORTS only: `pkg.mod` from `from pkg import mod`. Links only to a module with
     # exactly that path (the imported name is often a function or variable, not a file).
     exact_module: bool = False
+    # CALLS only: `Foo::new()` (Rust): the type before `::`, so the call reaches `Foo.new` and not
+    # every `new` in reach; `Vec::new()` reaches nothing in the repo (ADR-057).
+    type_qualifier: str = ""
 
 
 @dataclass

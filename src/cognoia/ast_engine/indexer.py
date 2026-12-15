@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+import os
+from collections.abc import Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,7 +19,7 @@ from cognoia.ast_engine.detect import (
 )
 from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics
-from cognoia.ast_engine.records import RawEdgeRef
+from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
 from cognoia.ast_engine.refresh import LITE_PREFIX
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
 from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
@@ -32,6 +35,41 @@ from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
 # Nodes encoded (and written) per embedder call; bounds peak RAM on large repositories.
 EMBED_CHUNK = 512
+
+# Parsing is CPU-bound and independent per file: above this many files it runs in worker
+# processes, while database writes stay in this process in the original order.
+PARALLEL_MIN_FILES = 200
+
+
+def index_workers() -> int:
+    """Worker processes for extraction: $COGNOIA_INDEX_WORKERS, else CPUs - 1 (at most 8)."""
+    env = os.environ.get("COGNOIA_INDEX_WORKERS", "").strip()
+    if env.isdigit():
+        return max(1, int(env))
+    return max(1, min(8, (os.cpu_count() or 2) - 1))
+
+
+def extract_many(branch: str, items: list[DiscoveredFile]) -> Iterator[tuple[DiscoveredFile, FileExtraction]]:
+    """Extractions in the order of `items`, in parallel when there are many files.
+
+    A pool that cannot start or dies (no fork/forkserver, a worker killed by the OOM killer)
+    falls back to extracting the remaining files here, so indexing never fails for that.
+    """
+    workers = index_workers()
+    if workers <= 1 or len(items) < PARALLEL_MIN_FILES:
+        for item in items:
+            yield item, extract_file(branch, item)
+        return
+    done = 0
+    try:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            for extraction in pool.map(extract_file, [branch] * len(items), items, chunksize=16):
+                yield items[done], extraction
+                done += 1
+    except (BrokenProcessPool, OSError, RuntimeError):
+        # RuntimeError: a script without `if __name__ == "__main__"` cannot start a forkserver pool
+        for item in items[done:]:
+            yield item, extract_file(branch, item)
 
 
 def code_embedding_text(name: str, signature: str | None, content: str | None) -> str:
@@ -288,8 +326,7 @@ def index_repository(
         all_direct_edges: list[CodeEdgeInput] = []
         indexed_nodes: list[CodeNodeInput] = []
 
-        for item in to_process:
-            extraction = extract_file(branch, item)
+        for item, extraction in extract_many(branch, to_process):
             prev_file = existing_files.get(item.rel_path)
             if prev_file is not None:
                 report = evaluate_file_staleness(db, int(prev_file["id"]), extraction.nodes)

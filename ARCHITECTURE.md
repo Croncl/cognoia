@@ -52,6 +52,8 @@ A especificação inicial completa (`primeiro.md`) foi removida por estar supera
 - **CPU e GPU automáticos:** `CUDA` → `MPS` → `CPU`.
 - **Só o texto novo é codificado:** cada vetor de código leva a chave do texto exato enviado ao modelo (com modelo e dimensão). Símbolo sem mudança mantém o vetor; símbolo movido ou igual em outra branch recebe uma cópia (ADR-052).
 - **Grafo primeiro, vetores depois:** a indexação grava nós, ligações e métricas antes dos embeddings; se a fase dos vetores é interrompida, o grafo já está completo e a próxima execução calcula só os vetores pendentes (ADR-053).
+- **Leitura em paralelo:** com 200 arquivos ou mais a processar, a extração tree-sitter roda em processos (`COGNOIA_INDEX_WORKERS`, padrão núcleos − 1, máximo 8) e volta na ordem dos arquivos; a resolução e a gravação seguem no processo principal. Se o pool falhar, o resto é lido em série (ADR-058).
+- **Resolução por linguagem:** imports JS/TS pelo `package.json` do workspace e pelos `paths` do tsconfig; Rust pelo caminho do módulo (`crate::`, `self::`, `super::`, crates do workspace) e `Tipo::metodo` só para aquele tipo; C/C++ pelo caminho do `#include` (ADR-056, ADR-057).
 
 ### 3.2 Hierarquia de Backends
 

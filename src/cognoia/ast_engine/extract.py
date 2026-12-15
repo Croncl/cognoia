@@ -58,14 +58,20 @@ LANGUAGE_SPECS: dict[str, LanguageSpec] = {
     ),
     "javascript": LanguageSpec(
         class_types=("class_declaration",),
-        function_types=("function_declaration", "method_definition", "arrow_function"),
+        function_types=(
+            "function_declaration", "generator_function_declaration", "method_definition",
+            "arrow_function", "function_expression",
+        ),
         import_types=("import_statement",),
         call_types=("call_expression",),
         body_types=("statement_block",),
     ),
     "typescript": LanguageSpec(
         class_types=("class_declaration",),
-        function_types=("function_declaration", "method_definition", "arrow_function"),
+        function_types=(
+            "function_declaration", "generator_function_declaration", "method_definition",
+            "arrow_function", "function_expression",
+        ),
         interface_types=("interface_declaration",),
         enum_types=("enum_declaration",),
         import_types=("import_statement",),
@@ -74,7 +80,10 @@ LANGUAGE_SPECS: dict[str, LanguageSpec] = {
     ),
     "tsx": LanguageSpec(
         class_types=("class_declaration",),
-        function_types=("function_declaration", "method_definition", "arrow_function"),
+        function_types=(
+            "function_declaration", "generator_function_declaration", "method_definition",
+            "arrow_function", "function_expression",
+        ),
         interface_types=("interface_declaration",),
         enum_types=("enum_declaration",),
         import_types=("import_statement",),
@@ -240,6 +249,58 @@ def _extract_name(node: Node, source_bytes: bytes) -> str | None:
     return None
 
 
+# JS/TS: an arrow or function expression has no name of its own; it takes the name it is bound
+# to (`const A = () => {}`, `obj.f = function () {}`, `{ k: () => {} }`, a class field), also
+# through `memo(...)`/`forwardRef(...)` and `as`/`satisfies`. Unbound callbacks are no symbol:
+# their calls already count for the enclosing function (ADR-057).
+_JS_LANGS = ("javascript", "typescript", "tsx")
+_JS_FUNC_EXPR = frozenset({"arrow_function", "function_expression"})
+_JS_WRAPPERS = frozenset({
+    "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
+    "type_assertion",
+})
+_JS_HOC = frozenset({
+    "memo", "forwardRef", "useCallback", "observer", "debounce", "throttle", "once",
+    "defineComponent", "defineAsyncComponent",
+})
+_JS_NAME = re.compile(r"[A-Za-z_$][\w$]*")
+
+
+def _js_bound_name(node: Node, source_bytes: bytes) -> tuple[str, Node] | None:
+    """(name, binding node) for a JS/TS function expression, None when it is an anonymous callback."""
+    cur = node
+    parent = cur.parent
+    while parent is not None:
+        if parent.type in _JS_WRAPPERS:
+            cur, parent = parent, parent.parent
+            continue
+        if parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
+            fn = parent.parent.child_by_field_name("function")
+            first = parent.named_children[0] if parent.named_child_count else None
+            if fn is not None and first == cur and _leaf_name(_node_text(fn, source_bytes)) in _JS_HOC:
+                cur, parent = parent.parent, parent.parent.parent
+                continue
+            return None
+        break
+    if parent is None:
+        return None
+    key: Node | None = None
+    if parent.type == "variable_declarator" and parent.child_by_field_name("value") == cur:
+        key = parent.child_by_field_name("name")
+    elif parent.type == "assignment_expression" and parent.child_by_field_name("right") == cur:
+        key = parent.child_by_field_name("left")
+        if key is not None and key.type == "member_expression":
+            key = key.child_by_field_name("property")
+    elif parent.type == "pair" and parent.child_by_field_name("value") == cur:
+        key = parent.child_by_field_name("key")
+    elif parent.type in ("public_field_definition", "field_definition"):
+        key = parent.child_by_field_name("name") or parent.child_by_field_name("property")
+    if key is None:
+        return None
+    text = _node_text(key, source_bytes).strip().strip("'\"`")
+    return (text, parent) if _JS_NAME.fullmatch(text) else None
+
+
 # C/C++ through the preprocessor: tree-sitter sees the code before macro expansion (ADR-056).
 _C_LANGS = ("c", "cpp")
 _MACRO_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
@@ -247,6 +308,24 @@ _C_TOP = frozenset({
     "translation_unit", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif",
     "preproc_elifdef", "declaration_list", "linkage_specification",
 })
+
+
+def _c_test_macro_name(node: Node, source_bytes: bytes) -> str | None:
+    """`TEST_F(Suite, Name) { ... }` (gtest and friends): no return type, an ALL_CAPS callee and
+    bare-name arguments. The test is `Suite.Name`, not one more function called TEST_F."""
+    if node.child_by_field_name("type") is not None:
+        return None
+    decl = node.child_by_field_name("declarator")
+    if decl is None or decl.type != "function_declarator":
+        return None
+    callee = decl.child_by_field_name("declarator")
+    params = decl.child_by_field_name("parameters")
+    if callee is None or params is None or not _MACRO_NAME.fullmatch(_node_text(callee, source_bytes)):
+        return None
+    args = [_node_text(a, source_bytes).strip() for a in params.named_children]
+    if not args or not all(re.fullmatch(r"\w+", a) for a in args):
+        return None
+    return ".".join(args[:2])
 
 
 def _declares_function(node: Node) -> bool:
@@ -375,7 +454,9 @@ def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[
                 raw = re.sub(r"(?<!:):(?!:)", ".", raw)  # Lua `obj:method()`
                 head, _, leaf = raw.rpartition(".")
                 path_qualified = "::" in leaf
-                leaf = leaf.split("::")[-1]
+                segs = leaf.split("::")
+                leaf = segs[-1]
+                qual = segs[-2].split("<")[0] if path_qualified and not head else ""
                 if leaf:
                     if head and head not in _SELF_RECEIVERS:
                         receiver = "object"
@@ -383,6 +464,8 @@ def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[
                         receiver = "self"
                     else:
                         receiver = "bare"
+                    if receiver == "self" and re.fullmatch(r"[A-Z]\w*", qual):
+                        head = "::" + qual  # `Foo::new`: the type, kept for resolution
                     calls.append((leaf, receiver, head))
         stack.extend(reversed(cur.children))
     return calls
@@ -400,12 +483,47 @@ def _collect_python_superclasses(node: Node, source_bytes: bytes) -> list[str]:
     return supers
 
 
+def _rust_use_paths(node: Node | None, source_bytes: bytes, prefix: str = "") -> list[str]:
+    """`use a::{b, c::{D, E as F}}` -> a::b, a::c::D, a::c::E: whole paths, so resolution can follow
+    `crate::`/`self::`/`super::` instead of matching every segment as a file name (ADR-057)."""
+    if node is None:
+        return []
+    join = (lambda p: f"{prefix}::{p}" if prefix else p)
+    if node.type == "use_as_clause":
+        return _rust_use_paths(node.child_by_field_name("path"), source_bytes, prefix)
+    if node.type == "use_wildcard":
+        inner = node.named_children[0] if node.named_child_count else None
+        return [join(_node_text(inner, source_bytes).strip())] if inner is not None else ([prefix] if prefix else [])
+    if node.type == "scoped_use_list":
+        path = node.child_by_field_name("path")
+        base = join(_node_text(path, source_bytes).strip()) if path is not None else prefix
+        return _rust_use_paths(node.child_by_field_name("list"), source_bytes, base)
+    if node.type == "use_list":
+        out: list[str] = []
+        for child in node.named_children:
+            if child.type == "self":
+                if prefix:
+                    out.append(prefix)
+            else:
+                out.extend(_rust_use_paths(child, source_bytes, prefix))
+        return out
+    return [join(_node_text(node, source_bytes).strip())]
+
+
 def _collect_imports(root: Node, source_bytes: bytes, spec: LanguageSpec) -> list[str]:
     """Imported module names; `=pkg.mod` marks a `from pkg import mod` member (exact match only)."""
     imports: list[str] = []
     stack = [root]
     while stack:
         cur = stack.pop()
+        if cur.type == "use_declaration":
+            imports.extend(_rust_use_paths(cur.child_by_field_name("argument"), source_bytes))
+            continue
+        if cur.type == "mod_item" and cur.child_by_field_name("body") is None:
+            name_node = cur.child_by_field_name("name")
+            if name_node is not None:  # `mod foo;` loads foo.rs / foo/mod.rs beside this module
+                imports.append(f"self::{_node_text(name_node, source_bytes).strip()}")
+            continue
         if cur.type in spec.import_types:
             text = _node_text(cur, source_bytes).strip()
             if cur.type == "import_from_statement":
@@ -530,8 +648,20 @@ def extract_code_source(
         if symbol_kind is not None:
             if macro_sig is not None:
                 pass  # name found above
+            elif language in _JS_LANGS and node.type in _JS_FUNC_EXPR and node.child_by_field_name("name") is None:
+                bound = _js_bound_name(node, source_bytes)
+                if bound is not None:
+                    name, start_node = bound
+                    body = node.child_by_field_name("body") or node
+                    macro_sig = _normalize_ws(
+                        source_bytes[start_node.start_byte : body.start_byte].decode("utf-8", errors="replace")
+                    ).rstrip(" {")
             elif language in _C_LANGS and node.type == "function_definition" and not _declares_function(node):
                 name = None if _inside_c_function(node) else _c_macro_definition_name(node, source_bytes)
+            elif language in _C_LANGS and node.type == "function_definition" and (
+                test_name := _c_test_macro_name(node, source_bytes)
+            ):
+                name = test_name
             else:
                 name = _extract_name(node, source_bytes)
             owner = _go_receiver_type(node, source_bytes) if node.type == "method_declaration" else None
@@ -601,6 +731,7 @@ def extract_code_source(
                                     on_object=receiver == "object",
                                     receiver=head if receiver == "object" else "",
                                     bare=receiver == "bare",
+                                    type_qualifier=head[2:] if language == "rust" and head.startswith("::") else "",
                                 )
                             )
 

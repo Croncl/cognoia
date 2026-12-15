@@ -73,6 +73,8 @@ Ele faz tudo o que pode sozinho:
 
 O Cognoia detecta sozinho uma GPU NVIDIA (CUDA) ou Apple (MPS). Sem nenhuma das duas, os embeddings rodam na CPU em lotes pequenos e em blocos de 512 símbolos gravados um a um, então o pico de RAM fica em torno de 3 GB qualquer que seja o tamanho do repositório. O lote é de 16 trechos com 8 GB ou mais de RAM livre, de 8 com 4 GB e de 4 abaixo disso. Para não travar o editor, o Cognoia usa metade dos núcleos que o processo pode usar (respeitando afinidade de CPU e limites de container). Dá para ajustar com `COGNOIA_EMBED_BATCH` (tamanho do lote) e `COGNOIA_EMBED_THREADS` (threads da CPU).
 
+A leitura dos arquivos (tree-sitter) roda em paralelo quando há 200 arquivos ou mais para processar, com até 8 processos (núcleos − 1). O resultado é o mesmo da leitura em série. Se o sistema não deixar criar processos, o Cognoia segue em série sozinho. Ajuste com `COGNOIA_INDEX_WORKERS` (`1` desliga o paralelismo). Medido na pasta `kernel/` do Linux: 30,4 s com 1 processo, 21,1 s com 8 ([ADR-058](DECISIONS.md)).
+
 No fim mostra um **Status**: ✓ para o que está pronto e **!** para o que só você pode fazer, com o comando exato. Por exemplo:
 
 ```
@@ -327,6 +329,17 @@ O palpite por nome (quando o import não diz de onde vem a função) só liga ar
 - Funções definidas por macro, como `SYSCALL_DEFINE(openat, ...) { }` e `TEST_BEGIN(test_x) { }`, entram com o nome do argumento. Macros de laço dentro de funções (`for_each_cpu(...) { }`) não viram símbolo.
 - Uma função `static` de um `.c` nunca recebe chamadas de outro arquivo. Entre funções de mesmo nome, ganha a do diretório mais próximo.
 - Medido no `fs/` do kernel do Linux: chamadas entre arquivos confirmadas passaram de 2 para 34.646, e as ambíguas de 2566 para 226. As que sobram são variantes reais de `#ifdef`.
+- Testes no estilo gtest, como `TEST_F(DBTest, Empty) { }`, entram como `DBTest.Empty`, e não como mais uma função chamada `TEST_F` ([ADR-057](DECISIONS.md)).
+
+**JavaScript, TypeScript e TSX** ([ADR-057](DECISIONS.md)):
+- Arrow functions e function expressions recebem o nome a que estão ligadas: `const Botao = () => {}`, `export const f: Fn = (x) => x`, `obj.on = function () {}`, `{ salvar: () => {} }`, campos de classe (`handle = () => {}`) e também através de `memo(...)`, `forwardRef(...)`, `useCallback(...)`, `as` e `satisfies`. Callbacks soltos (`xs.map(x => x.id)`) não viram símbolo: as chamadas deles já contam para a função que os contém.
+- Imports de pacotes do próprio repositório (monorepo/workspace) são resolvidos pelo `name` do `package.json` (`@acme/common` → `packages/common/src/index.ts`, `@acme/common/cores` → `packages/common/src/cores.ts`), e aliases do `tsconfig.json`/`jsconfig.json` (`"paths": {"@/*": ["./src/*"]}`) pelo caminho. `./util.js` dentro de código TS aponta para `util.ts`. Pacotes de fora (`react`) não geram aresta, em vez de um palpite pelo último pedaço do nome.
+- Medido no excalidraw: arquivos de código sem nenhum símbolo caíram de 532 para 126, chamadas entre arquivos confirmadas subiram de 77 para 2589, e os imports por palpite (3587) deram lugar a 4103 imports confirmados.
+
+**Rust** ([ADR-057](DECISIONS.md)):
+- `use` é resolvido pelo caminho do módulo: `crate::` a partir do `src/` da crate, `self::` e `super::` a partir do módulo atual, o nome de outra crate do workspace (pelo `Cargo.toml`) a partir do `src/` dela, e `mod foo;` liga a `foo.rs` ou `foo/mod.rs`. Vale o prefixo mais longo que é um arquivo de módulo. `std` e crates de fora não geram aresta.
+- Itens reexportados (`pub use`) por um `mod.rs`/`lib.rs` importado também contam como importados.
+- `Foo::new()` só liga a `new` do tipo `Foo` (e `Self::new()` ao tipo do próprio `impl`); `Vec::new()` não cai num `new` qualquer do projeto. Medido no tokio: alvos por chamada caíram de 2,0 para 1,34 em média.
 
 Um arquivo gerado ou minificado, aninhado milhares de níveis, não derruba mais a indexação: fica com os símbolos lidos até ali e o resto do projeto segue.
 

@@ -5,7 +5,10 @@ Used by the full/incremental indexer and by the live refresh before each query.
 
 from __future__ import annotations
 
+import json
 import re
+import tomllib
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path, PurePosixPath
 
@@ -70,6 +73,186 @@ _BUILTIN_FUNCTION_NAMES = frozenset(
 )
 
 
+# JS/TS bare specifiers (ADR-057): `@scope/pkg/sub` names a workspace package by its
+# package.json `name`, `@/x` a tsconfig `paths` alias. Anything else (`react`) is a dependency
+# outside the repo: no edge, rather than a guess by the last segment.
+_JS_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_JSONC_COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
+
+
+def _read_jsonc(path: Path) -> dict | None:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _JSONC_COMMENT.sub(lambda m: m.group(1) or "", text)
+        data = json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _strip_js_ext(spec: str) -> str:
+    """`./util.js` in TS ESM code means util.ts: the extension says nothing about the file."""
+    for ext in _JS_EXTS:
+        if spec.endswith(ext):
+            return spec[: -len(ext)]
+    return spec
+
+
+class _JsModuleMap:
+    """Workspace packages and tsconfig/jsconfig path aliases of one repository."""
+
+    def __init__(self, repo_root: Path | None, config_paths: list[str]) -> None:
+        self.packages: list[tuple[str, str, list[str]]] = []  # (name, dir, entry files)
+        self.aliases: list[tuple[str, list[str]]] = []  # (prefix before *, target prefixes)
+        if repo_root is None:
+            return
+        for rel in config_paths:
+            data = _read_jsonc(repo_root / rel)
+            if data is None:
+                continue
+            folder = PurePosixPath(rel).parent
+            base = "" if str(folder) == "." else f"{folder}/"
+            if rel.endswith("package.json"):
+                name = data.get("name")
+                if isinstance(name, str) and name:
+                    entries = [
+                        data[k] for k in ("source", "module", "main", "types") if isinstance(data.get(k), str)
+                    ]
+                    self.packages.append((name, base.rstrip("/"), entries))
+                continue
+            opts = data.get("compilerOptions") or {}
+            paths = opts.get("paths") if isinstance(opts, dict) else None
+            if not isinstance(paths, dict):
+                continue
+            base_url = opts.get("baseUrl") if isinstance(opts.get("baseUrl"), str) else "."
+            root = _normalize(f"{base}{base_url}")
+            for key, targets in paths.items():
+                if not isinstance(targets, list):
+                    continue
+                outs = [_normalize(f"{root}/{t}".rstrip("*")) for t in targets if isinstance(t, str)]
+                self.aliases.append((key, [o for o in outs if o is not None]))
+        self.packages.sort(key=lambda p: -len(p[0]))
+        self.aliases.sort(key=lambda a: -len(a[0]))
+
+    def candidates(self, spec: str) -> list[str] | None:
+        """Paths (no extension) the specifier may name, or None when it names nothing here."""
+        for name, folder, entries in self.packages:
+            if spec == name or spec.startswith(name + "/"):
+                sub = _strip_js_ext(spec[len(name) + 1 :])
+                pre = f"{folder}/" if folder else ""
+                if sub:
+                    return [f"{pre}src/{sub}", f"{pre}{sub}"]
+                outs = [f"{pre}src/index", f"{pre}index"]
+                for e in entries:
+                    norm = _normalize(f"{pre}{e}")
+                    if norm:
+                        outs.append(_strip_js_ext(norm.removesuffix(".d.ts")))
+                return outs
+        for key, targets in self.aliases:
+            prefix = key.removesuffix("*")
+            if spec == key or (key.endswith("*") and prefix and spec.startswith(prefix)):
+                rest = _strip_js_ext(spec[len(prefix) :]) if key.endswith("*") else ""
+                return [f"{t}/{rest}".strip("/") if rest else t for t in targets]
+        return None
+
+
+def _normalize(path: str) -> str | None:
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+# Rust (ADR-057): `use crate::a::b::C` names a module path from the crate root; `self::`/
+# `super::` start from the current module, a workspace crate's name (Cargo.toml) from its src/.
+# The longest prefix that is a module file wins; std and outside crates give no edge.
+def _rust_module_dir(src_file: str) -> PurePosixPath:
+    """Folder that holds the submodules of the module this file defines."""
+    p = PurePosixPath(src_file)
+    return p.parent if p.name in ("mod.rs", "lib.rs", "main.rs") else p.parent / p.stem
+
+
+def _rust_crate_src(src_file: str) -> PurePosixPath | None:
+    p = PurePosixPath(src_file).parent
+    while True:
+        if p.name == "src":
+            return p
+        if str(p) in ("", ".") or p.parent == p:
+            return None
+        p = p.parent
+
+
+def _rust_crates(repo_root: Path | None, cargo_paths: list[str]) -> dict[str, PurePosixPath]:
+    crates: dict[str, PurePosixPath] = {}
+    for rel in cargo_paths if repo_root is not None else []:
+        try:
+            data = tomllib.loads((repo_root / rel).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        folder = PurePosixPath(rel).parent
+        for table in ("package", "lib"):
+            name = (data.get(table) or {}).get("name")
+            if isinstance(name, str):
+                crates[name.replace("-", "_")] = folder / "src"
+    return crates
+
+
+def _resolve_rust_use(
+    src_file: str, path: str, file_by_rel_no_ext: dict[str, str], crates: dict[str, PurePosixPath]
+) -> str | None:
+    segs = [s for s in path.split("::") if s]
+    if not segs:
+        return None
+    head, rest = segs[0], segs[1:]
+    base: PurePosixPath | None
+    if head == "crate":
+        base = _rust_crate_src(src_file)
+    elif head == "self":
+        base = _rust_module_dir(src_file)
+    elif head == "super":
+        base = _rust_module_dir(src_file).parent
+        while rest and rest[0] == "super":
+            base, rest = base.parent, rest[1:]
+    elif head in crates:
+        base = crates[head]
+    else:
+        base, rest = _rust_module_dir(src_file), segs  # 2018 paths: a sibling module by name
+    if base is None:
+        return None
+    for i in range(len(rest), -1, -1):
+        mod = base.joinpath(*rest[:i]) if i else base
+        names = [f"{mod}/lib", f"{mod}/main"] if i == 0 and mod.name == "src" else [str(mod), f"{mod}/mod"]
+        for cand in names:
+            nid = file_by_rel_no_ext.get(cand.removeprefix("./"))
+            if nid is not None:
+                return nid
+        if i == 0:
+            return None
+    return None
+
+
+def _qualifier_type(ref: RawEdgeRef) -> str:
+    """`Self::new()` is the type whose impl holds the caller."""
+    if ref.type_qualifier != "Self":
+        return ref.type_qualifier
+    qual = ref.src_id.rsplit("::", 1)[-1]
+    return qual.rsplit(".", 1)[0] if "." in qual else ""
+
+
+def _of_type(reachable: Callable[[list[str]], list[str]], type_name: str, cands: list[str]) -> list[str]:
+    """Of the candidates, the methods of `type_name` (`Foo::new` -> `...::Foo.new`)."""
+    if not type_name:
+        return []
+    return [c for c in reachable(cands) if c.rsplit("::", 1)[-1].rsplit(".", 2)[-2:-1] == [type_name]]
+
+
 def _imported_module_named(receiver: str, imported_files: set[str]) -> str | None:
     """The imported file that `receiver` names as a module (`registry` -> `pkg/registry.py`,
     `pkg` -> `pkg/__init__.py`), or None when the receiver is an object."""
@@ -92,6 +275,7 @@ _FAMILY_BY_EXT = {
     **dict.fromkeys((".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"), "c"),
     **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
     **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
+    ".rs": "rust",
 }
 
 
@@ -178,6 +362,7 @@ def resolve_raw_edges(
     nodes_by_file_and_name: dict[str, dict[str, list[str]]] = {}
     file_node_by_path: dict[str, str] = {}
     files_by_basename: dict[str, list[str]] = {}
+    rust_dirs: set[str] = set()  # folders holding .rs files: foo.rs + foo/ is a module file
     c_static_impl: set[str] = set()  # `static` functions of .c files: unreachable from other files
 
     for row in all_nodes:
@@ -198,6 +383,8 @@ def resolve_raw_edges(
             c_static_impl.add(nid)
         if kind == "file":
             file_node_by_path[rel_path] = nid
+            if rel_path.endswith(".rs"):
+                rust_dirs.add(str(PurePosixPath(rel_path).parent) + "/")
             files_by_basename.setdefault(PurePosixPath(rel_path).name, []).append(rel_path)
             rel_no_ext = rel_path.rsplit(".", 1)[0]
             file_by_rel_no_ext[rel_no_ext] = nid
@@ -221,6 +408,8 @@ def resolve_raw_edges(
 
     # Pass A: Resolve IMPORTS first so CALLS/INHERITS can prioritize imported files
     non_import_refs: list[RawEdgeRef] = []
+    js_map: _JsModuleMap | None = None
+    rust_crates: dict[str, PurePosixPath] | None = None
     for ref in raw_edges:
         if ref.edge_type != "IMPORTS":
             non_import_refs.append(ref)
@@ -229,16 +418,50 @@ def resolve_raw_edges(
         src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
         targets: list[str] = []
         rel_resolved = _resolve_relative_import(src_file, ref.target_name)
-        if _language_family(src_file) == "c":
+        src_family = _language_family(src_file)
+        if src_family == "c":
             targets = [
                 file_node_by_path[p] for p in _resolve_c_include(src_file, ref.target_name, files_by_basename)
             ]
+        elif src_family == "rust":
+            if rust_crates is None:
+                rust_crates = _rust_crates(
+                    getattr(db, "repo_root", None),
+                    [
+                        r[0]
+                        for r in db.struct_conn.execute(
+                            "SELECT path FROM files WHERE branch = ? AND path LIKE '%Cargo.toml'", (branch,)
+                        )
+                    ],
+                )
+            hit = _resolve_rust_use(src_file, ref.target_name, file_by_rel_no_ext, rust_crates)
+            targets = [hit] if hit else []
         elif ref.exact_module:
             targets = file_by_stem.get(ref.target_name, [])
         elif rel_resolved is not None:
+            if src_family == "js":
+                rel_resolved = _strip_js_ext(rel_resolved)
             for cand in (rel_resolved, f"{rel_resolved}/__init__", f"{rel_resolved}/index"):
                 if cand in file_by_rel_no_ext:
                     targets.append(file_by_rel_no_ext[cand])
+                    break
+        elif src_family == "js":
+            if js_map is None:
+                js_map = _JsModuleMap(
+                    getattr(db, "repo_root", None),
+                    [
+                        r[0]
+                        for r in db.struct_conn.execute(
+                            "SELECT path FROM files WHERE branch = ? AND (path LIKE '%package.json' OR "
+                            "path LIKE '%tsconfig%.json' OR path LIKE '%jsconfig.json')",
+                            (branch,),
+                        )
+                    ],
+                )
+            for base in js_map.candidates(ref.target_name) or []:
+                hit = next((c for c in (base, f"{base}/index") if c in file_by_rel_no_ext), None)
+                if hit:
+                    targets = [file_by_rel_no_ext[hit]]
                     break
         else:
             norm = ref.target_name.replace("/", ".")
@@ -270,6 +493,18 @@ def resolve_raw_edges(
             stem = header.rsplit(".", 1)[0]
             imps.update(stem + ext for ext in _C_IMPL_EXT if stem + ext in file_node_by_path and stem + ext != src_file)
 
+    # Rust: `use crate::runtime::Handle` lands on runtime/mod.rs, which re-exports Handle with its
+    # own `pub use handle::Handle`; the files a module file imports count as imported too.
+    rust_mod_imports = {
+        f: set(imps)
+        for f, imps in imported_files_by_src.items()
+        if f.endswith(".rs") and (f.endswith(("/mod.rs", "/lib.rs")) or f.removesuffix(".rs") + "/" in rust_dirs)
+    }
+    for src_file, imps in imported_files_by_src.items():
+        if src_file.endswith(".rs"):
+            for mod_file in [m for m in imps if m in rust_mod_imports]:
+                imps.update(rust_mod_imports[mod_file] - {src_file})
+
     # Pass B: Resolve CALLS / INHERITS / DOCUMENTS prioritizing same-file & imported modules
     for ref in non_import_refs:
         src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
@@ -278,6 +513,8 @@ def resolve_raw_edges(
 
         reachable = partial(_bare_call_reachable, ref, src_file, kind_by_node_id=kind_by_node_id,
                             file_path_by_node_id=file_path_by_node_id)
+        if ref.type_qualifier:
+            reachable = partial(_of_type, reachable, _qualifier_type(ref))
 
         if ref.edge_type in ("CALLS", "INHERITS") and src_file:
             targets = reachable(nodes_by_file_and_name.get(src_file, {}).get(ref.target_name, []))
