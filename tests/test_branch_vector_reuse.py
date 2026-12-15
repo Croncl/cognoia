@@ -65,3 +65,72 @@ def test_new_branch_only_encodes_changed_files(tmp_path: Path) -> None:
             feature_nodes,
         ).fetchone()[0]
         assert with_dense == len(feature_nodes)  # every node of the new branch is searchable
+
+
+def _repo_with(tmp_path: Path, files: dict[str, str]) -> pygit2.Repository:
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    save_config(tmp_path, CFG)
+    ensure_gitignore_entries(tmp_path)
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _commit(repo, "base")
+    return repo
+
+
+THREE = "def alpha(x):\n    return x + 1\n\n\ndef beta(x):\n    return x * 2\n\n\ndef gamma(x):\n    return x - 3\n"
+
+
+def _vector_ids(root: Path) -> set[str]:
+    with CognoiaDB(root, config=CFG, enable_vec=True) as db:
+        return {r[0] for r in db.struct_conn.execute("SELECT entity_id FROM vec_sparse WHERE entity_type = 'code'")}
+
+
+def test_editing_one_function_encodes_only_that_function(tmp_path: Path) -> None:
+    # ADR-052: the key is the text sent to the model, so the untouched symbols of the file keep theirs
+    repo = _repo_with(tmp_path, {"mod.py": THREE})
+    emb = CountingEmbedder()
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    (tmp_path / "mod.py").write_text(THREE.replace("x * 2", "x * 20"), encoding="utf-8")
+    _commit(repo, "edit beta")
+
+    emb.encoded.clear()
+    summary = index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    assert [t.split()[0] for t in emb.encoded if not t.startswith("mod")] == ["beta"], emb.encoded
+    assert summary.vectors_reused >= 2
+
+
+def test_moved_function_reuses_its_vectors_and_removed_ones_are_pruned(tmp_path: Path) -> None:
+    repo = _repo_with(tmp_path, {"a.py": THREE, "b.py": "def other():\n    return 0\n"})
+    emb = CountingEmbedder()
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    gamma = "def gamma(x):\n    return x - 3\n"
+    (tmp_path / "a.py").write_text(THREE.replace("\n\n" + gamma, ""), encoding="utf-8")
+    (tmp_path / "b.py").write_text("def other():\n    return 0\n\n\n" + gamma, encoding="utf-8")
+    _commit(repo, "move gamma")
+
+    emb.encoded.clear()
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    assert not any(t.startswith("gamma") for t in emb.encoded), emb.encoded
+    ids = _vector_ids(tmp_path)
+    assert "main:b.py::gamma" in ids
+    assert "main:a.py::gamma" not in ids  # the old symbol's vectors do not linger
+
+
+def test_vectors_from_before_keys_are_adopted_once(tmp_path: Path) -> None:
+    # an index built before ADR-052 has vectors and no keys: they are keyed from their text, not re-encoded
+    repo = _repo_with(tmp_path, {"mod.py": THREE, "c.py": "def delta():\n    return 4\n"})
+    emb = CountingEmbedder()
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    with CognoiaDB(tmp_path, config=CFG, enable_vec=True) as db:
+        db.struct_conn.execute("DELETE FROM vec_keys")
+        db.commit_structure()
+    (tmp_path / "c.py").write_text("def delta():\n    return 40\n", encoding="utf-8")
+    _commit(repo, "edit c")
+
+    emb.encoded.clear()
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=emb)
+    assert not any(t.split()[0] in ("alpha", "beta", "gamma") for t in emb.encoded), emb.encoded
+    assert any(t.startswith("delta") for t in emb.encoded)  # its file changed: unkeyed vectors are not trusted
+    with CognoiaDB(tmp_path, config=CFG, enable_vec=True) as db:
+        keys = db.get_vec_keys(["main:mod.py::alpha", "main:c.py::delta"])
+    assert set(keys) == {"main:mod.py::alpha", "main:c.py::delta"}

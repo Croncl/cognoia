@@ -462,6 +462,32 @@
 - **Não aparece (dito na aba e na resposta do MCP):** nomes montados em tempo de execução (`f"... {table}"`, a dimensão de `vec0` aqui é `FLOAT[{dim}]`), SQL dinâmico, chamadas a modelos sem o nome no código, e o conteúdo que vai para APIs externas.
 - **Verificação:** `tests/test_data_view.py` (leitura e escrita, prosa e comentários ignorados, palavra inteira, pgvector/fts5/view/ORM/Chroma, classificação de modelos, nós de tabela e `QUERIES`, preenchimento sem reindexar, refresh, caminhos, resumo, Mermaid, endpoint, exportação, CLI e MCP). Aba conferida no Chromium headless (tema claro e escuro, seleção, "Abrir no grafo").
 
+### ADR-051 — `/cg` Roda em Esforço Baixo (`effort: low`)
+- **Origem:** análise local effort-router + RAG-Anything (seção 0.2, plano aprovado em 2026-12-14). O frontmatter de um comando é o único caminho automático para baixar o esforço de um turno no Claude Code.
+- **Decisão:** `_CG_COMMAND` (`agents/setup.py`) ganha `effort: low`, ao lado de `model: sonnet`. O `/cg` é uma consulta ao grafo com roteiro fixo (`query_brain`, 1 ou 2 `inspect_context`, resposta curta); não precisa de raciocínio longo.
+- **Conferido:** a doc oficial aceita `low|medium|high|xhigh|max` em comandos, vale "para o resto do turno", e o `CLAUDE_CODE_EFFORT_LEVEL` tem precedência. A doc não diz se vale no `claude -p`: testado no CLI 2.1.346 com um comando que devolve `${CLAUDE_EFFORT}`: `low` com o campo e `medium` sem ele.
+- **Benchmark:** `run.py --cg` manda a pergunta como `/cg <pergunta>` aos braços com Cognoia. O braço sem `effort` usa o Cognoia do commit anterior pelo formato `NOME=BIN_DIR`. Resultado (6 tarefas de localizar e de fluxo, 2 repetições, Sonnet, `runs/20261214-222033`): 12/12 corretas nos dois braços; com `low`, 3,9 turnos contra 4,4, 2,9 ferramentas contra 3,4, 18% menos tokens de saída e 5% menos tokens no total. Em dólar, `low` saiu 10% mais caro, porque era sempre o primeiro do par e pagou a gravação do cache (135 mil contra 109 mil). O tempo médio foi de 23 s contra 17 s, puxado por duas sessões lentas da API. Ganho modesto, sem perda de acerto; amostra pequena.
+- **Verificação:** `test_claudecode_cg_command_runs_on_sonnet_at_low_effort`.
+
+### ADR-052 — Vetores de Código Reaproveitados por Símbolo, pela Chave do Texto
+- **Origem:** mudar uma função recalculava os vetores de todos os símbolos do arquivo. O reuso só existia entre branches e com o arquivo inteiro idêntico. Os embeddings rodam na CPU (BGE-M3), o passo mais caro da indexação.
+- **Decisão:** a chave de um vetor é `sha256(modelo, dimensão, texto exato enviado ao modelo)`, na tabela `vec_keys`. `body_hash` não serve: não cobre nome, assinatura nem o recorte de 1500 caracteres. Na indexação, para cada símbolo extraído:
+  - se a chave é a mesma e os vetores existem (com a dimensão certa), nada é feito;
+  - se outro nó, de qualquer branch, tem a mesma chave, os vetores dele são copiados. Isso cobre função movida de arquivo e branch nova, e substitui o reuso por `file_hash`;
+  - senão, o símbolo é codificado e ganha a chave.
+- **Texto do embedding:** `code_embedding_text(nome, assinatura, conteúdo)`. O conteúdo é o mesmo gravado no FTS (`content_for_fts`, ou assinatura/nome se vazio), para a fase 2 do ADR-053 poder remontar o texto a partir do banco. Os poucos nós sem conteúdo mudam de texto e são recodificados uma vez.
+- **Caminho e classe no texto (testado e descartado):** A/B em cópias do banco, recodificando todos os nós nos dois braços, com `run_eval` nas 22 perguntas de `.cognoia/eval.jsonl`. Acrescentar `caminho Classe.nome` ao texto deu híbrido hit@1 59% → 59%, hit@3 77% → 73%, MRR 0,659 → 0,663. Sem ganho: o texto fica como está.
+- **Vetores de antes (sem chave):** ganham a chave uma vez, a partir do texto no FTS (`_backfill_vec_keys`), mas só em branches com a última execução completa (`index_state` e sem `vec_pending`), nunca em arquivos `lite:` (o refresh trocou o texto e não o vetor) nem em nós sem conteúdo (não dá para saber de qual texto o vetor veio). Antes de reextrair um arquivo, os vetores sem chave dele são apagados (`drop_unkeyed_code_vectors`): só são confiáveis enquanto o texto é o gravado.
+- **Bug corrigido:** `replace_file_nodes` não apagava os vetores dos símbolos removidos (neste repositório: 1397 vetores esparsos para 1314 nós). Agora ele continua sem apagar, para um símbolo movido ainda ser doador, e `prune_orphan_code_vectors` limpa no fim da indexação vetores e chaves sem nó.
+- **`--full` continua recalculando tudo:** é a saída explícita para quem desconfia do índice.
+- **Verificação:** `tests/test_branch_vector_reuse.py` (editar 1 função codifica só ela; função movida não é recodificada e o vetor antigo some; vetores sem chave são adotados e os do arquivo alterado, recodificados). Os 3 testes novos falham no código anterior. Medido numa cópia deste repositório: depois de editar 1 função de `code_store.py`, o reindex codificou 1 símbolo e reaproveitou 26 (a versão anterior codificou os 27), em 26 s contra 36 s; quase todo o resto é o carregamento do modelo.
+
+### ADR-053 — Indexação em Duas Fases: Grafo Primeiro, Vetores Depois
+- **Origem:** a ordem era nós, vetores, ligações, métricas e `index_state`. Num repositório grande, o grafo ficava sem ligações durante os minutos de embeddings, e uma interrupção ali jogava fora o trabalho do grafo.
+- **Decisão:** fase 1 = nós, ligações, `link_queries`, métricas, `index_state`. Fase 2 = vetores de código e de memórias. Antes do `index_state`, se há nós novos e vetores ligados, grava-se `vec_pending:{branch}` na tabela `meta`. Ela só é apagada quando a fase 2 termina. Se a fase 2 morre, a próxima execução, que não vê arquivo mudado, põe todos os nós da branch como candidatos, e as chaves do ADR-052 pulam os já feitos.
+- **Mudança de propósito:** `tests/test_interrupted_index.py` exigia 0 ligações após interrupção nos vetores. Agora exige o grafo completo e os vetores terminados na próxima execução. A garantia antiga (morrer antes das ligações faz a próxima execução refazer tudo) continua testada, com a falha simulada em `resolve_raw_edges`.
+- **Concorrência com o refresh:** o refresh ao vivo só respeita a trava do hook do Git e, com o `index_state` gravado mais cedo, pode rodar durante a fase 2. As escritas da fase 2 são transações curtas por lote (`busy_timeout` de 5 s). Um símbolo trocado pelo refresh nesse meio-tempo fica com o vetor e a chave do texto antigo, e a próxima indexação vê a chave diferente e recalcula.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +31,33 @@ from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
 # Nodes encoded (and written) per embedder call; bounds peak RAM on large repositories.
 EMBED_CHUNK = 512
+
+
+def code_embedding_text(name: str, signature: str | None, content: str | None) -> str:
+    """The exact text a code node is encoded from."""
+    return f"{name} {signature or ''}\n{(content or '')[:1500]}"
+
+
+def vector_key(text: str, cfg: CognoiaConfig) -> str:
+    """Same text, model and dimension give the same vectors (ADR-052)."""
+    raw = f"{cfg.embedding_model}\0{cfg.embedding_dim}\0{text}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _backfill_vec_keys(db: CognoiaDB, cfg: CognoiaConfig) -> None:
+    """Give a key to vectors stored before ADR-052, once, from the text they were made of.
+    Only branches whose last run finished: an interrupted run may have new text over old
+    vectors (`replace_file_nodes` keeps them), and that pair must never be trusted."""
+    for b in db.list_indexed_branches():
+        if db.get_index_state(b) is None or db.get_meta(f"vec_pending:{b}") is not None:
+            continue
+        for node_id, name, signature, fts_text in db.code_vectors_without_key(b):
+            if fts_text == (signature or name):
+                # FTS falls back to the signature/name for a node with no content, and the old
+                # vector was made without it: unsure which text it came from, so re-encode
+                continue
+            db.set_vec_key(node_id, vector_key(code_embedding_text(name, signature, fts_text), cfg))
+    db.commit_structure()
 
 
 @dataclass
@@ -131,6 +159,8 @@ def index_repository(
 
         existing_files = db.get_files_map(branch)
         index_state = db.get_index_state(branch)
+        if (enable_vec if enable_vec is not None else active_cfg.vec_enabled) and not full:
+            _backfill_vec_keys(db, active_cfg)
 
         to_process: list[DiscoveredFile] = []
         to_delete: set[str] = set()
@@ -220,8 +250,10 @@ def index_repository(
                 needs_review_ids.extend(report.needs_review_memory_ids)
 
             if prev_file is not None:
-                gone = _node_ids(db, prev_file) - {n.id for n in extraction.nodes}
+                old_ids = _node_ids(db, prev_file)
+                gone = old_ids - {n.id for n in extraction.nodes}
                 relink |= _files_pointing_at(db, gone)
+                db.drop_unkeyed_code_vectors(old_ids)
 
             file_id = db.upsert_file(
                 branch=branch,
@@ -261,50 +293,82 @@ def index_repository(
                 all_raw_edges.extend(e for e in extraction.raw_edges if e.src_id in added_ids)
 
         if to_process or to_delete:
-            # Nodes are committed before embeddings and edges; if this run dies after this
-            # point, the missing index_state makes the next run redo everything.
+            # Nodes are committed before edges; if this run dies before the graph is complete,
+            # the missing index_state makes the next run redo everything.
             db.clear_index_state(branch)
         db.commit_structure()
 
-        # Generate local dense + sparse embeddings for indexed code nodes if embedder is active
+        # ---- Phase 1: the graph (ADR-053). Edges, data links and metrics come before the
+        # vectors, so the graph and the lexical search are complete and usable in seconds,
+        # even on a large repository whose embeddings take minutes on the CPU.
+        if all_direct_edges:
+            db.upsert_edges(all_direct_edges)
+        if all_raw_edges:
+            resolved = resolve_raw_edges(db, branch, all_raw_edges)
+            db.upsert_edges(resolved)
+
+        # Code that reads or writes a table points at it (QUERIES), from the stored data refs
+        link_queries(db, branch)
+
+        db.commit_structure()
+        compute_and_store_metrics(db, branch)
+        vec_on = enable_vec if enable_vec is not None else active_cfg.vec_enabled
+        pending_key = f"vec_pending:{branch}"
+        vectors_were_pending = db.get_meta(pending_key) is not None
+        if vec_on and indexed_nodes:
+            # set before index_state: if phase 2 dies, the next run (which then sees no changed
+            # file) still knows some nodes have no vectors yet
+            db.set_meta(pending_key, git_ctx.head_sha)
+        db.set_index_state(branch, git_ctx.head_sha)
+        db.set_meta("index_format", INDEX_FORMAT_VERSION)
+        db.set_meta(f"data_refs:{branch}", DATA_REFS_VERSION)
+        db.commit_structure()
+
+        # ---- Phase 2: vectors. Only text that was never encoded is encoded (ADR-052): a symbol
+        # whose text did not change keeps its vectors; one that moved, or exists the same in
+        # another branch, gets a copy. Editing one function no longer re-encodes its whole file.
         active_embedder = (
             embedder
             if embedder is not None
-            else (get_embedder(active_cfg) if (enable_vec if enable_vec is not None else active_cfg.vec_enabled) else None)
+            else (get_embedder(active_cfg) if vec_on else None)
         )
         reused_vectors = 0
-        if active_embedder is not None and indexed_nodes:
-            # A new branch is mostly identical to the one it came from: reuse the embeddings
-            # of nodes whose file has the same content in another indexed branch, and only
-            # encode what actually differs (first checkout of a branch: minutes -> seconds).
-            to_encode = []
-            current_files = db.get_files_map(branch)
-            donors = {b: db.get_files_map(b) for b in db.list_indexed_branches() if b != branch}
-            for node in indexed_nodes:
-                rest = node.id.split(":", 1)[1]
-                path = rest.split("::", 1)[0]
-                here = current_files.get(path)
-                copied = here is not None and any(
-                    files.get(path) is not None
-                    and files[path]["file_hash"] == here["file_hash"]
-                    and db.copy_code_vectors(f"{other}:{rest}", node.id, active_cfg.embedding_dim)
-                    for other, files in donors.items()
-                )
-                if copied:
+        candidates = [
+            (n.id, n.name, n.signature, n.content_for_fts or (n.signature or n.name)) for n in indexed_nodes
+        ]
+        if vectors_were_pending and vec_on:
+            # an earlier run stopped in this phase: every node of the branch is a candidate
+            # (those already done are skipped by their key)
+            seen = {c[0] for c in candidates}
+            candidates += [c for c in db.code_texts_for_branch(branch) if c[0] not in seen]
+        if active_embedder is not None and candidates:
+            dim = active_cfg.embedding_dim
+            to_encode: list[tuple[str, str, str]] = []
+            stored = db.get_vec_keys([c[0] for c in candidates])
+            for node_id, name, signature, content in candidates:
+                text = code_embedding_text(name, signature, content)
+                key = vector_key(text, active_cfg)
+                if stored.get(node_id) == key and db.has_code_vectors(node_id, dim):
+                    reused_vectors += 1
+                elif any(db.copy_code_vectors(d, node_id, dim) for d in db.vec_key_donors(key, node_id)):
+                    db.set_vec_key(node_id, key)
                     reused_vectors += 1
                 else:
-                    to_encode.append(node)
+                    to_encode.append((node_id, text, key))
             # Encode and store in chunks so memory stays flat however large the repository is.
             for start in range(0, len(to_encode), EMBED_CHUNK):
                 chunk = to_encode[start : start + EMBED_CHUNK]
-                texts = [f"{n.name} {n.signature or ''}\n{n.content_for_fts[:1500]}" for n in chunk]
-                encoded = active_embedder.encode_code(texts)
-                for node, dense_vec, sparse_vec in zip(chunk, encoded.dense, encoded.sparse, strict=True):
+                encoded = active_embedder.encode_code([text for _, text, _ in chunk])
+                for (node_id, _, key), dense_vec, sparse_vec in zip(chunk, encoded.dense, encoded.sparse, strict=True):
                     if sparse_vec:
-                        db.upsert_sparse_vector(node.id, "code", sparse_vec)
+                        db.upsert_sparse_vector(node_id, "code", sparse_vec)
                     if db.vec_loaded and dense_vec:
-                        db.upsert_code_dense(node.id, dense_vec)
+                        db.upsert_code_dense(node_id, dense_vec)
+                    if sparse_vec and (dense_vec or not db.vec_loaded):
+                        db.set_vec_key(node_id, key)
                 db.commit_structure()
+        if to_process or to_delete:
+            db.prune_orphan_code_vectors()
 
         # Backfill dense embeddings for existing memories when transitioning from --no-vec or dim change
         memories_backfilled = 0
@@ -317,21 +381,9 @@ def index_repository(
                     for mem_rec, mem_vec in zip(chunk_mems, mem_vecs, strict=True):
                         db.upsert_memory_dense(mem_rec.id, mem_vec)
                 memories_backfilled = len(missing_mems)
-
-        if all_direct_edges:
-            db.upsert_edges(all_direct_edges)
-        if all_raw_edges:
-            resolved = resolve_raw_edges(db, branch, all_raw_edges)
-            db.upsert_edges(resolved)
-
-        # Code that reads or writes a table points at it (QUERIES), from the stored data refs
-        link_queries(db, branch)
-
+        if active_embedder is not None:
+            db.delete_meta(pending_key)
         db.commit_structure()
-        compute_and_store_metrics(db, branch)
-        db.set_index_state(branch, git_ctx.head_sha)
-        db.set_meta("index_format", INDEX_FORMAT_VERSION)
-        db.set_meta(f"data_refs:{branch}", DATA_REFS_VERSION)
 
         totals = db.stats(branch=branch)
         return IndexSummary(

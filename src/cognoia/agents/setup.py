@@ -156,6 +156,7 @@ _CG_COMMAND = f"""---
 description: Answer using the Cognoia code graph (cheaper than grep/sed exploration)
 argument-hint: <question about the code>
 model: sonnet
+effort: low
 ---
 <!-- {CG_COMMAND_MARK} -->
 Answer this question about the code using the Cognoia graph: $ARGUMENTS

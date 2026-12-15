@@ -1,0 +1,20 @@
+{
+  "model": "sonnet",
+  "reps": 2,
+  "arms": [
+    "cg-low",
+    "cg-default=/tmp/claude-1000/-mnt-dados-Projetos-cognoia/01f8b3c2-c18c-4267-916b-8cdd2e4c8c42/scratchpad/bin-old"
+  ],
+  "bare": false,
+  "init_args": null,
+  "cg": true,
+  "tasks": [
+    "rumen-locate-repair",
+    "rumen-flow-pause",
+    "rumen-callers",
+    "previdia-locate-struck",
+    "previdia-flow-limits",
+    "previdia-flow-abstain"
+  ],
+  "started": "20261214-222033"
+}

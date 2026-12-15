@@ -16,6 +16,10 @@ class CodeGraphStore(StoreBase):
         row = self.struct_conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
+    def delete_meta(self, key: str) -> None:
+        self.struct_conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        self.struct_conn.commit()
+
     def set_meta(self, key: str, value: str) -> None:
         self.struct_conn.execute(
             "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -70,6 +70,110 @@ class VectorStore(StoreBase):
             (entity_id, self._serialize_f32(embedding)),
         )
 
+    def has_code_vectors(self, entity_id: str, dim: int) -> bool:
+        """True if the node has its sparse vector and, with sqlite-vec loaded, a dense one of `dim`."""
+        if self.struct_conn.execute(
+            "SELECT 1 FROM vec_sparse WHERE entity_type = 'code' AND entity_id = ?", (entity_id,)
+        ).fetchone() is None:
+            return False
+        if not self.vec_loaded:
+            return True
+        dense = self.struct_conn.execute(
+            "SELECT embedding FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (entity_id,)
+        ).fetchone()
+        return dense is not None and len(dense[0]) == dim * 4
+
+    def get_vec_keys(self, entity_ids: list[str]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for i in range(0, len(entity_ids), 500):
+            chunk = entity_ids[i : i + 500]
+            rows = self.struct_conn.execute(
+                f"SELECT entity_id, text_key FROM vec_keys WHERE entity_id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            ).fetchall()
+            out.update({r[0]: r[1] for r in rows})
+        return out
+
+    def set_vec_key(self, entity_id: str, text_key: str) -> None:
+        self.struct_conn.execute(
+            "INSERT INTO vec_keys(entity_id, text_key) VALUES (?, ?) "
+            "ON CONFLICT(entity_id) DO UPDATE SET text_key = excluded.text_key",
+            (entity_id, text_key),
+        )
+
+    def vec_key_donors(self, text_key: str, exclude: str) -> list[str]:
+        """Other nodes whose vectors were made from exactly the same text."""
+        rows = self.struct_conn.execute(
+            "SELECT entity_id FROM vec_keys WHERE text_key = ? AND entity_id != ? LIMIT 5",
+            (text_key, exclude),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def code_vectors_without_key(self, branch: str) -> list[tuple[str, str, str | None, str]]:
+        """(id, name, signature, stored FTS text) of the branch's nodes that have vectors but
+        no key yet (indexed before ADR-052). Files of a live refresh (`lite:` hash) are left
+        out: their text was replaced without re-encoding, so it no longer matches the vector."""
+        rows = self.struct_conn.execute(
+            """
+            SELECT n.id, n.name, n.signature, s.content
+            FROM code_nodes n
+            JOIN files f ON f.id = n.file_id
+            JOIN vec_sparse v ON v.entity_type = 'code' AND v.entity_id = n.id
+            JOIN search_fts s ON s.entity_type = 'code' AND s.entity_id = n.id
+            LEFT JOIN vec_keys k ON k.entity_id = n.id
+            WHERE n.branch = ? AND k.entity_id IS NULL AND f.file_hash NOT LIKE 'lite:%'
+            """,
+            (branch,),
+        ).fetchall()
+        return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+    def drop_unkeyed_code_vectors(self, entity_ids: list[str] | set[str]) -> None:
+        """Before a file's nodes are replaced: vectors with no key can only be trusted while
+        their text is the one stored, so they go when the file is extracted again."""
+        ids = sorted(entity_ids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i : i + 500]
+            marks = ",".join("?" * len(chunk))
+            unkeyed = f"entity_id IN ({marks}) AND entity_id NOT IN (SELECT entity_id FROM vec_keys)"
+            self.struct_conn.execute(f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND {unkeyed}", chunk)
+            if self.vec_loaded:
+                gone = [r[0] for r in self.struct_conn.execute(
+                    f"SELECT entity_id FROM vec_dense WHERE entity_type = 'code' AND {unkeyed}", chunk).fetchall()]
+                if gone:
+                    self.struct_conn.execute(
+                        f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({','.join('?' * len(gone))})",
+                        gone,
+                    )
+
+    def code_texts_for_branch(self, branch: str) -> list[tuple[str, str, str | None, str]]:
+        """(id, name, signature, stored FTS text) of every code node of the branch."""
+        rows = self.struct_conn.execute(
+            """
+            SELECT n.id, n.name, n.signature, s.content FROM code_nodes n
+            JOIN search_fts s ON s.entity_type = 'code' AND s.entity_id = n.id
+            WHERE n.branch = ?
+            """,
+            (branch,),
+        ).fetchall()
+        return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+    def prune_orphan_code_vectors(self) -> int:
+        """Drop vectors and keys of code nodes that no longer exist (a renamed or removed
+        symbol: `replace_file_nodes` keeps them so a moved symbol can still reuse them)."""
+        orphan = "entity_id NOT IN (SELECT id FROM code_nodes)"
+        n = self.struct_conn.execute(f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND {orphan}").rowcount
+        if self.vec_loaded:
+            ids = [r[0] for r in self.struct_conn.execute(
+                f"SELECT entity_id FROM vec_dense WHERE entity_type = 'code' AND {orphan}").fetchall()]
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                self.struct_conn.execute(
+                    f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                )
+        self.struct_conn.execute(f"DELETE FROM vec_keys WHERE {orphan}")
+        return n
+
     def copy_code_vectors(self, src_id: str, dst_id: str, dim: int) -> bool:
         """Reuse another branch's embeddings for an identical node. True if fully copied.
 

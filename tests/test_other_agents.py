@@ -64,3 +64,12 @@ def test_guard_understands_gemini_and_qwen_tool_names(tmp_path: Path) -> None:
     assert res["decision"] == "advise"
     res = handle_pre_tool_use(tmp_path, "run_shell_command", {"command": "grep -rn parse src/"})
     assert res["decision"] == "advise"
+
+
+def test_claudecode_cg_command_runs_on_sonnet_at_low_effort(tmp_path: Path) -> None:
+    # ADR-051: `/cg` is a graph lookup, so it asks for low effort for its turn
+    setup_agent(tmp_path, "claudecode")
+    text = (tmp_path / ".claude" / "commands" / "cg.md").read_text(encoding="utf-8")
+    front = text.split("---")[1]
+    assert "model: sonnet" in front
+    assert "effort: low" in front

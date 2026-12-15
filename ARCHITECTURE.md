@@ -50,6 +50,8 @@ A especificação inicial completa (`primeiro.md`) foi removida por estar supera
 - **ColBERT late interaction** (opt-in `--rerank`): re-ranking de alta precisão sob demanda em empates `WEAK`, nunca na indexação.
 - **Multi-lingual nativo e contexto de 8192 tokens:** cobre PT-BR, inglês e código misto sem truncar funções longas.
 - **CPU e GPU automáticos:** `CUDA` → `MPS` → `CPU`.
+- **Só o texto novo é codificado:** cada vetor de código leva a chave do texto exato enviado ao modelo (com modelo e dimensão). Símbolo sem mudança mantém o vetor; símbolo movido ou igual em outra branch recebe uma cópia (ADR-052).
+- **Grafo primeiro, vetores depois:** a indexação grava nós, ligações e métricas antes dos embeddings; se a fase dos vetores é interrompida, o grafo já está completo e a próxima execução calcula só os vetores pendentes (ADR-053).
 
 ### 3.2 Hierarquia de Backends
 
@@ -64,7 +66,7 @@ Opt-in:    ColBERT como re-ranker pontual via flag --rerank
 ## 4. Arquitetura de Storage — Dois SQLites com `ATTACH`
 
 ### 4.1 `.cognoia/structure.db` — Cache Reconstruível
-Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`, `data_refs` (tabelas, índices, modelos e bibliotecas citados em cada arquivo, ADR-050).
+Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`, `vec_keys` (chave do texto de cada vetor de código, ADR-052), `data_refs` (tabelas, índices, modelos e bibliotecas citados em cada arquivo, ADR-050).
 
 ### 4.2 `.cognoia/memory.db` — Conhecimento Acumulado
 Opcional no `.gitignore` (commit direto para projetos pequenos ou export incremental via `.cognoia/memories.jsonl`). Contém: `memories`, `memory_links`, `vec_memory_dense` (opcional).

@@ -63,6 +63,15 @@ CREATE TABLE IF NOT EXISTS vec_sparse (
     PRIMARY KEY (entity_id, entity_type)
 );
 
+-- Chave dos vetores de código (ADR-052): hash do texto exato enviado ao modelo + modelo +
+-- dimensão. Mesmo texto = mesmo vetor: o símbolo que não mudou (ou foi movido, ou existe
+-- igual em outra branch) reaproveita o vetor em vez de ser recodificado.
+CREATE TABLE IF NOT EXISTS vec_keys (
+    entity_id  TEXT PRIMARY KEY,
+    text_key   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vec_keys_key ON vec_keys(text_key);
+
 -- Telemetria local de consumo e economia estimada de tokens (zero impacto no Git)
 CREATE TABLE IF NOT EXISTS telemetry_events (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,

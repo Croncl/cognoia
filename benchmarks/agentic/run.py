@@ -7,6 +7,9 @@ Main metric: tokens per correct answer. Also cost, turns, tool calls, time.
         --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
     python benchmarks/agentic/run.py run tasks.toml --resume runs/<stamp> [--only rumen-] [--max-sessions 4]
     python benchmarks/agentic/run.py summary runs/<stamp>
+    # /cg with and without `effort: low`: two arms, the old command from a venv of an older commit
+    python benchmarks/agentic/run.py run tasks.toml --cg --arm cg-low --arm cg-default=/path/venv/bin \\
+        --only rumen-locate-repair --reps 3 --model sonnet
 
 Work in parts: each finished session is saved at once; --resume skips what is done and
 can add tasks (--only) or reps. If a session does not really run (usage limit of the
@@ -241,6 +244,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         out_dir = a.resume.resolve()
         meta = json.loads((out_dir / "meta.json").read_text())
         a.arm, a.model, a.bare, a.init_arg = meta["arms"], meta["model"], meta["bare"], meta["init_args"]
+        a.cg = meta.get("cg", False)
         meta["tasks"] = list(dict.fromkeys(meta["tasks"] + [t["id"] for t in tasks]))
         meta["reps"] = max(meta["reps"], a.reps)
     else:
@@ -250,7 +254,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         out_dir = HERE / "runs" / stamp
         out_dir.mkdir(parents=True)
         meta = {"model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare,
-                "init_args": a.init_arg, "tasks": [t["id"] for t in tasks], "started": stamp}
+                "init_args": a.init_arg, "cg": a.cg, "tasks": [t["id"] for t in tasks], "started": stamp}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     scratch = Path(a.workdir or (Path(tempfile.gettempdir()) / "cognoia-bench")) / meta["started"]
     leak = _inherited_instructions(scratch)
@@ -278,7 +282,8 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         try:
             if t.get("setup_prompt"):   # e.g. session 1 saves a decision, session 2 asks why
                 rec["setup"] = _checked(claude_session(t["setup_prompt"], wd, arm, bin_dir, a))
-            rec.update(_checked(claude_session(t["prompt"], wd, arm, bin_dir, a)))
+            prompt = f"/cg {t['prompt']}" if a.cg and arm != "baseline" else t["prompt"]
+            rec.update(_checked(claude_session(prompt, wd, arm, bin_dir, a)))
         except Stop as e:
             print(f"\nSTOPPED before {t['id']} {arm} rep{rep}: {e}\n"
                   f"Nothing was recorded for it. Continue later with: --resume {out_dir}", flush=True)
@@ -368,6 +373,9 @@ def main() -> int:
     r.add_argument("--workdir", help="scratch dir (default <tmp>/cognoia-bench; must not sit under a project)")
     r.add_argument("--keep", action="store_true", help="keep each run's workspace")
     r.add_argument("--bare", action="store_true")
+    r.add_argument("--cg", action="store_true",
+                   help="Cognoia arms get the question as `/cg <question>` (the command `cognoia setup` writes; "
+                        "for locate/flow questions, not build/modify)")
     r.add_argument("--init-arg", action="append", help="extra `cognoia init` arg, e.g. --init-arg=--no-vec")
     s = sub.add_parser("summary")
     s.add_argument("run_dir", type=Path)
