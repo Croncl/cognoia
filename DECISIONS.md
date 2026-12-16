@@ -582,7 +582,7 @@
 - **Rejeitado:** usar a primeira frase da docstring como pergunta. O FTS indexa o corpo com a docstring, então o texto ganharia de graça.
 - **Filtro de vazamento:** descarta a pergunta que cita o nome do símbolo, o nome do arquivo ou uma palavra `snake_case`/`camelCase` do trecho; nas memórias, o título ou palavras de código do corpo. No primeiro teste, uma pergunta de memória citou `build_tour`, o que levou a estender o filtro às memórias. As chamadas ao modelo têm limite de 3× o pedido.
 - **Medido (127 perguntas, `qwen3.5:4b`, cerca de 2,7 s cada):** hit@6 de memórias 25/27; de código, 22/100 no híbrido e 8/100 só com texto. Nas perguntas de código, trechos de documentação ocupam em média 3,5 dos 6 primeiros lugares; sem eles, 44/100. O conjunto manual continua em 77% no híbrido, mas foi escrito por quem conhece o código.
-- **Próximo passo (não feito):** limitar quantos trechos de documentação entram no top-k de uma busca de código, medido com este conjunto.
+- **Próximo passo:** limitar quantos trechos de documentação entram no top-k de uma busca de código, medido com este conjunto (feito no ADR-066).
 - **Verificação:** `tests/test_eval_gen.py` (alvos sem testes e sem funções curtas, ordem igual com a mesma seed, filtro de vazamento, limite de chamadas, `--append` sem repetir alvos, arquivo lido por `load_cases`), com o LLM falso.
 
 ### ADR-065 — Arquitetura no Lugar do Mapa: Entrar em Pastas, Chamadas por Seta, Impacto Pintado
@@ -595,6 +595,24 @@
 - **Export estático:** sem servidor, o diagrama aparece, mas entrar em pastas, listar chamadas e pintar impacto ficam escondidos.
 - **Medido no `fs/` do Linux (47 mil símbolos):** raiz 0,9 s (75 pastas, 272 ligações); `ext4` 0,3 s (71 arquivos, 823 ligações para fora); `btrfs` 0,4 s (113 arquivos); as 141 chamadas de uma seta em `nfs` 0,01 s.
 - **Verificação:** `tests/test_viewer_scope.py` (escopo, ligações para fora, arquivos soltos e subpastas, chamadas por seta com direção, tabelas temporárias esvaziadas), `per_file` em `tests/test_impact.py`, e o viewer conferido num navegador headless (entrar, subir, seta, pintar, sem erros de JS).
+
+### ADR-066 — Documentação Só Preenche o que Sobra numa Busca de Código
+- **Origem:** com o conjunto gerado (ADR-064), trechos de documentação ocupavam em média 3,5 dos 6 primeiros lugares nas perguntas de código, mesmo com o peso de 0,7 para resultados amplos (seções de documentação, arquivos inteiros e testes). O peso só muda a ordem dentro da fusão RRF, e um trecho que aparece no topo do FTS e dos vetores ainda vence um símbolo que aparece no meio.
+- **Decisão:** `BROAD_HIT_CAP` em `memory_engine/retriever.py`, por escopo: em `code`, nenhum resultado amplo fica à frente dos símbolos (só preenchem lugares que sobram); em `all`, no máximo um; em `memory` não se aplica. O peso de 0,7 continua. A montagem dos resultados também passou a completar o `limit` quando um candidato não existe mais (antes devolvia menos).
+- **Por que `all` mantém um:** com limite zero em `all`, o conjunto manual perdeu "quais arquivos o cognoia cria no repositório" e "como tirar o cognoia de um projeto", cujas respostas são seções do README.
+- **Medido (híbrido, top 6, este repositório):**
+
+| Configuração | código gerado (100) hit@1 / hit@6 / MRR | manual (22) hit@1 / hit@6 / MRR |
+|---|---|---|
+| antes (peso 0,7, sem limite) | 0,10 / 0,19 / 0,13 | 0,59 / 0,77 / 0,64 |
+| peso 0,35, sem limite | 0,26 / 0,69 / 0,41 | 0,55 / 0,86 / 0,65 |
+| limite 1 nos dois escopos | 0,10 / 0,69 / 0,30 | 0,59 / 0,86 / 0,70 |
+| limite 0 nos dois escopos | 0,29 / 0,72 / 0,44 | 0,59 / 0,82 / 0,67 |
+| **escolhido: 0 em `code`, 1 em `all`** | **0,29 / 0,72 / 0,44** | **0,73 / 0,91 / 0,79** |
+
+  Memórias geradas (27): 0,78 / 0,93 / 0,84 em todas as configurações. Limite 2 em `all` deu o mesmo resultado que 1; ficou 1 para não ocupar o recall do prompt (3 lugares).
+- **Limite:** o conjunto gerado nunca espera documentação como resposta, então favorece este ajuste; por isso a escolha foi conferida com o conjunto manual, que espera.
+- **Verificação:** `test_doc_sections_only_fill_slots_left_by_symbols` (peso 1,0 para isolar o limite; falha sem ele), mais os testes de ordenação existentes.
 
 ---
 

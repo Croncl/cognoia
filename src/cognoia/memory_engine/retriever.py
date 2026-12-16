@@ -39,6 +39,11 @@ class RetrievalResult:
 
 BROAD_NODE_KINDS = ("doc_section", "file")
 BROAD_NODE_WEIGHT = 0.7
+# Most broad hits (doc sections, whole files, tests) placed ahead of the symbols, per scope; the
+# rest move behind them and only fill slots nothing else can. The 0.7 weight alone still let docs
+# take ~3.5 of 6 slots on code questions. Scope "all" keeps one, since a README section can be the
+# answer ("how do I remove it"). Measured in ADR-066. None = no cap.
+BROAD_HIT_CAP: dict[str, int | None] = {"code": 0, "all": 1, "memory": None}
 
 
 _TEST_PATH = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.\w+$|conftest\.py$)")
@@ -261,8 +266,21 @@ class HybridRetriever:
             return score * (BROAD_NODE_WEIGHT if etype == "code" and eid in broad else 1.0)
 
         ranked = sorted(rrf_scores.items(), key=_order, reverse=True)
+        cap = BROAD_HIT_CAP.get(scope)
+        if cap is not None:
+            kept, deferred, n_broad = [], [], 0
+            for kv in ranked:
+                is_broad = kv[0][0] == "code" and kv[0][1] in broad
+                if is_broad and n_broad >= cap:
+                    deferred.append(kv)
+                    continue
+                n_broad += is_broad
+                kept.append(kv)
+            ranked = kept + deferred
         hits: list[SearchHit] = []
-        for (etype, eid), score in ranked[:limit]:
+        for (etype, eid), score in ranked:
+            if len(hits) >= limit:
+                break
             hit = self._build_hit(etype, eid, score, "+".join(reasons[(etype, eid)]))
             if hit is not None:
                 hits.append(hit)

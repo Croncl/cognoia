@@ -5,9 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pygit2
+import pytest
 from typer.testing import CliRunner
 
 from cognoia.cli import app
+from cognoia.memory_engine import retriever
 from cognoia.memory_engine.retriever import HybridRetriever
 from cognoia.storage.db import CognoiaDB
 
@@ -36,6 +38,39 @@ def test_symbol_outranks_doc_section_with_the_same_words(tmp_path: Path) -> None
     ids = [h.entity_id for h in res.hits]
     assert ids[0] == "main:billing.py::invoice_rounding", ids
     assert any("README.md" in i for i in ids)  # docs still returned, just after the symbol
+
+
+def test_doc_sections_only_fill_slots_left_by_symbols(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # weight 1.0: on a repo this small the 0.7 weight alone already reorders; test the cap by itself
+    monkeypatch.setattr(retriever, "BROAD_NODE_WEIGHT", 1.0)
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    sections = "".join(
+        f"## Invoice rounding {n}\n\nInvoice rounding of charged invoices, rounding invoices again.\n\n"
+        for n in ("one", "two", "three")
+    )
+    (tmp_path / "README.md").write_text("# Guide\n\n" + sections, encoding="utf-8")
+    (tmp_path / "billing.py").write_text(
+        "def round_total(amount):\n    # rounding\n    return round(amount, 2)\n\n\n"
+        "def charge(total):\n    # charged\n    return total\n",
+        encoding="utf-8",
+    )
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    sig = pygit2.Signature("T", "t@example.com")
+    repo.create_commit("HEAD", sig, sig, "init", idx.write_tree(), [])
+    assert runner.invoke(app, ["init", "--no-vec", "--path", str(tmp_path)]).exit_code == 0
+
+    def broad_before_last_symbol(scope: str) -> tuple[int, int]:
+        with CognoiaDB(tmp_path, enable_vec=False) as db:
+            hits = HybridRetriever(db).search("invoice rounding charged invoices", branch="main", scope=scope).hits
+        is_doc = ["README.md" in h.entity_id for h in hits]
+        last_symbol = max(i for i, d in enumerate(is_doc) if not d)
+        return sum(is_doc[:last_symbol]), sum(is_doc)
+
+    assert broad_before_last_symbol("code") == (0, broad_before_last_symbol("code")[1])
+    assert broad_before_last_symbol("code")[1] >= 2  # docs still fill the empty slots
+    assert broad_before_last_symbol("all")[0] <= 1
 
 
 def test_extract_identifiers_skips_plain_words() -> None:
