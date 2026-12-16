@@ -249,10 +249,7 @@ class CodeGraphStore(StoreBase):
         """Insert edges whose endpoints both exist in `code_nodes`."""
         if not edges:
             return 0
-        existing = {
-            r["id"]
-            for r in self.struct_conn.execute("SELECT id FROM code_nodes").fetchall()
-        }
+        existing = {r[0] for r in self.struct_conn.execute("SELECT id FROM code_nodes")}
         inserted = 0
         for edge in edges:
             if edge.src_id in existing and edge.dst_id in existing:

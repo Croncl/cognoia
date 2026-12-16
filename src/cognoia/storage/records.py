@@ -35,7 +35,7 @@ class CodeNodeInput:
     content_for_fts: str = ""
 
 
-@dataclass
+@dataclass(slots=True)  # millions of edges on a large repository: no per-instance dict (ADR-071)
 class CodeEdgeInput:
     src_id: str
     dst_id: str

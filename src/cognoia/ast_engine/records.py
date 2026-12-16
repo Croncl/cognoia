@@ -6,13 +6,14 @@ resolver can use these records without importing the tree-sitter extractor.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from sys import intern
 
 from cognoia.ast_engine.data_refs import DataRef
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput
 
 
-@dataclass
+@dataclass(slots=True)
 class RawEdgeRef:
     src_id: str
     target_name: str
@@ -33,6 +34,22 @@ class RawEdgeRef:
     # CALLS only: `Foo::new()` (Rust): the type before `::`, so the call reaches `Foo.new` and not
     # every `new` in reach; `Vec::new()` reaches nothing in the repo (ADR-057).
     type_qualifier: str = ""
+
+    def __post_init__(self) -> None:
+        # Held until resolution, ~10M of them on the Linux kernel: the same callee, file and
+        # receiver names repeat across files, so each text is kept once (ADR-071).
+        self.target_name = intern(self.target_name)
+        self.src_file = intern(self.src_file)
+        self.receiver = intern(self.receiver)
+        self.type_qualifier = intern(self.type_qualifier)
+
+    def __reduce__(self) -> tuple[type, tuple]:
+        # Rebuilt through __init__ when a worker's result is unpickled, so the interning above
+        # also happens in the parent process; positional values, no field names per object.
+        return (RawEdgeRef, tuple(getattr(self, name) for name in _RAW_EDGE_FIELDS))
+
+
+_RAW_EDGE_FIELDS = tuple(f.name for f in fields(RawEdgeRef))
 
 
 @dataclass

@@ -686,10 +686,23 @@
   - só com o índice: 16 min 26 s, pico de 11,3 GB;
   - com o índice e a memória: 11 min 3 s, pico de 6,6 GB (gravar os arquivos ~5 min, resolver as arestas ~2 min, métricas ~2 min);
   - retomada depois de parar a execução antiga no meio: 7 min 36 s, com 52.499 arquivos pulados.
-- **Pendente:** o pico restante (6,6 GB) é a resolução de arestas, que guarda todas as arestas cruas do repositório até o fim. Dá para resolver em blocos, mas a resolução depende de todos os nós e imports já gravados.
+- **Pendente na época:** o pico restante (6,6 GB) era a resolução de arestas, que guarda todas as arestas cruas do repositório até o fim; reduzido na ADR-071.
 - **Verificação:**
   - `tests/test_fts_ids.py::test_deleting_a_files_nodes_uses_an_index`: o plano do DELETE por `file_id` usa o índice e não varre.
   - `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting`: depois de uma queda, os arquivos gravados são pulados e o grafo fica igual ao completo.
+
+### ADR-071 — Arestas Cruas Compactas
+- **Origem:** depois da ADR-070, o pico de memória no kernel (6,6 GB) vinha das arestas cruas (`RawEdgeRef`), guardadas de todos os arquivos até a resolução global do fim. Num subconjunto do kernel, 541 mil arestas cruas ocupavam 163 MB (~300 bytes cada). No kernel inteiro são milhões.
+- **Decisão:**
+  - `RawEdgeRef` e `CodeEdgeInput` viram `dataclass(slots=True)`: sem um `dict` por objeto.
+  - `RawEdgeRef.__post_init__` passa por `sys.intern` o nome chamado, o arquivo, o receptor e o qualificador de tipo. São os mesmos poucos textos repetidos em milhares de arquivos (`kfree`, `printk`, ...).
+  - `RawEdgeRef.__reduce__` reconstrói o objeto pelo construtor quando o resultado de um processo de extração chega ao processo principal. Assim o `intern` vale também ali, e o pickle leva só os valores, sem o nome dos campos.
+  - `upsert_edges` monta o conjunto de ids existentes direto do cursor, sem `fetchall` de 1 milhão de linhas.
+- **Rejeitado por ora:** resolver as arestas em blocos ou guardá-las numa tabela temporária. A resolução precisa de todos os nós e imports já gravados, e a mudança acima já tirou a maior parte do custo.
+- **Medido:**
+  - subconjunto do kernel: arestas cruas 163 MB → 77 MB, grafo idêntico (nós, arestas, FTS por hash);
+  - kernel inteiro, do zero e sem vetores: 11 min 3 s / pico de 6,6 GB → 9 min 30 s / 5,6 GB, com os mesmos 1.076.220 nós e 3.323.608 arestas.
+- **Verificação:** a suíte inteira (264 testes) passa. O pickle de `RawEdgeRef` devolve um objeto igual, com os nomes internados.
 
 ---
 
