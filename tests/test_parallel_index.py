@@ -67,9 +67,12 @@ def test_broken_pool_falls_back_to_serial(tmp_path: Path, monkeypatch: pytest.Mo
     assert any(t == "CALLS" for _, _, t in edges)
 
 
-def test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A huge ingest must not live in one transaction, and dying halfway must not leave stored
-    hashes that let the next run skip files whose edges were never resolved."""
+def test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A huge ingest must not live in one transaction. After dying halfway, the next run
+    rewrites only the files still missing, and still rebuilds the edges of those already
+    written (they are resolved only at the end)."""
     _repo(tmp_path)
     index_repository(tmp_path, enable_vec=False)
     full_graph = _graph(tmp_path)
@@ -97,6 +100,13 @@ def test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash(tmp_path: Path, m
         after = {p: r["file_hash"] for p, r in db.get_files_map(branch).items()}
     assert sum(after[p] != before[p] for p in before) >= 2  # chunks of 2 were committed
 
+    written = sum(after[p] != before[p] for p in before)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        db.struct_conn.execute("DELETE FROM code_edges")  # as if killed before resolving
+        db.commit_structure()
+
     monkeypatch.setattr(indexer, "extract_many", real)
-    index_repository(tmp_path, enable_vec=False)
+    summary = index_repository(tmp_path, enable_vec=False)
+    assert summary.files_indexed == 12 - written
+    assert summary.files_skipped == written + 1  # app.ts did not change
     assert _graph(tmp_path) == full_graph

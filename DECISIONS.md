@@ -636,7 +636,7 @@
 ### ADR-068 — Ingest de Repositórios Enormes: Commits em Blocos e FTS por Rowid
 - **Origem:** o ingest do kernel do Linux (97 mil arquivos) falhou três vezes. A primeira foi um `RecursionError` em `_walk` (corrigido antes). Depois, 2h31 em série com uma única transação: o WAL chegou a 1,9 GB e uma queda jogou tudo fora. Por fim, ao medir um subconjunto (`fs/` + `drivers/gpu/drm/amd`, 5086 arquivos, 94 mil nós), apareceu o custo escondido: FTS5 não indexa colunas, então `DELETE FROM search_fts WHERE entity_id IN (...)` lê a tabela inteira (104 ms por arquivo com 94 mil linhas, ~2 s no kernel inteiro). Isso roda em todo arquivo reprocessado e em `clear_branch_structure` (`--full` por cima de um índice existente), de modo que retomar após uma queda ou atualizar com `sources update` depois de um `git pull` levava horas.
 - **Decisão:**
-  - `indexer.WRITE_CHUNK = 500`: o grafo é gravado em transações de 500 arquivos. `clear_index_state` é gravado antes do primeiro bloco, então uma queda no meio nunca deixa o índice com cara de completo e a próxima execução reprocessa o que faltou.
+  - `indexer.WRITE_CHUNK = 500`: o grafo é gravado em transações de 500 arquivos. `clear_index_state` é gravado antes do primeiro bloco, então uma queda no meio nunca deixa o índice com cara de completo e a próxima execução completa o índice (a ADR-070 fez essa retomada pular o que já foi gravado).
   - Tabela `search_fts_ids(rid, entity_type, entity_id)` com índice em `(entity_type, entity_id)`. `StoreBase.fts_insert`, `fts_delete` e `fts_update` vão direto ao rowid da linha. Todos os pontos que escreviam em `search_fts` (`code_store`, `memory_store`, `health`) passam por eles.
   - Compatibilidade: versões antigas escrevem no FTS sem o mapa. Como linhas novas sempre ganham rowid acima do último mapeado, `sync_fts_ids` (chamado em `initialize`) mapeia só `rowid > max(rid)`; num índice antigo, mapeia tudo de uma vez (0,17 s para 94 mil linhas). O DELETE filtra também por `entity_type`/`entity_id`, então um rowid reaproveitado por uma versão antiga não apaga a linha de outra entidade. `cognoia doctor --fix` reconstrói o mapa inteiro.
 - **Medido** (subconjunto do kernel, 16 núcleos):
@@ -647,7 +647,7 @@
   - Cache de páginas do SQLite: o padrão de 2 MB não comporta os índices de um repositório grande, e cada INSERT relia páginas do SO. Com `PRAGMA cache_size = -65536` (64 MB por conexão, alocados conforme o uso), o índice completo do subconjunto caiu de 83 s para 72 s, e o tempo de sistema de 32 s para 5 s (medido depois da otimização de `_collect_imports`, por isso a base é 83 s e não 140 s). 256 MB ou `mmap_size` ganharam só mais 1 a 2 s; `synchronous = NORMAL` não mudou nada, porque são poucos commits.
 - **Não é bug do Cognoia, mas fica registrado:** um script que chama `index_repository` sem `if __name__ == "__main__":` faz o forkserver reimportar o script em cada processo; o pool falha (cai para extração em série) e a cópia reimportada reindexa o mesmo banco. O comando `cognoia` não tem esse problema.
 - **Pendente na época:** `vec_dense` (vec0) também apagava por `entity_id` varrendo a tabela; resolvido na ADR-069.
-- **Verificação:** `tests/test_fts_ids.py` (uma linha de FTS por entidade após reindex, superseção e redação; linhas sem mapa são mapeadas ao abrir; rowid reaproveitado não apaga outra entidade) e `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash`.
+- **Verificação:** `tests/test_fts_ids.py` (uma linha de FTS por entidade após reindex, superseção e redação; linhas sem mapa são mapeadas ao abrir; rowid reaproveitado não apaga outra entidade) e `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting` (antes `..._a_crash_trusts_no_hash`, ver ADR-070).
 
 ### ADR-069 — Vetores Densos por Rowid (`vec_dense_ids`)
 - **Origem:** a pendência da ADR-068. O sqlite-vec (vec0) também não indexa as colunas de metadados, e `upsert_code_dense` apagava o vetor antigo com `DELETE FROM vec_dense WHERE entity_id = ?` a cada nó codificado. Medido com sqlite-vec 0.1.9: buscar uma entidade por `entity_id` leva 5 ms com 1670 vetores e 3,3 s com 1 milhão. Codificar uma pasta grande de uma fonte (`cognoia sources vec`, ADR-054) pagaria isso por símbolo, e o custo cresce com cada vetor já gravado.
@@ -663,6 +663,21 @@
   - linhas gravadas sem o mapa são mapeadas ao abrir;
   - um rowid reaproveitado não apaga outra entidade;
   - mudar a dimensão esvazia o mapa.
+
+### ADR-070 — Retomada Real e Índice de `code_nodes` por `file_id`
+- **Origem:** dois problemas no ingest do kernel, achados ao testar a retomada da ADR-068:
+  - **Varredura quadrática.** O único índice de `code_nodes` com `file_id` era `(branch, file_id)`. Tanto o `DELETE FROM code_nodes WHERE file_id = ?` de `replace_file_nodes` quanto a cascata de `files(id)` buscam só por `file_id`, então cada arquivo gravado lia a tabela inteira. Com 94 mil nós, só o `clear_branch_structure` de um `--full` levava 51 s. No kernel, o ingest caiu para ~470 arquivos/min com 600 mil nós, com o processo principal em 100% de um núcleo e mais tempo de sistema que de usuário.
+  - **A "retomada" refazia tudo.** Uma queda deixa o índice sem `index_state`, e sem ele a ADR-068 não confiava em nenhum hash: a execução seguinte regravava todos os arquivos, inclusive os já gravados.
+- **Decisão:**
+  - `CREATE INDEX idx_nodes_file ON code_nodes(file_id)`. Como `structure.sql` roda a cada abertura, bancos antigos ganham o índice sozinhos (segundos, uma vez).
+  - Retomada real: sem `index_state` e sem `--full`, um arquivo cujo hash gravado bate com o do disco não é regravado. Ele só é extraído de novo, no mesmo pool paralelo, para que suas arestas cruas e diretas entrem na resolução global do fim (as arestas são resolvidas só depois do último bloco, então uma queda não deixa nenhuma). Esses arquivos também ficam fora do `relink` e do backfill de `data_refs`, porque já estão completos.
+- **Medido** (subconjunto do kernel, 5086 arquivos, 94 mil nós):
+  - `clear_branch_structure`: 51,4 s → 2,5 s.
+  - `--full` por cima do índice existente: ~120 s → 30,3 s.
+  - Queda real no meio da escrita (1499 arquivos gravados, 0 arestas, sem `index_state`), depois `cognoia index` sem `--full`: 3587 arquivos gravados, 1499 pulados, 27 s. O grafo final é idêntico ao de um índice completo (nós, arestas e FTS, comparados por hash).
+- **Verificação:**
+  - `tests/test_fts_ids.py::test_deleting_a_files_nodes_uses_an_index`: o plano do DELETE por `file_id` usa o índice e não varre.
+  - `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting`: depois de uma queda, os arquivos gravados são pulados e o grafo fica igual ao completo.
 
 ---
 

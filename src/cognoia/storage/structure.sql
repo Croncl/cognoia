@@ -106,6 +106,10 @@ CREATE INDEX IF NOT EXISTS idx_files_branch_path
     ON files(branch, path);
 CREATE INDEX IF NOT EXISTS idx_nodes_branch_file
     ON code_nodes(branch, file_id);
+-- Sem branch na frente: o DELETE por file_id de replace_file_nodes e a cascata de files(id)
+-- varriam code_nodes inteira a cada arquivo (quadrático; horas num kernel).
+CREATE INDEX IF NOT EXISTS idx_nodes_file
+    ON code_nodes(file_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_community
     ON code_nodes(community_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_name

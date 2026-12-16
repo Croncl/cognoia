@@ -74,3 +74,17 @@ def test_connections_use_a_page_cache_sized_for_large_indexes(tmp_path: Path) ->
     with CognoiaDB(tmp_path, enable_vec=False) as db:
         for conn in (db.struct_conn, db.mem_conn):
             assert conn.execute("PRAGMA cache_size").fetchone()[0] == -65536
+
+
+def test_deleting_a_files_nodes_uses_an_index(tmp_path: Path) -> None:
+    # replace_file_nodes and the files(id) cascade look nodes up by file_id alone; with only the
+    # (branch, file_id) index each file scanned the whole table, quadratic on a kernel.
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        plan = " ".join(
+            str(row[-1])
+            for row in db.struct_conn.execute(
+                "EXPLAIN QUERY PLAN DELETE FROM code_nodes WHERE file_id = 1"
+            )
+        )
+        assert "SEARCH code_nodes USING COVERING INDEX idx_nodes_file" in plan
+        assert "SCAN" not in plan

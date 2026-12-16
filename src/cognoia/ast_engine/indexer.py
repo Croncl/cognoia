@@ -254,6 +254,7 @@ def index_repository(
             _backfill_vec_keys(db, active_cfg)
 
         to_process: list[DiscoveredFile] = []
+        resumed: list[DiscoveredFile] = []  # written by an interrupted run: edges only
         to_delete: set[str] = set()
         skipped = 0
 
@@ -304,14 +305,18 @@ def index_repository(
             current_paths = {f.rel_path for f in current_files}
             to_delete = set(existing_files.keys()) - current_paths
 
-            # No index_state means the last run never finished (killed while embedding or
-            # resolving edges): stored hashes are not proof that edges/vectors exist, so
-            # nothing can be skipped.
+            # No index_state means the last run never finished (killed while writing the graph
+            # or resolving edges). Files are committed in whole chunks, so a stored hash that
+            # matches still proves the file's nodes, search rows and data refs were written;
+            # only its edges and metrics, built at the end, may be missing. Such a file is
+            # extracted again for its edges and vector candidates but not rewritten (ADR-068).
             trust_hashes = not full and index_state is not None
             for item in current_files:
                 prev = existing_files.get(item.rel_path)
-                if trust_hashes and prev is not None and prev["file_hash"] == item.file_hash:
+                if not full and prev is not None and prev["file_hash"] == item.file_hash:
                     skipped += 1
+                    if not trust_hashes:
+                        resumed.append(item)
                     continue
                 to_process.append(item)
 
@@ -337,7 +342,13 @@ def index_repository(
         all_direct_edges: list[CodeEdgeInput] = []
         indexed_nodes: list[CodeNodeInput] = []
 
-        for done, (item, extraction) in enumerate(extract_many(branch, to_process), start=1):
+        resumed_paths = {item.rel_path for item in resumed}
+        for done, (item, extraction) in enumerate(extract_many(branch, to_process + resumed), start=1):
+            if item.rel_path in resumed_paths:
+                indexed_nodes.extend(extraction.nodes)  # vector candidates; done ones keep theirs
+                all_raw_edges.extend(extraction.raw_edges)
+                all_direct_edges.extend(extraction.direct_edges)
+                continue
             if done % WRITE_CHUNK == 0:
                 db.commit_structure()
             prev_file = existing_files.get(item.rel_path)
@@ -366,7 +377,7 @@ def index_repository(
             all_direct_edges.extend(extraction.direct_edges)
 
         # Only their edges are rebuilt: nodes, hashes and embeddings of these files stay.
-        relink -= {item.rel_path for item in to_process} | to_delete
+        relink -= {item.rel_path for item in to_process} | resumed_paths | to_delete
         for rel_path in sorted(relink):
             dependent = discover_single_file(root, rel_path, active_cfg)
             if dependent is not None:
@@ -375,7 +386,7 @@ def index_repository(
         # Files indexed before the data/AI scanner (or an older one) get their references once,
         # without a reindex: only the table nodes it adds (CREATE TABLE in code) are new.
         if db.get_meta(f"data_refs:{branch}") != DATA_REFS_VERSION:
-            done = {item.rel_path for item in to_process} | to_delete
+            done = {item.rel_path for item in to_process} | resumed_paths | to_delete
             for rel_path, row in db.get_files_map(branch).items():
                 if rel_path in done or row["kind"] not in ("code", "schema", "config", "notebook"):
                     continue
