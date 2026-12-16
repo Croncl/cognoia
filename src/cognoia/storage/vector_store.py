@@ -169,6 +169,17 @@ class VectorStore(StoreBase):
         ids = [c[0] for c in self.code_texts_for_branch(branch, path_prefix)]
         return len(self.get_vec_keys(ids)), len(ids)
 
+    def clear_all_vectors(self) -> None:
+        """Drop every code and memory vector and key: they were made by another model or backend,
+        and mixing two embedding spaces in one search gives meaningless similarities."""
+        self.struct_conn.execute("DELETE FROM vec_sparse")
+        self.struct_conn.execute("DELETE FROM vec_keys")
+        if self.vec_loaded:
+            self.struct_conn.execute("DELETE FROM vec_dense")
+            self.mem_conn.execute("DELETE FROM vec_memory_dense")
+        self.struct_conn.commit()
+        self.mem_conn.commit()
+
     def prune_orphan_code_vectors(self) -> int:
         """Drop vectors and keys of code nodes that no longer exist (a renamed or removed
         symbol: `replace_file_nodes` keeps them so a moved symbol can still reuse them)."""

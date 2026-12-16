@@ -65,3 +65,38 @@ def test_broken_pool_falls_back_to_serial(tmp_path: Path, monkeypatch: pytest.Mo
     nodes, edges = _graph(tmp_path)
     assert any(n.endswith("::run") for n in nodes)
     assert any(t == "CALLS" for _, _, t in edges)
+
+
+def test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A huge ingest must not live in one transaction, and dying halfway must not leave stored
+    hashes that let the next run skip files whose edges were never resolved."""
+    _repo(tmp_path)
+    index_repository(tmp_path, enable_vec=False)
+    full_graph = _graph(tmp_path)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        branch = db.list_indexed_branches()[0]
+        before = {p: r["file_hash"] for p, r in db.get_files_map(branch).items()}
+    for i in range(12):  # every file changes; the rerun dies after 5 of them
+        p = tmp_path / f"m{i}.py"
+        p.write_text(p.read_text(encoding="utf-8") + f"\n# v2 {i}\n", encoding="utf-8")
+
+    monkeypatch.setattr(indexer, "WRITE_CHUNK", 2)
+    real = indexer.extract_many
+
+    def dying(branch, items):  # type: ignore[no-untyped-def]
+        for n, pair in enumerate(real(branch, items)):
+            if n == 5:
+                raise RuntimeError("killed")
+            yield pair
+
+    monkeypatch.setattr(indexer, "extract_many", dying)
+    with pytest.raises(RuntimeError):
+        index_repository(tmp_path, enable_vec=False)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        assert db.get_index_state(branch) is None
+        after = {p: r["file_hash"] for p, r in db.get_files_map(branch).items()}
+    assert sum(after[p] != before[p] for p in before) >= 2  # chunks of 2 were committed
+
+    monkeypatch.setattr(indexer, "extract_many", real)
+    index_repository(tmp_path, enable_vec=False)
+    assert _graph(tmp_path) == full_graph

@@ -120,16 +120,10 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
         if missing or extra:
             status = "warn"
             if fix:
-                for mid in extra:
-                    db.struct_conn.execute(
-                        "DELETE FROM search_fts WHERE entity_type='memory' AND entity_id=?", (mid,)
-                    )
+                db.sync_fts_ids(rebuild=True)
+                db.fts_delete("memory", extra)
                 for mid in missing:
-                    db.struct_conn.execute(
-                        "INSERT INTO search_fts(entity_type, entity_id, title, content) "
-                        "VALUES ('memory', ?, ?, ?)",
-                        (mid, live[mid]["title"], live[mid]["body"]),
-                    )
+                    db.fts_insert("memory", mid, live[mid]["title"], live[mid]["body"])
                 db.struct_conn.commit()
                 fixed.append(f"fts5: +{len(missing)} / -{len(extra)} memory rows")
                 status = "ok"

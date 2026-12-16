@@ -26,7 +26,7 @@ O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem d
 uv sync --extra dev
 ```
 
-Extras opcionais definidos em `pyproject.toml`: `vec`, `watch`, `docs`, `sql`, `mcp`, `viewer`.
+Extras opcionais definidos em `pyproject.toml`: `onnx` (BGE-M3 int8 na CPU, sem `torch`), `vec` (`FlagEmbedding` + `torch`), `watch`, `docs`, `sql`, `mcp`, `viewer`.
 
 > Se você mover ou renomear a pasta do projeto, recrie o ambiente (`rm -rf .venv && uv sync --extra dev`): os scripts do `.venv` guardam o caminho absoluto antigo.
 
@@ -42,7 +42,8 @@ O Claude Code executa o comando `cognoia` do PATH, então ele precisa estar inst
 
 ```bash
 uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
-# com busca vetorial (BGE-M3): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
+# com busca vetorial completa (FlagEmbedding + torch, ~6,5 GB, usa GPU): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
+# ou leve na CPU (ONNX int8, sem torch, ~0,65 GB, ~2 pontos a menos de acerto): "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoia"
 cognoia --help                                  # confirma que está no PATH
 ```
 
@@ -52,7 +53,7 @@ Para atualizar depois: `uv tool upgrade cognoia`.
 
 ```bash
 cd /caminho/do/cognoia
-uv tool install --force -e ".[mcp,viewer,vec]"
+uv tool install --force -e ".[mcp,viewer,vec]"   # ou [onnx] para a versão leve sem torch
 ```
 
 O `-e` (editável) faz o comando usar o código desta pasta, então alterações no código valem na hora. **Se você mover ou renomear a pasta, rode o `uv tool install` de novo.**
@@ -74,6 +75,8 @@ Ele faz tudo o que pode sozinho:
 O Cognoia detecta sozinho uma GPU NVIDIA (CUDA) ou Apple (MPS). Sem nenhuma das duas, os embeddings rodam na CPU em lotes pequenos e em blocos de 512 símbolos gravados um a um, então o pico de RAM fica em torno de 3 GB qualquer que seja o tamanho do repositório. O lote é de 16 trechos com 8 GB ou mais de RAM livre, de 8 com 4 GB e de 4 abaixo disso. Para não travar o editor, o Cognoia usa metade dos núcleos que o processo pode usar (respeitando afinidade de CPU e limites de container). Dá para ajustar com `COGNOIA_EMBED_BATCH` (tamanho do lote) e `COGNOIA_EMBED_THREADS` (threads da CPU).
 
 A leitura dos arquivos (tree-sitter) roda em paralelo quando há 200 arquivos ou mais para processar, com até 8 processos (núcleos − 1). O resultado é o mesmo da leitura em série. Se o sistema não deixar criar processos, o Cognoia segue em série sozinho. Ajuste com `COGNOIA_INDEX_WORKERS` (`1` desliga o paralelismo). Medido na pasta `kernel/` do Linux: 30,4 s com 1 processo, 21,1 s com 8 ([ADR-058](DECISIONS.md)).
+
+Em repositórios enormes (o kernel do Linux tem 97 mil arquivos), o grafo é gravado em blocos de 500 arquivos. Se a indexação cair no meio, o que já foi gravado fica no banco, e o próximo `cognoia index` (ou `cognoia sources update`) reprocessa o que faltou, sem um arquivo WAL de gigabytes e sem perder tudo. Reindexar arquivos já gravados também ficou barato: a busca lexical (FTS5) apaga a linha antiga direto pela posição, em vez de ler a tabela inteira. Num subconjunto do kernel com 94 mil símbolos, reindexar 500 arquivos alterados caiu de 83 s para 49 s, e um `--full` por cima do índice existente custa o mesmo que num banco vazio ([ADR-068](DECISIONS.md)). Bancos de versões antigas são convertidos sozinhos na primeira abertura; `cognoia doctor --fix` refaz essa conversão se algo sair do lugar.
 
 No fim mostra um **Status**: ✓ para o que está pronto e **!** para o que só você pode fazer, com o comando exato. Por exemplo:
 
@@ -165,7 +168,16 @@ mode = "standard"
 use_vec = true
 ```
 
-Depois rode `cognoia index --full`. Na primeira vez, o modelo `BAAI/bge-m3` (~2,3 GB) é baixado do HuggingFace para o cache (`$HF_HOME`). A primeira indexação calcula os vetores de todo o código (na CPU, ~1,5 s por símbolo); depois, commits reprocessam só os arquivos alterados, e uma **branch nova reaproveita os vetores dos arquivos iguais** aos de uma branch já indexada, ficando pronta em segundos.
+Depois rode `cognoia index --full`. Na primeira vez, o modelo é baixado do HuggingFace para o cache (`$HF_HOME`). Há dois backends para o mesmo BGE-M3:
+
+| Extra | Backend | Instalação | Qualidade (hit@6, 265 perguntas em 4 repositórios) | Velocidade na CPU |
+|---|---|---|---|---|
+| `[vec]` | `FlagEmbedding` + `torch`, modelo `BAAI/bge-m3` | ~6,5 GB (torch 1,2 GB + bibliotecas CUDA 3,0 GB + modelo 2,2 GB) | 163/265 (61,5%) | referência; usa GPU se houver |
+| `[onnx]` | ONNX Runtime int8, modelo `gpahal/bge-m3-onnx-int8` | ~0,65 GB (runtime 85 MB + modelo 560 MB) | 157/265 (59,2%) | codifica 2 a 8x mais rápido, consulta ~100 ms |
+
+Medido no próprio Cognoia (Python), leveldb (C++), tokio (Rust) e vue (TypeScript), com perguntas geradas por `cognoia eval generate`. A perda do ONNX fica concentrada em dois deles (leveldb −3, Cognoia −3); em tokio e vue os dois empatam. Use `[onnx]` quando espaço em disco ou ausência de GPU pesarem mais que ~2 pontos de acerto.
+
+`embedding_backend = "auto"` (padrão) usa o `FlagEmbedding` quando ele está instalado e o ONNX quando só ele está; para forçar, fixe `embedding_backend = "onnx"` ou `"flagembedding"` em `.cognoia/config.toml`. Os vetores de um backend não servem para o outro: ao trocar, o próximo `cognoia index` apaga e recria todos os vetores, e até lá a busca roda só lexical (FTS5) em vez de comparar vetores de espaços diferentes. A primeira indexação calcula os vetores de todo o código; depois, commits reprocessam só os arquivos alterados, e uma **branch nova reaproveita os vetores dos arquivos iguais** aos de uma branch já indexada, ficando pronta em segundos.
 
 ### Outros agentes
 

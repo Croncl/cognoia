@@ -55,6 +55,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     tokenize = 'unicode61'
 );
 
+-- FTS5 não indexa colunas: apagar por entity_id lê a tabela inteira (segundos por arquivo num
+-- kernel). O mapa leva cada entidade direto ao rowid da sua linha em search_fts (ADR-068).
+CREATE TABLE IF NOT EXISTS search_fts_ids (
+    rid          INTEGER PRIMARY KEY,
+    entity_type  TEXT NOT NULL,
+    entity_id    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_search_fts_ids_entity ON search_fts_ids(entity_type, entity_id);
+
 -- Embeddings sparse (BGE-M3 sparse output, formato compacto)
 CREATE TABLE IF NOT EXISTS vec_sparse (
     entity_id    TEXT NOT NULL,

@@ -146,6 +146,8 @@ class BGEM3Embedder:
     ) -> None:
         self.model_name = model_name
         self.dim = dim
+        self.vector_id: str | None = None  # set by get_embedder (ADR-067)
+        self.legacy_vector_id: str | None = None
         self.max_length = max_length
         self.code_max_length = code_max_length
         self.batch_size = batch_size
@@ -252,17 +254,204 @@ class BGEM3Embedder:
         return [float(s) for s in colbert_scores]
 
 
-def get_embedder(cfg: CognoiaConfig, *, require_vec: bool = False) -> BGEM3Embedder | None:
-    """Return a `BGEM3Embedder` if vector mode is enabled and `FlagEmbedding` is installed."""
+ONNX_MODEL = "gpahal/bge-m3-onnx-int8"
+ONNX_FILES = ("model_quantized.onnx", "tokenizer.json")
+
+
+def _embed_threads() -> int:
+    """Same policy as `_limit_cpu_threads`: half the usable CPUs unless overridden."""
+    env_threads = os.environ.get("COGNOIA_EMBED_THREADS", "").strip()
+    if env_threads.isdigit() and int(env_threads) > 0:
+        return int(env_threads)
+    omp = os.environ.get("OMP_NUM_THREADS", "").strip()
+    if omp.isdigit() and int(omp) > 0:
+        return int(omp)
+    return max(1, _usable_cpus() // 2)
+
+
+class OnnxBGEM3Embedder:
+    """BGE-M3 quantized to int8, run by ONNX Runtime on CPU: no torch, about 0.6 GB on disk.
+
+    The exported graph returns the dense, sparse and ColBERT outputs of the same three heads
+    FlagEmbedding uses; the post-processing below mirrors FlagEmbedding's (ADR-067).
+    """
+
+    def __init__(
+        self,
+        model_name: str = ONNX_MODEL,
+        dim: int = 1024,
+        max_length: int = TEXT_MAX_LENGTH,
+        code_max_length: int = CODE_MAX_LENGTH,
+        batch_size: int | None = None,
+    ) -> None:
+        self.model_name = model_name
+        self.dim = dim
+        self.vector_id: str | None = None  # set by get_embedder (ADR-067)
+        self.legacy_vector_id: str | None = None
+        self.max_length = max_length
+        self.code_max_length = code_max_length
+        # On CPU one text per run is fastest: no padding work (measured in ADR-067)
+        self.batch_size = batch_size
+        self._session = None
+        self._tokenizer = None
+        self._skip_ids: set[int] = set()
+        self._pad_id = 1
+
+    def _ensure_model(self):
+        if self._session is not None:
+            return self._session
+        try:
+            import onnxruntime as ort  # type: ignore[import-not-found]
+            from huggingface_hub import hf_hub_download  # type: ignore[import-not-found]
+            from tokenizers import Tokenizer  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "The ONNX backend needs `onnxruntime`, `tokenizers` and `huggingface_hub`. "
+                "Install with `uv sync --extra onnx` or run Cognoia in light mode (`--no-vec`)."
+            ) from exc
+        paths = {name: hf_hub_download(self.model_name, name) for name in ONNX_FILES}
+        tok = Tokenizer.from_file(paths["tokenizer.json"])
+        self._pad_id = tok.token_to_id("<pad>") if tok.token_to_id("<pad>") is not None else 1
+        self._skip_ids = {i for t in ("<s>", "</s>", "<pad>", "<unk>") if (i := tok.token_to_id(t)) is not None}
+        tok.no_padding()  # batches are padded by hand below, each to its own longest text
+        self._tokenizer = tok
+        if self.batch_size is None:
+            env_batch = os.environ.get("COGNOIA_EMBED_BATCH", "").strip()
+            self.batch_size = int(env_batch) if env_batch.isdigit() and int(env_batch) > 0 else 1
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = _embed_threads()
+        opts.inter_op_num_threads = 1
+        self._session = ort.InferenceSession(
+            paths["model_quantized.onnx"], sess_options=opts, providers=["CPUExecutionProvider"]
+        )
+        return self._session
+
+    def _run(self, texts: list[str], max_length: int) -> list[tuple[list[float], dict[str, float], object]]:
+        """(dense, sparse, colbert) per text, in input order. Longest first, like FlagEmbedding,
+        so each batch pads to similar lengths."""
+        import numpy as np  # type: ignore[import-not-found]
+
+        session = self._ensure_model()
+        tok = self._tokenizer
+        assert tok is not None and self.batch_size is not None
+        tok.enable_truncation(max_length=max_length)
+        encodings = tok.encode_batch(texts)
+        order = sorted(range(len(texts)), key=lambda i: -len(encodings[i].ids))
+        out: list[tuple[list[float], dict[str, float], object] | None] = [None] * len(texts)
+        for start in range(0, len(order), self.batch_size):
+            idx = order[start : start + self.batch_size]
+            width = max(len(encodings[i].ids) for i in idx)
+            ids = np.full((len(idx), width), self._pad_id, dtype=np.int64)
+            mask = np.zeros((len(idx), width), dtype=np.int64)
+            for row, i in enumerate(idx):
+                n = len(encodings[i].ids)
+                ids[row, :n] = encodings[i].ids
+                mask[row, :n] = 1
+            dense, sparse, colbert = session.run(None, {"input_ids": ids, "attention_mask": mask})
+            for row, i in enumerate(idx):
+                n = int(mask[row].sum())
+                weights: dict[str, float] = {}
+                for tid, w in zip(ids[row, :n].tolist(), sparse[row, :n, 0].tolist(), strict=True):
+                    if w > 0.0 and tid not in self._skip_ids and w > weights.get(str(tid), 0.0):
+                        weights[str(tid)] = float(w)
+                out[i] = (
+                    _truncate_and_normalize(dense[row].tolist(), self.dim),
+                    weights,
+                    colbert[row, : max(n - 1, 0)],
+                )
+        return [o for o in out if o is not None]
+
+    def encode_code(self, texts: list[str]) -> EncodedBatch:
+        if not texts:
+            return EncodedBatch(dense=[], sparse=[])
+        rows = self._run(texts, self.code_max_length)
+        return EncodedBatch(dense=[r[0] for r in rows], sparse=[r[1] for r in rows])
+
+    def encode_memories(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return [r[0] for r in self._run(texts, self.max_length)]
+
+    def encode_query(
+        self,
+        query: str,
+        *,
+        include_dense: bool = True,
+        include_sparse: bool = True,
+    ) -> tuple[list[float] | None, dict[str, float]]:
+        dense, sparse, _ = self._run([query], self.max_length)[0]
+        return (dense if include_dense else None, sparse if include_sparse else {})
+
+    def rerank_colbert(self, query: str, documents: list[str]) -> list[float]:
+        if not documents:
+            return []
+        rows = self._run([query, *documents], self.max_length)
+        q = rows[0][2]
+        scores = []
+        for _, _, p in rows[1:]:
+            sims = q @ p.T  # type: ignore[operator]
+            scores.append(float(sims.max(axis=1).sum() / max(len(q), 1)) if sims.size else 0.0)
+        return scores
+
+
+BACKENDS = ("auto", "flagembedding", "onnx")
+
+
+def _installed(module: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def resolve_backend(cfg: CognoiaConfig) -> str | None:
+    """The backend that will actually run: "flagembedding", "onnx", or None when neither is installed.
+
+    "auto" prefers FlagEmbedding when it is installed: ONNX int8 found 2.3 points fewer targets
+    in the top 6 over four repos (ADR-067), so adding onnxruntime next to torch must not swap
+    the vectors. ONNX runs when it is the only one installed (`cognoia[onnx]`, no torch).
+    An explicit choice that is not installed resolves to None, never to the other backend.
+    """
+    choice = (cfg.embedding_backend or "auto").strip().lower()
+    onnx_ok = _installed("onnxruntime") and _installed("tokenizers") and _installed("huggingface_hub")
+    if choice == "onnx":
+        return "onnx" if onnx_ok else None
+    if choice == "flagembedding":
+        return "flagembedding" if _installed("FlagEmbedding") else None
+    if _installed("FlagEmbedding"):
+        return "flagembedding"
+    return "onnx" if onnx_ok else None
+
+
+def vector_model_id(cfg: CognoiaConfig) -> str:
+    """Identity of the vectors this config produces; FlagEmbedding keeps the pre-ADR-067 form."""
+    backend = resolve_backend(cfg) or "flagembedding"
+    base = f"{cfg.embedding_model}\0{cfg.embedding_dim}"
+    return base if backend == "flagembedding" else f"{backend}:{ONNX_MODEL}\0{base}"
+
+
+def get_embedder(
+    cfg: CognoiaConfig, *, require_vec: bool = False
+) -> BGEM3Embedder | OnnxBGEM3Embedder | None:
+    """The configured BGE-M3 backend if vector mode is on and it is installed (ADR-067)."""
     if not cfg.vec_enabled:
         return None
-    try:
-        import FlagEmbedding  # type: ignore[import-not-found]  # noqa: F401
-    except ImportError:
-        if require_vec:
-            raise RuntimeError(
-                "BGE-M3 backend requires `FlagEmbedding` (`cognoia[vec]`). "
-                "Use `--no-vec` for FTS5-only mode."
-            ) from None
-        return None
-    return BGEM3Embedder(model_name=cfg.embedding_model, dim=cfg.embedding_dim)
+    backend = resolve_backend(cfg)
+    emb: BGEM3Embedder | OnnxBGEM3Embedder | None = None
+    if backend == "onnx":
+        emb = OnnxBGEM3Embedder(dim=cfg.embedding_dim)
+    elif backend == "flagembedding":
+        emb = BGEM3Embedder(model_name=cfg.embedding_model, dim=cfg.embedding_dim)
+    if emb is not None:
+        # the search compares these with the `vec_model` meta of the database it reads
+        emb.vector_id = vector_model_id(cfg)
+        emb.legacy_vector_id = f"{cfg.embedding_model}\0{cfg.embedding_dim}"
+        return emb
+    if require_vec:
+        raise RuntimeError(
+            f"No embedding backend installed for embedding_backend='{cfg.embedding_backend}'. "
+            "Install `cognoia[onnx]` (small, CPU) or `cognoia[vec]` (torch), or use `--no-vec`."
+        )
+    return None

@@ -104,6 +104,7 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
         self.struct_conn.executescript(_STRUCTURE_SQL.read_text(encoding="utf-8"))
         self.mem_conn.executescript(_MEMORY_SQL.read_text(encoding="utf-8"))
         self._migrate_memory_schema()
+        self.sync_fts_ids()
 
         if struct_ver < STRUCTURE_SCHEMA_VERSION:
             self.struct_conn.execute(f"PRAGMA user_version = {STRUCTURE_SCHEMA_VERSION};")

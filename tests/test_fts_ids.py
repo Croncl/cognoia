@@ -1,0 +1,70 @@
+"""search_fts rows are reached by rowid through search_fts_ids (ADR-068)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from cognoia.ast_engine.indexer import index_repository
+from cognoia.storage.db import CognoiaDB
+
+
+def _fts_rows(db: CognoiaDB) -> list[tuple[str, str]]:
+    return sorted(tuple(r) for r in db.struct_conn.execute("SELECT entity_type, entity_id FROM search_fts"))
+
+
+def _mapped(db: CognoiaDB) -> list[tuple[str, str]]:
+    return sorted(tuple(r) for r in db.struct_conn.execute("SELECT entity_type, entity_id FROM search_fts_ids"))
+
+
+def test_reindex_and_memories_keep_one_fts_row_per_entity(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\ndef g():\n    return f()\n", encoding="utf-8")
+    index_repository(tmp_path, full=True, enable_vec=False)
+    (tmp_path / "a.py").write_text("def f():\n    return 2\n\ndef h():\n    return f()\n", encoding="utf-8")
+    index_repository(tmp_path, enable_vec=False)
+
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        m1 = db.create_memory(kind="decision", title="Cache", body="v1", branch="local")
+        m2 = db.create_memory(kind="decision", title="Cache", body="v2", branch="local", supersedes_id=m1)
+        db.replace_memory_text(m2, "Cache", "redacted")
+        db.commit_structure()
+        nodes = {r[0] for r in db.struct_conn.execute("SELECT id FROM code_nodes")}
+        rows = _fts_rows(db)
+        assert rows == _mapped(db)
+        assert rows == sorted([("code", n) for n in nodes] + [("memory", m2)])
+        body = db.struct_conn.execute("SELECT content FROM search_fts WHERE entity_id = ?", (m2,)).fetchone()[0]
+        assert body == "redacted"
+
+
+def test_rows_written_without_the_map_are_mapped_on_open(tmp_path: Path) -> None:
+    """A version before ADR-068 inserts into search_fts only; opening the DB maps those rows,
+    so the next delete still finds them."""
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    index_repository(tmp_path, full=True, enable_vec=False)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        db.struct_conn.execute(
+            "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES ('memory', 'old', 't', 'b')"
+        )
+        db.commit_structure()
+
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        assert ("memory", "old") in _mapped(db)
+        db.fts_delete("memory", ["old"])
+        assert ("memory", "old") not in _fts_rows(db)
+        assert _fts_rows(db) == _mapped(db)
+
+
+def test_a_reused_rowid_is_not_deleted_for_another_entity(tmp_path: Path) -> None:
+    """A stale map entry whose rowid now holds another entity leaves that row alone."""
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    index_repository(tmp_path, full=True, enable_vec=False)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        db.fts_insert("memory", "gone", "t", "b")
+        rid = db.struct_conn.execute("SELECT rid FROM search_fts_ids WHERE entity_id = 'gone'").fetchone()[0]
+        # what a version without the map does: drops the row and writes another at the same rowid
+        db.struct_conn.execute("DELETE FROM search_fts WHERE rowid = ?", (rid,))
+        db.struct_conn.execute(
+            "INSERT INTO search_fts(rowid, entity_type, entity_id, title, content) VALUES (?, 'memory', 'kept', 't', 'b')",
+            (rid,),
+        )
+        db.fts_delete("memory", ["gone"])
+        assert ("memory", "kept") in _fts_rows(db)

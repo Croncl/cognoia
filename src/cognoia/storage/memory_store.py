@@ -58,10 +58,7 @@ class MemoryStore(StoreBase):
                     "UPDATE memories SET status = 'superseded' WHERE id = ?",
                     (supersedes_id,),
                 )
-                self.struct_conn.execute(
-                    "DELETE FROM search_fts WHERE entity_type = 'memory' AND entity_id = ?",
-                    (supersedes_id,),
-                )
+                self.fts_delete("memory", [supersedes_id])
 
         self.mem_conn.execute(
             """
@@ -94,17 +91,8 @@ class MemoryStore(StoreBase):
         self.mem_conn.commit()
 
         if status != "superseded":
-            self.struct_conn.execute(
-                "DELETE FROM search_fts WHERE entity_type = 'memory' AND entity_id = ?",
-                (mem_id,),
-            )
-            self.struct_conn.execute(
-                """
-                INSERT INTO search_fts(entity_type, entity_id, title, content)
-                VALUES ('memory', ?, ?, ?)
-                """,
-                (mem_id, title, body),
-            )
+            self.fts_delete("memory", [mem_id])
+            self.fts_insert("memory", mem_id, title, body)
             self.struct_conn.commit()
         return mem_id
 
@@ -249,10 +237,7 @@ class MemoryStore(StoreBase):
         )
         self.mem_conn.commit()
         if status == "superseded":
-            self.struct_conn.execute(
-                "DELETE FROM search_fts WHERE entity_type = 'memory' AND entity_id = ?",
-                (memory_id,),
-            )
+            self.fts_delete("memory", [memory_id])
             self.struct_conn.commit()
 
     def set_memory_fields(self, memory_id: str, **fields: Any) -> None:
@@ -276,14 +261,7 @@ class MemoryStore(StoreBase):
             "UPDATE memories SET title = ?, body = ? WHERE id = ?", (title, body, memory_id)
         )
         self.mem_conn.commit()
-        hit = self.struct_conn.execute(
-            "SELECT 1 FROM search_fts WHERE entity_type = 'memory' AND entity_id = ?", (memory_id,)
-        ).fetchone()
-        if hit:
-            self.struct_conn.execute(
-                "UPDATE search_fts SET title = ?, content = ? WHERE entity_type = 'memory' AND entity_id = ?",
-                (title, body, memory_id),
-            )
+        if self.fts_update("memory", memory_id, title, body):
             self.struct_conn.commit()
 
     def mark_memories_for_node(self, node_id: str, new_status: str) -> list[str]:

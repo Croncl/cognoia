@@ -614,6 +614,40 @@
 - **Limite:** o conjunto gerado nunca espera documentação como resposta, então favorece este ajuste; por isso a escolha foi conferida com o conjunto manual, que espera.
 - **Verificação:** `test_doc_sections_only_fill_slots_left_by_symbols` (peso 1,0 para isolar o limite; falha sem ele), mais os testes de ordenação existentes.
 
+### ADR-067 — Backend ONNX int8 para BGE-M3 (Sem PyTorch) e Troca Segura de Espaço Vetorial
+- **Origem:** o extra `[vec]` (`FlagEmbedding`) puxa `torch` + bibliotecas CUDA (~6,5 GB no total) e baixa ~2,2 GB do `BAAI/bge-m3`, pesando em máquinas sem GPU e em ambientes enxutos. O modelo `gpahal/bge-m3-onnx-int8` expõe as mesmas três cabeças (dense, sparse e ColBERT) quantizado em int8 via ONNX Runtime na CPU (~0,65 GB no total: ~85 MB de runtime + ~560 MB do modelo, sem `torch`).
+- **Decisão:**
+  - `OnnxBGEM3Embedder` em `memory_engine/embeddings.py`, espelhando o pós-processamento de `BGEM3Embedder` (loteamento longest-first para minimizar padding, `batch_size=1` por padrão na CPU, metade das CPUs em `intra_op_num_threads` ou `COGNOIA_EMBED_THREADS`, corte e normalização L2 em `dim`, dedupe esparso pelo maior peso ignorando tokens especiais e `<= 0`, MaxSim no `rerank_colbert`).
+  - `embedding_backend` em `CognoiaConfig` (`.cognoia/config.toml`): `"auto"` (padrão — prefere `FlagEmbedding` quando instalado e usa ONNX quando só ele está instalado, evitando trocar o espaço ao instalar `onnxruntime` ao lado de `torch`), `"onnx"` ou `"flagembedding"`. Escolha explícita que não está instalada resolve para `None` (não troca silenciosamente de backend).
+  - Novo extra `[onnx]` em `pyproject.toml` (`onnxruntime`, `tokenizers`, `huggingface-hub`, `numpy`).
+- **Isolamento de espaço vetorial:** vetores de backends/modelos diferentes não vivem no mesmo espaço. `vector_model_id` inclui backend e modelo ONNX (mantendo o formato `modelo\0dim` para `FlagEmbedding`), e `get_embedder` grava `vector_id` e `legacy_vector_id` no embedder. Quando o `vec_model` salvo em `meta` difere do atual (bancos antigos sem `vec_model` são assumidos como `FlagEmbedding`), `HybridRetriever._vectors_match` mantém a busca em modo lexical (FTS5) em vez de misturar espaços, e o próximo `index_repository` limpa todos os vetores (`clear_all_vectors`: `vec_sparse`, `vec_keys`, `vec_dense`, `vec_memory_dense`), marca `vec_pending:<branch> = "model-changed"` em todas as branches indexadas e re-codifica a branch atual e o backfill das memórias; as outras branches terminam ao serem indexadas.
+- **Medido (hit@6 em 265 perguntas geradas por `cognoia eval generate` em 4 repositórios — Cognoia, leveldb, tokio, vue):** `[vec]` (`FlagEmbedding` + `torch`) acertou `163/265` (`61,5%`); `[onnx]` (`gpahal/bge-m3-onnx-int8`) acertou `157/265` (`59,2%`), com codificação 2 a 8× mais rápida na CPU e consulta em ~100 ms. A diferença se concentrou em `leveldb` (−3) e `Cognoia` (−3); em `tokio` e `vue` empataram.
+
+  | Repositório (pasta, nós) | Perguntas | ONNX h1 / h6 | `FlagEmbedding` h1 / h6 | Codificar ONNX / Flag |
+  |---|---|---|---|---|
+  | Cognoia (todo) | 149 | — / 115 | — / 118 | — |
+  | leveldb `db` (943) | 40 | 3 / 16 | 4 / 19 | 85 s / 666 s¹ |
+  | tokio `tokio/src/sync` (919) | 40 | 5 / 12 | 4 / 12 | 80 s / 359 s |
+  | vue `packages/runtime-dom` (684) | 36 | 5 / 14 | 5 / 14 | 51 s / 163 s |
+
+  Vetores só na pasta avaliada; com rerank ColBERT, os mesmos h6. ¹ com outra indexação disputando a CPU. Conclusão: o ONNX diminui a instalação em ~10x com perda pequena, mas não nula; fica como extra para quem não tem GPU ou espaço.
+- **Verificação:** `tests/test_onnx_backend.py` (preferência de `resolve_backend`, `vector_model_id`, erro quando `require_vec=True` sem backend, loteamento/normalização/sparse/ColBERT de `OnnxBGEM3Embedder` com runtime falso, round-trip de `embedding_backend` em `config.toml` e troca de backend entre branches com backfill de memórias em `index_repository`) e `tests/test_embedding_backend.py` (invariância ao `batch_size` e guarda de busca `HybridRetriever._vectors_match`).
+
+### ADR-068 — Ingest de Repositórios Enormes: Commits em Blocos e FTS por Rowid
+- **Origem:** o ingest do kernel do Linux (97 mil arquivos) falhou três vezes. A primeira foi um `RecursionError` em `_walk` (corrigido antes). Depois, 2h31 em série com uma única transação: o WAL chegou a 1,9 GB e uma queda jogou tudo fora. Por fim, ao medir um subconjunto (`fs/` + `drivers/gpu/drm/amd`, 5086 arquivos, 94 mil nós), apareceu o custo escondido: FTS5 não indexa colunas, então `DELETE FROM search_fts WHERE entity_id IN (...)` lê a tabela inteira (104 ms por arquivo com 94 mil linhas, ~2 s no kernel inteiro). Isso roda em todo arquivo reprocessado e em `clear_branch_structure` (`--full` por cima de um índice existente), de modo que retomar após uma queda ou atualizar com `sources update` depois de um `git pull` levava horas.
+- **Decisão:**
+  - `indexer.WRITE_CHUNK = 500`: o grafo é gravado em transações de 500 arquivos. `clear_index_state` é gravado antes do primeiro bloco, então uma queda no meio nunca deixa o índice com cara de completo e a próxima execução reprocessa o que faltou.
+  - Tabela `search_fts_ids(rid, entity_type, entity_id)` com índice em `(entity_type, entity_id)`. `StoreBase.fts_insert`, `fts_delete` e `fts_update` vão direto ao rowid da linha. Todos os pontos que escreviam em `search_fts` (`code_store`, `memory_store`, `health`) passam por eles.
+  - Compatibilidade: versões antigas escrevem no FTS sem o mapa. Como linhas novas sempre ganham rowid acima do último mapeado, `sync_fts_ids` (chamado em `initialize`) mapeia só `rowid > max(rid)`; num índice antigo, mapeia tudo de uma vez (0,17 s para 94 mil linhas). O DELETE filtra também por `entity_type`/`entity_id`, então um rowid reaproveitado por uma versão antiga não apaga a linha de outra entidade. `cognoia doctor --fix` reconstrói o mapa inteiro.
+- **Medido** (subconjunto do kernel, 16 núcleos):
+  - DELETE de 20 nós no FTS: 104 ms → 0,47 ms.
+  - Reindexação incremental com 500 arquivos alterados: 82,9 s → 48,6 s.
+  - `--full` por cima do índice existente: 144 s, contra 140 s num banco vazio (a limpeza deixou de custar).
+  - Índice completo do zero: 140 s com extração paralela.
+- **Não é bug do Cognoia, mas fica registrado:** um script que chama `index_repository` sem `if __name__ == "__main__":` faz o forkserver reimportar o script em cada processo; o pool falha (cai para extração em série) e a cópia reimportada reindexa o mesmo banco. O comando `cognoia` não tem esse problema.
+- **Pendente:** `vec_dense` (vec0) também apaga por `entity_id` varrendo a tabela (~8 µs por linha). Fontes externas vêm com vetores desligados, então ficou para depois.
+- **Verificação:** `tests/test_fts_ids.py` (uma linha de FTS por entidade após reindex, superseção e redação; linhas sem mapa são mapeadas ao abrir; rowid reaproveitado não apaga outra entidade) e `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash`.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

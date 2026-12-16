@@ -101,10 +101,7 @@ class CodeGraphStore(StoreBase):
         node_ids = [r["id"] for r in node_rows]
         if node_ids:
             placeholders = ",".join("?" for _ in node_ids)
-            self.struct_conn.execute(
-                f"DELETE FROM search_fts WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                node_ids,
-            )
+            self.fts_delete("code", node_ids)
             self.struct_conn.execute(
                 f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
                 node_ids,
@@ -142,10 +139,7 @@ class CodeGraphStore(StoreBase):
         if old_ids:
             old_list = sorted(old_ids)
             placeholders = ",".join("?" for _ in old_list)
-            self.struct_conn.execute(
-                f"DELETE FROM search_fts WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                old_list,
-            )
+            self.fts_delete("code", old_list)
             # Always refresh outgoing edges from this file; only drop incoming edges to removed symbols.
             self.struct_conn.execute(
                 f"DELETE FROM code_edges WHERE src_id IN ({placeholders})",
@@ -195,14 +189,7 @@ class CodeGraphStore(StoreBase):
                     node.body_hash,
                 ),
             )
-            fts_content = node.content_for_fts or (node.signature or node.name)
-            self.struct_conn.execute(
-                """
-                INSERT INTO search_fts(entity_type, entity_id, title, content)
-                VALUES ('code', ?, ?, ?)
-                """,
-                (node.id, node.name, fts_content),
-            )
+            self.fts_insert("code", node.id, node.name, node.content_for_fts or (node.signature or node.name))
 
         for edge in surviving_edges:
             if edge["dst_id"] in new_ids:
@@ -232,10 +219,7 @@ class CodeGraphStore(StoreBase):
                  node.start_line, node.end_line, node.signature_hash, node.body_hash),
             )
             if cur.rowcount:
-                self.struct_conn.execute(
-                    "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES ('code', ?, ?, ?)",
-                    (node.id, node.name, node.content_for_fts or (node.signature or node.name)),
-                )
+                self.fts_insert("code", node.id, node.name, node.content_for_fts or (node.signature or node.name))
         return added
 
     def replace_data_refs(self, file_id: int, refs: list) -> None:
@@ -302,7 +286,8 @@ class CodeGraphStore(StoreBase):
                 "SELECT id FROM code_nodes WHERE branch = ?", (branch,)
             ).fetchall()
         ]
-        tables = ["search_fts", "vec_sparse"] + (["vec_dense"] if self.vec_loaded else [])
+        self.fts_delete("code", node_ids)
+        tables = ["vec_sparse"] + (["vec_dense"] if self.vec_loaded else [])
         # Chunked: a large repo has far more nodes than SQLite's bound-variable limit (32766).
         for i in range(0, len(node_ids), 500):
             chunk = node_ids[i : i + 500]

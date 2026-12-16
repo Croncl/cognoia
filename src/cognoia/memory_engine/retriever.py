@@ -94,6 +94,18 @@ class HybridRetriever:
         self.weak_threshold = weak_threshold
         self.colbert_promote_threshold = colbert_promote_threshold
 
+    def _vectors_match(self) -> bool:
+        """False when the stored vectors come from another backend or model (ADR-067): vectors
+        from two spaces rank noise, so the search stays lexical until the next `cognoia index`
+        re-encodes them. Checked per search, since a long-lived server outlives an index run."""
+        mine = getattr(self.embedder, "vector_id", None)
+        get_meta = getattr(self.db, "get_meta", None)
+        if not mine or get_meta is None:
+            return True
+        # a database indexed before the meta existed holds FlagEmbedding vectors
+        stored = get_meta("vec_model") or getattr(self.embedder, "legacy_vector_id", None)
+        return stored is None or stored == mine
+
     def _build_hit(
         self,
         entity_type: str,
@@ -195,7 +207,7 @@ class HybridRetriever:
             _add_rank(row["entity_type"], row["entity_id"], idx, "fts5")
 
         # Channel 2b & 2c: BGE-M3 Sparse + Dense (when embedder available)
-        if self.embedder is not None:
+        if self.embedder is not None and self._vectors_match():
             include_dense = not fast_prompt and self.db.vec_loaded
             try:
                 q_dense, q_sparse = self.embedder.encode_query(

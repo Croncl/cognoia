@@ -30,11 +30,14 @@ from cognoia.git_bridge.diff import (
     get_working_dirty_paths,
     list_known_branches,
 )
-from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
+from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder, vector_model_id
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
 # Nodes encoded (and written) per embedder call; bounds peak RAM on large repositories.
 EMBED_CHUNK = 512
+# Files written per transaction while storing the graph: one transaction for a whole kernel
+# grew a 1.9 GB WAL that a crash threw away.
+WRITE_CHUNK = 500
 
 # Parsing is CPU-bound and independent per file: above this many files it runs in worker
 # processes, while database writes stay in this process in the original order.
@@ -78,8 +81,8 @@ def code_embedding_text(name: str, signature: str | None, content: str | None) -
 
 
 def vector_key(text: str, cfg: CognoiaConfig) -> str:
-    """Same text, model and dimension give the same vectors (ADR-052)."""
-    raw = f"{cfg.embedding_model}\0{cfg.embedding_dim}\0{text}"
+    """Same text, model, backend and dimension give the same vectors (ADR-052, ADR-067)."""
+    raw = f"{vector_model_id(cfg)}\0{text}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -319,6 +322,11 @@ def index_repository(
         # files they came from must be re-resolved, or a moved symbol or a file that left
         # the index (a nested worktree copy) leaves their calls pointing nowhere for good.
         relink: set[str] = set()
+        if to_process or to_delete:
+            # Files are committed in chunks below; if this run dies before the graph is complete,
+            # the missing index_state makes the next run redo everything (no hash is trusted).
+            db.clear_index_state(branch)
+            db.commit_structure()
         for rel_path in sorted(to_delete):
             if rel_path in existing_files:
                 relink |= _files_pointing_at(db, _node_ids(db, existing_files[rel_path]))
@@ -329,7 +337,9 @@ def index_repository(
         all_direct_edges: list[CodeEdgeInput] = []
         indexed_nodes: list[CodeNodeInput] = []
 
-        for item, extraction in extract_many(branch, to_process):
+        for done, (item, extraction) in enumerate(extract_many(branch, to_process), start=1):
+            if done % WRITE_CHUNK == 0:
+                db.commit_structure()
             prev_file = existing_files.get(item.rel_path)
             if prev_file is not None:
                 report = evaluate_file_staleness(db, int(prev_file["id"]), extraction.nodes)
@@ -379,10 +389,6 @@ def index_repository(
                 indexed_nodes.extend(added)
                 all_raw_edges.extend(e for e in extraction.raw_edges if e.src_id in added_ids)
 
-        if to_process or to_delete:
-            # Nodes are committed before edges; if this run dies before the graph is complete,
-            # the missing index_state makes the next run redo everything.
-            db.clear_index_state(branch)
         db.commit_structure()
 
         # ---- Phase 1: the graph (ADR-053). Edges, data links and metrics come before the
@@ -423,6 +429,21 @@ def index_repository(
         candidates = [
             (n.id, n.name, n.signature, n.content_for_fts or (n.signature or n.name)) for n in indexed_nodes
         ]
+        model_id = vector_model_id(active_cfg)
+        if vec_on and active_embedder is not None and embedder is None:
+            # Vectors made by another backend or model live in another space: drop them all and
+            # re-encode this branch; other branches re-encode when they are indexed (ADR-067).
+            # A database from before the meta existed was made with FlagEmbedding.
+            stored_model = db.get_meta("vec_model") or f"{active_cfg.embedding_model}\0{active_cfg.embedding_dim}"
+            if stored_model != model_id:
+                db.clear_all_vectors()
+                for other in db.list_indexed_branches():
+                    db.set_meta(f"vec_pending:{other}", "model-changed")
+                db.set_meta("vec_model", model_id)
+                db.commit_structure()
+                vectors_were_pending = True
+            elif db.get_meta("vec_model") is None:
+                db.set_meta("vec_model", model_id)
         if vectors_were_pending and vec_on:
             # an earlier run stopped in this phase: every node of the branch is a candidate
             # (those already done are skipped by their key)

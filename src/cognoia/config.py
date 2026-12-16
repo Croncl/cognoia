@@ -38,6 +38,10 @@ class CognoiaConfig:
 
     mode: str = "standard"  # "standard" | "light" | "team"
     embedding_model: str = "BAAI/bge-m3"
+    # How BGE-M3 runs: "flagembedding" (torch), "onnx" (int8, ONNX Runtime, no torch) or "auto"
+    # (the one installed, preferring FlagEmbedding: ONNX loses ~2 points of hit@6). Switching
+    # re-encodes every vector; until then search runs lexical-only (ADR-067).
+    embedding_backend: str = "auto"
     embedding_dim: int = 1024
     use_vec: bool = True
     max_file_bytes: int = 1_048_576
@@ -129,6 +133,7 @@ def load_config(repo_root: Path) -> CognoiaConfig:
     return CognoiaConfig(
         mode=str(raw.get("mode", defaults.mode)),
         embedding_model=str(raw.get("embedding_model", defaults.embedding_model)),
+        embedding_backend=str(raw.get("embedding_backend", defaults.embedding_backend)),
         embedding_dim=int(raw.get("embedding_dim", defaults.embedding_dim)),
         use_vec=bool(raw.get("use_vec", defaults.use_vec)),
         max_file_bytes=int(raw.get("max_file_bytes", defaults.max_file_bytes)),
