@@ -133,7 +133,7 @@ Tool calls (`query_brain`, `inspect_context`, `remember`, …) also show up in t
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | everything `ok` |
 | Terminal | `cognoia stats` | symbols, memories and estimated token savings |
-| Browser | `cognoia view` | Grafo (symbols, memories and history), Arquitetura and Dados e IA tabs, plus Mapa on large projects (stops 30 s after you close the tab) |
+| Browser | `cognoia view` | Grafo (symbols, memories and history), Arquitetura (with folder drill-down, calls per arrow and impact) and Dados e IA tabs (stops 30 s after you close the tab) |
 
 ### 5. Day to day
 
@@ -304,7 +304,7 @@ cognoia sources remove redis
 
 cognoia query "event loop" --source redis
 cognoia stats --source redis
-cognoia view --source redis              # viewer, with the Mapa tab for large sources
+cognoia view --source redis              # viewer; large sources open on the Arquitetura tab
 cognoia diagram --source redis
 ```
 
@@ -520,8 +520,7 @@ cognoia query "event loop" --source redis
 cognoia impact
 cognoia tour
 
-# Opens the local web viewer in the browser: Grafo, Arquitetura and Dados e IA tabs and,
-# on large projects, Mapa (folders in levels).
+# Opens the local web viewer in the browser: Grafo, Arquitetura and Dados e IA tabs.
 # Stops by itself 30 s after you close the tab (or with Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # does not stop when the tab closes
@@ -560,6 +559,15 @@ The health check covers SQLite integrity, schema migration (useful after a `git 
 ### Architecture (`cognoia diagram` and the Architecture tab)
 
 A simple map of the project, built from the graph with no LLM and no tokens spent: folders in layers (users above what they use), files inside them and the links between folders, counting calls, imports and table uses. In the viewer it is the **Arquitetura** tab: hover a box to see that file's links, and click "Abrir no grafo" to see its symbols.
+
+**Moving around the diagram:**
+
+- **Enter a folder:** double-click the box (or the group), or the "Entrar na pasta" (enter folder) button in the side panel. The path at the top goes back to any level, and Backspace goes up one. The location is kept in the link (`#arquitetura:src/app`), so you can share or reload it.
+- **Links outside the folder:** inside a folder, each box shows ↗ (links that leave the folder) and ↙ (links that come from outside).
+- **Click an arrow** to list the calls, imports and inheritances behind it, with source function, target and line (up to 300). Click one to open it in the graph. Inferred links (INFERRED) only show with that option on.
+- **Impact of changes:** in the side panel section, click **Pintar** (paint) to color the diagram with what the uncommitted changes affect (the same as `cognoia impact`): red for changed files, strong orange for files that use something changed directly and light orange for files affected further away. The field starts as `HEAD`; change it to another ref (`main`, `HEAD~3`) to compare against it. **Limpar** (clear) goes back to normal.
+
+The exported HTML (`cognoia view --export`) keeps the diagram but cannot enter folders, list calls or paint impact, which need the server.
 
 ```bash
 cognoia diagram                    # layers, folders, links and what to review (text)
@@ -651,18 +659,16 @@ In the viewer, the **Tour guiado** section of the Grafo tab has **Começar o tou
 
 The search box of the Grafo tab is fuzzy: several words must all match (`git ctx`), and each may match the whole name, its start, the start of a part (`camelCase`, `snake_case`), its middle, its initials (`ggc` → `get_git_context`) or letters with gaps (`idxrepo` → `index_repository`). Names weigh more than paths, and paths more than bodies. Enter goes to the first result.
 
-### Large projects: Mapa tab
+### Large projects: Arquitetura tab
 
-The browser graph shows at most 3,000 symbols. For larger projects, the **Mapa** (map) tab shows the project by folders, in levels ([ADR-055](DECISIONS.md)):
+The browser graph shows at most 3,000 symbols. For larger projects, start from the **Arquitetura** tab ([ADR-065](DECISIONS.md)), which opens by itself when the graph would be cut:
 
-- Each box is a folder or file. **Its area grows with the number of symbols**, and its color shows the kind of content that dominates.
-- **Click a folder to enter it.** The path at the top, or Backspace, goes back one level.
-- **Hover or click a box** to see its links to the others. Thickness is the number of calls, imports and inheritances between the two. "Ligações principais" shows the level's 30 strongest links.
-- The side panel shows the box's most used symbols, where it points and who points at it.
-- **Abrir no grafo** (open in graph), or double-clicking a file, loads only that folder into the detailed graph, fast even on a huge project.
-- Folders too small to fit in a level (more than 150 boxes) are grouped as "(outros)".
+- Above 80 files, each box is a folder (marked with ▸). **Double-click** a folder, or "Entrar na pasta" (enter folder), to see what is inside it, down to the files.
+- Inside a folder, each box shows how many links leave the folder (↗) and how many come from outside it (↙).
+- **Click an arrow** to list the calls behind it, and click a call to open the function in the graph.
+- "Abrir no grafo" (open in graph) loads only that folder or file into the detailed graph. Above 50,000 symbols the graph only opens per folder.
 
-It is automatic: Mapa opens as the first tab when the project passes 3,000 symbols. Above 50,000 symbols the graph only opens per folder. Small projects still open on the graph. Each level is computed from a per-file index kept in memory until the database changes: on the Linux kernel's `fs/` (45k symbols), the first level takes 0.2 s and the next ones 0.01 s.
+On the Linux kernel's `fs/` (47k symbols), the root (75 folders) takes 0.9 s, entering a folder 0.3 to 0.4 s, and listing the 141 calls behind one arrow 0.01 s.
 
 The Diagnóstico, Arquitetura and Dados tabs were also tuned for large projects: on the same `fs/`, diagnostics take 15 s the first time (more than 10 minutes before) and are cached until the code or the memories change.
 
@@ -685,7 +691,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia diagram` | architecture, or data and AI with `--data` | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <file>`, `--source/-s <source>` |
 | `cognoia impact` | symbols changed since a commit and who depends on them, with the tests to run | `--base/-b <commit>` (default `HEAD`), `--depth/-d N` (1 to 6, default 3), `--json` |
 | `cognoia tour` | reading order: entry points, group centers and most used symbols, with the reason | `--limit/-n N` (3 to 30, default 12), `--json`, `--source/-s <source>` |
-| `cognoia view` | browser viewer: Grafo, Arquitetura, Dados e IA and Mapa (large projects) tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
+| `cognoia view` | browser viewer: Grafo, Arquitetura and Dados e IA tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
 | `cognoia setup <agent>` | installs skill, MCP and hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | `post-commit`, `post-checkout` and `post-merge` git hooks that keep the index fresh | |
 | `cognoia sync export` / `import` | memories as JSONL or chunks for Git | `--file/-f`, `--format jsonl\|chunks` |

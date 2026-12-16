@@ -102,16 +102,51 @@ def _folder_key(path: str, depth: int) -> str:
     return "/".join(parts[:depth]) or "."
 
 
-def _choose_module_keys(paths: list[str], max_modules: int) -> tuple[str, dict[str, str]]:
-    """Map each file to its module: the file itself, or the deepest folder level that fits."""
+def _choose_module_keys(paths: list[str], max_modules: int, scope: str = "") -> tuple[str, dict[str, str]]:
+    """Map each file to its module: the file itself, or the deepest folder level that fits.
+
+    Inside an open folder (`scope`), the files sitting directly in it stay files and only the
+    subfolders are collapsed: otherwise they would fold into one box equal to the folder itself.
+    """
     if len(paths) <= max_modules:
         return "file", {p: p for p in paths}
-    max_depth = max((len(PurePosixPath(p).parts) - 1 for p in paths), default=1)
-    for depth in range(max_depth, 0, -1):
-        mapping = {p: _folder_key(p, depth) for p in paths}
-        if len(set(mapping.values())) <= max_modules:
-            return "folder", mapping
-    return "folder", {p: _folder_key(p, 1) for p in paths}
+    min_depth = len(PurePosixPath(scope).parts) + 1 if scope else 1
+    loose = [p for p in paths if scope and len(PurePosixPath(p).parts) == min_depth]
+    nested = [p for p in paths if not (scope and len(PurePosixPath(p).parts) == min_depth)]
+    budget = max(max_modules - len(loose), 1)
+    mapping = {p: p for p in loose}
+    max_depth = max((len(PurePosixPath(p).parts) - 1 for p in nested), default=min_depth)
+    for depth in range(max_depth, min_depth - 1, -1):
+        keys = {p: _folder_key(p, depth) for p in nested}
+        if len(set(keys.values())) <= budget:
+            break
+    else:
+        keys = {p: _folder_key(p, min_depth) for p in nested}
+    mapping.update(keys)
+    if not nested:
+        return "file", mapping
+    return ("mixed" if loose else "folder"), mapping
+
+
+def _norm_scope(scope: str) -> str:
+    return scope.strip().strip("/") if scope.strip() not in ("", ".", "/") else ""
+
+
+def _in_module(path: str, module: str) -> bool:
+    return module in ("", ".") or path == module or path.startswith(module.rstrip("/") + "/")
+
+
+def _module_map(
+    db: CognoiaDB, branch: str, scope: str, include_tests: bool, max_modules: int
+) -> tuple[str, dict[str, str], set[str]]:
+    """(level, file -> module, every shown file of the project) for one view of the diagram."""
+    files = db.get_files_map(branch)
+    project = {
+        p for p, row in files.items() if row["kind"] in _SHOWN_FILE_KINDS and (include_tests or not is_test_path(p))
+    }
+    eligible = sorted(p for p in project if _in_module(p, scope))
+    level, module_of_file = _choose_module_keys(eligible, max_modules, scope)
+    return level, module_of_file, project
 
 
 def _layers(nodes: list[str], edges: dict[tuple[str, str], int]) -> tuple[dict[str, int], set[tuple[str, str]]]:
@@ -252,14 +287,14 @@ def _group_labels(groups: list[str]) -> dict[str, str]:
     return labels
 
 
-def _assign_layers(modules: list[str], level: str, layers: list[list[str]]) -> dict[str, int]:
+def _assign_layers(modules: list[str], kind_of: dict[str, str], layers: list[list[str]]) -> dict[str, int]:
     """Module -> index of the first configured layer matching it (folders match as `dir/`)."""
     if not layers:
         return {}
     specs = [pathspec.PathSpec.from_lines("gitignore", patterns) for patterns in layers]
     out: dict[str, int] = {}
     for m in modules:
-        probe = m if level == "file" else m.rstrip("/") + "/"
+        probe = m if kind_of[m] == "file" else m.rstrip("/") + "/"
         for i, spec in enumerate(specs):
             if spec.match_file(probe):
                 out[m] = i
@@ -349,22 +384,24 @@ def build_architecture(
     include_tests: bool = False,
     max_modules: int = MAX_MODULES,
     layers: list[list[str]] | None = None,
+    scope: str = "",
 ) -> dict[str, Any]:
-    """Module-level map of the project for `branch`.
+    """Module-level map of the project for `branch`, or of one folder of it (`scope`).
 
     Returns groups (folders), modules (files, or folders in a large repo) and weighted edges
     between modules, with a layer `rank` and an `order` inside each layer for drawing.
     `repo_root` enables summaries read from module docstrings on disk and, when `layers` is
     not given, the layers of `.cognoia/config.toml`. `diagnostics` lists cycles, layer
     violations, stable modules that depend on unstable ones and oversized modules.
+
+    With `scope` (a folder), only its files are drawn, split into subfolders when there are too
+    many; links that leave or enter the folder are counted per module as `ext_out` / `ext_in`.
+    This is how a large repository is explored: whole project by folders, then one folder deeper.
     """
     if layers is None:
         layers = load_config(repo_root).layers if repo_root is not None else []
-    files = db.get_files_map(branch)
-    eligible = sorted(
-        p for p, row in files.items() if row["kind"] in _SHOWN_FILE_KINDS and (include_tests or not is_test_path(p))
-    )
-    level, module_of_file = _choose_module_keys(eligible, max_modules)
+    scope = _norm_scope(scope)
+    level, module_of_file, project = _module_map(db, branch, scope, include_tests, max_modules)
 
     node_file: dict[str, str] = {}
     node_name: dict[str, str] = {}
@@ -378,11 +415,20 @@ def build_architecture(
             symbols[module_of_file[row["file_path"]]] += 1
 
     agg: dict[tuple[str, str], dict[str, Any]] = {}
+    ext_in: Counter[str] = Counter()
+    ext_out: Counter[str] = Counter()
     for edge in db.get_all_edges(branch):
         if edge["edge_type"] not in ARCH_EDGE_TYPES:
             continue
-        src = module_of_file.get(node_file.get(edge["src_id"], ""))
-        dst = module_of_file.get(node_file.get(edge["dst_id"], ""))
+        src_file, dst_file = node_file.get(edge["src_id"], ""), node_file.get(edge["dst_id"], "")
+        src = module_of_file.get(src_file)
+        dst = module_of_file.get(dst_file)
+        if scope and (src is None) != (dst is None):
+            if src is not None and dst_file in project:
+                ext_out[src] += 1
+            elif dst is not None and src_file in project:
+                ext_in[dst] += 1
+            continue
         if src is None or dst is None or src == dst:
             continue
         slot = agg.setdefault(
@@ -463,9 +509,10 @@ def build_architecture(
     instability = {
         m: round(fan_out[m] / (fan_in[m] + fan_out[m]), 2) if fan_in[m] + fan_out[m] else None for m in modules
     }
-    layer_of = _assign_layers(modules, level, layers)
+    kind_of = {m: "file" if level == "file" or m in module_of_file else "folder" for m in modules}
+    layer_of = _assign_layers(modules, kind_of, layers)
     # Descriptive only: roles by path rules are too rough to flag "wrong direction" links (ADR-060).
-    role_of = {m: path_role(m, is_folder=level != "file") for m in modules}
+    role_of = {m: path_role(m, is_folder=kind_of[m] == "folder") for m in modules}
     violations = {
         (a, b)
         for (a, b) in weights
@@ -501,7 +548,7 @@ def build_architecture(
             "id": m,
             "label": PurePosixPath(m).name or m,
             "path": m,
-            "kind": level,
+            "kind": kind_of[m],
             "group": group_of[m],
             "rank": module_rank[m],
             "order": module_order[m],
@@ -513,7 +560,9 @@ def build_architecture(
             "instability": instability[m],
             "layer": layer_of.get(m),
             "role": role_of[m],
-            "summary": summary_for(m, level),
+            "summary": summary_for(m, kind_of[m]),
+            "ext_in": ext_in[m],
+            "ext_out": ext_out[m],
         }
         for m in modules
     ]
@@ -534,16 +583,19 @@ def build_architecture(
     ]
     return {
         "branch": branch,
-        "level": level,
+        "level": "folder" if level == "mixed" else level,
+        "scope": scope,
         "include_tests": include_tests,
         "totals": {
-            "files": len(eligible),
+            "files": len(module_of_file),
             "modules": len(out_modules),
             "hidden_modules": hidden,
             "edges": len(agg),
             "shown_edges": len(out_edges),
             "cycle_edges": len(module_cycle),
             "upward_edges": len(upward),
+            "ext_in": sum(ext_in.values()),
+            "ext_out": sum(ext_out.values()),
         },
         "groups": out_groups,
         "modules": out_modules,
@@ -555,6 +607,59 @@ def build_architecture(
             symbols, fan_in, fan_out, instability,
         ),
     }
+
+
+EDGE_LINKS_LIMIT = 300
+
+
+def edge_links(
+    db: CognoiaDB,
+    branch: str,
+    src: list[str],
+    dst: list[str],
+    *,
+    scope: str = "",
+    include_tests: bool = False,
+    max_modules: int = MAX_MODULES,
+    limit: int = EDGE_LINKS_LIMIT,
+) -> dict[str, Any]:
+    """The symbol-level links behind one arrow of the diagram: who in `src` uses what in `dst`.
+
+    `src` / `dst` are module ids of the same view (`scope`, `include_tests`) of `build_architecture`;
+    several ids sum a folder-to-folder arrow. Modules are resolved with the view's own file mapping,
+    since a folder box at one depth does not contain the deeper folders drawn as their own boxes.
+    """
+    _, module_of_file, _ = _module_map(db, branch, _norm_scope(scope), include_tests, max_modules)
+    src_set, dst_set = set(src), set(dst)
+    src_files = sorted(f for f, m in module_of_file.items() if m in src_set)
+    dst_files = sorted(f for f, m in module_of_file.items() if m in dst_set)
+    if not src_files or not dst_files:
+        return {"total": 0, "links": []}
+    types = sorted(ARCH_EDGE_TYPES)
+    db.struct_conn.execute("CREATE TEMP TABLE IF NOT EXISTS _arch_src(path TEXT PRIMARY KEY)")
+    db.struct_conn.execute("CREATE TEMP TABLE IF NOT EXISTS _arch_dst(path TEXT PRIMARY KEY)")
+    try:
+        db.struct_conn.executemany("INSERT INTO _arch_src VALUES (?)", [(f,) for f in src_files])
+        db.struct_conn.executemany("INSERT INTO _arch_dst VALUES (?)", [(f,) for f in dst_files])
+        rows = db.struct_conn.execute(
+            f"""
+            SELECT e.edge_type, e.confidence, s.id AS src_id, s.name AS src_name, sf.path AS src_path,
+                   s.start_line AS src_line, d.id AS dst_id, d.name AS dst_name, df.path AS dst_path,
+                   d.start_line AS dst_line, d.kind AS dst_kind
+            FROM code_edges e
+            JOIN code_nodes s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
+            JOIN code_nodes d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
+            WHERE s.branch = ? AND e.edge_type IN ({",".join("?" * len(types))})
+              AND sf.path IN (SELECT path FROM _arch_src) AND df.path IN (SELECT path FROM _arch_dst)
+              AND sf.path != df.path
+            ORDER BY sf.path, s.start_line, df.path, d.start_line
+            """,
+            (branch, *types),
+        ).fetchall()
+    finally:
+        db.struct_conn.execute("DELETE FROM _arch_src")
+        db.struct_conn.execute("DELETE FROM _arch_dst")
+    return {"total": len(rows), "links": [dict(r) for r in rows[:limit]]}
 
 
 def _group_name(group: dict[str, Any]) -> str:

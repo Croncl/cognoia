@@ -499,6 +499,7 @@
 - **Verificação:** `tests/test_sources.py` (gitingest, travessia, nomes, pasta, arquivo único, vetores por pasta, job, MCP com `source`, CLI).
 
 ### ADR-055 — Mapa por Pastas para Repositórios Grandes
+- **Status:** a aba Mapa foi removida (substituída pelo ADR-065). Continuam valendo `/api/graph?path=`, `needs_scope` e as correções do diagnóstico.
 - **Origem:** o grafo do navegador para em 3000 símbolos (ADR-033). Um repositório de 50 mil ou 600 mil símbolos precisa de uma visão geral e de um jeito de descer até o detalhe sem carregar tudo.
 - **Decisão:** `ast_engine/folder_map.py`. `FolderIndex` guarda, por arquivo, o número de símbolos e o número de ligações de código para cada outro arquivo (uma consulta agregada). Um nível de qualquer pasta é uma soma sobre esse índice, sem tocar nos símbolos: `folder_level` (filhos com símbolos, arquivos, memórias e ligações; no máximo 150 caixas, o resto vira "(outros)"; as 400 ligações mais fortes) e `folder_detail` (símbolos mais usados, para onde aponta, quem aponta para cá).
 - **Viewer:** rotas `/api/map` e `/api/map/detail`; aba **Mapa** (treemap, área ∝ símbolos, ligações ao passar o mouse, migalhas, Backspace sobe); `/api/graph?path=` devolve o grafo só daquela pasta, com as duas pontas de cada ligação dentro dela. A aba Mapa abre sozinha quando o projeto passa de 3000 símbolos; acima de 50 mil, `/api/graph` sem caminho devolve `needs_scope` em vez de cortar. Projetos pequenos não mudam.
@@ -583,6 +584,17 @@
 - **Medido (127 perguntas, `qwen3.5:4b`, cerca de 2,7 s cada):** hit@6 de memórias 25/27; de código, 22/100 no híbrido e 8/100 só com texto. Nas perguntas de código, trechos de documentação ocupam em média 3,5 dos 6 primeiros lugares; sem eles, 44/100. O conjunto manual continua em 77% no híbrido, mas foi escrito por quem conhece o código.
 - **Próximo passo (não feito):** limitar quantos trechos de documentação entram no top-k de uma busca de código, medido com este conjunto.
 - **Verificação:** `tests/test_eval_gen.py` (alvos sem testes e sem funções curtas, ordem igual com a mesma seed, filtro de vazamento, limite de chamadas, `--append` sem repetir alvos, arquivo lido por `load_cases`), com o LLM falso.
+
+### ADR-065 — Arquitetura no Lugar do Mapa: Entrar em Pastas, Chamadas por Seta, Impacto Pintado
+- **Origem:** no uso, o Mapa (treemap, ADR-055) foi achado confuso e pouco útil. Duas visões do mesmo projeto por pastas dividiam o esforço. Decisão do usuário: remover o Mapa e tornar o diagrama de arquitetura útil no dia a dia.
+- **Removido:** `ast_engine/folder_map.py`, `static/map.js`, `/api/map`, `/api/map/detail` e `tests/test_folder_map.py`. Os avisos do grafo que apontavam para o Mapa agora apontam para a aba Arquitetura, que abre sozinha quando o grafo ficaria cortado (mais de 3000 símbolos).
+- **Entrar numa pasta:** `build_architecture(..., scope=)` limita o diagrama a uma pasta. Dentro dela, os arquivos soltos continuam arquivos e só as subpastas são agrupadas pelo limite de 80 caixas; antes, tudo virava uma caixa igual à própria pasta. Cada módulo traz `kind` (file/folder) e as ligações com fora da pasta (`ext_in`, `ext_out`). No viewer: duplo clique, "Entrar na pasta", caminho no topo, Backspace e `#arquitetura:<pasta>` no link.
+- **Resolução exata dos módulos:** quando subpastas viram caixas próprias, uma caixa de pasta rasa só contém os arquivos diretos dela. Casar por prefixo de caminho errava isso, então `_module_map` devolve o módulo de cada arquivo, usado pelo diagrama, pelas camadas e pela lista de chamadas.
+- **Chamadas por seta:** `edge_links(src, dst)` (rota `/api/architecture/edge`) lista as ligações de símbolo por trás de uma seta, com origem, destino e linha, até 300, usando tabelas temporárias com os arquivos de cada ponta.
+- **Impacto pintado:** `diff_impact` ganhou `per_file` (alterados, afetados e menor distância por arquivo, sem o corte de 300 das listas). A aba pinta cada caixa: alterado, uso direto, afetado mais longe.
+- **Export estático:** sem servidor, o diagrama aparece, mas entrar em pastas, listar chamadas e pintar impacto ficam escondidos.
+- **Medido no `fs/` do Linux (47 mil símbolos):** raiz 0,9 s (75 pastas, 272 ligações); `ext4` 0,3 s (71 arquivos, 823 ligações para fora); `btrfs` 0,4 s (113 arquivos); as 141 chamadas de uma seta em `nfs` 0,01 s.
+- **Verificação:** `tests/test_viewer_scope.py` (escopo, ligações para fora, arquivos soltos e subpastas, chamadas por seta com direção, tabelas temporárias esvaziadas), `per_file` em `tests/test_impact.py`, e o viewer conferido num navegador headless (entrar, subir, seta, pintar, sem erros de JS).
 
 ---
 

@@ -133,7 +133,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | tudo `ok` |
 | Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
-| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura e Dados e IA, mais Mapa em projetos grandes (encerra 30 s após fechar a aba) |
+| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura (com entrada em pastas, chamadas por seta e impacto) e Dados e IA (encerra 30 s após fechar a aba) |
 
 ### 5. No dia a dia
 
@@ -304,7 +304,7 @@ cognoia sources remove redis
 
 cognoia query "event loop" --source redis
 cognoia stats --source redis
-cognoia view --source redis              # viewer, com a aba Mapa para fontes grandes
+cognoia view --source redis              # viewer; fontes grandes abrem na aba Arquitetura
 cognoia diagram --source redis
 ```
 
@@ -520,8 +520,7 @@ cognoia query "event loop" --source redis
 cognoia impact
 cognoia tour
 
-# Abre o visualizador web local no navegador: abas Grafo, Arquitetura, Dados e IA e,
-# em projetos grandes, Mapa (pastas em níveis).
+# Abre o visualizador web local no navegador: abas Grafo, Arquitetura e Dados e IA.
 # Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # não encerra ao fechar a aba
@@ -560,6 +559,15 @@ A verificação de saúde cobre integridade do SQLite, migração do schema (út
 ### Arquitetura (`cognoia diagram` e aba Arquitetura)
 
 Um mapa simples do projeto, montado a partir do grafo, sem LLM e sem gastar tokens: pastas em camadas (quem usa fica acima de quem é usado), arquivos dentro delas e as ligações entre pastas, com a contagem de chamadas, imports e usos de tabela. No viewer, é a aba **Arquitetura**: passe o mouse numa caixa para ver as ligações daquele arquivo, e clique em "Abrir no grafo" para ver os símbolos dele.
+
+**Navegar no diagrama:**
+
+- **Entrar numa pasta:** duplo clique na caixa (ou no grupo), ou o botão "Entrar na pasta" no painel lateral. O caminho no topo volta a qualquer nível, e Backspace sobe um. O endereço fica no link (`#arquitetura:src/app`), então dá para compartilhar ou recarregar.
+- **Ligações com fora da pasta:** dentro de uma pasta, cada caixa mostra ↗ (ligações que saem para fora) e ↙ (que chegam de fora).
+- **Clicar numa seta** lista as chamadas, imports e heranças por trás dela, com função de origem, destino e linha (até 300). Clique numa delas para abrir no grafo. As ligações deduzidas (INFERRED) só aparecem com a opção correspondente ligada.
+- **Impacto das mudanças:** na seção do painel lateral, clique em **Pintar** para colorir o diagrama com o que as mudanças não commitadas afetam (o mesmo de `cognoia impact`): vermelho para arquivos alterados, laranja forte para os que usam algo alterado diretamente e laranja claro para os afetados mais longe. O campo vem com `HEAD`; troque por outro ref (`main`, `HEAD~3`) para comparar com ele. **Limpar** volta ao normal.
+
+O HTML exportado (`cognoia view --export`) mantém o diagrama, mas sem entrar em pastas, listar chamadas ou pintar impacto, que precisam do servidor.
 
 ```bash
 cognoia diagram                    # camadas, pastas, ligações e o que revisar (texto)
@@ -651,18 +659,16 @@ No viewer, a seção **Tour guiado** da aba Grafo tem **Começar o tour** e os b
 
 A caixa de busca da aba Grafo é aproximada: várias palavras precisam aparecer todas (`git ctx`), e cada uma pode bater no nome por inteiro, no começo, no começo de uma parte (`camelCase`, `snake_case`), no meio, pelas iniciais (`ggc` → `get_git_context`) ou com letras salteadas (`idxrepo` → `index_repository`). Nomes valem mais que caminhos, e caminhos mais que o corpo. Enter vai para o primeiro resultado.
 
-### Projetos grandes: aba Mapa
+### Projetos grandes: aba Arquitetura
 
-O grafo do navegador mostra no máximo 3000 símbolos. Para projetos maiores, a aba **Mapa** mostra o projeto por pastas, em níveis ([ADR-055](DECISIONS.md)):
+O grafo do navegador mostra no máximo 3000 símbolos. Para projetos maiores, comece pela aba **Arquitetura** ([ADR-065](DECISIONS.md)), que abre sozinha quando o grafo ficaria cortado:
 
-- Cada caixa é uma pasta ou arquivo. **A área cresce com o número de símbolos**, e a cor indica o tipo de conteúdo que predomina.
-- **Clique numa pasta para entrar nela.** O caminho no topo, ou Backspace, volta um nível.
-- **Passe o mouse ou clique numa caixa** para ver as ligações dela com as outras. A espessura é o número de chamadas, imports e heranças entre as duas. "Ligações principais" mostra as 30 mais fortes do nível.
-- O painel lateral mostra os símbolos mais usados da caixa, para onde ela aponta e quem aponta para ela.
-- **Abrir no grafo** (ou duplo clique num arquivo) carrega só aquela pasta no grafo detalhado, rápido mesmo num projeto enorme.
-- Pastas pequenas demais para caber num nível (mais de 150 caixas) são reunidas em "(outros)".
+- Acima de 80 arquivos, cada caixa é uma pasta (marcada com ▸). **Duplo clique** numa pasta, ou "Entrar na pasta", mostra o que há dentro dela, e assim por diante até os arquivos.
+- Dentro de uma pasta, cada caixa mostra quantas ligações saem para fora dela (↗) e quantas chegam de fora (↙).
+- **Clique numa seta** para ver as chamadas por trás dela, e clique numa chamada para abrir a função no grafo.
+- "Abrir no grafo" carrega só aquela pasta ou arquivo no grafo detalhado. Acima de 50 mil símbolos, o grafo só abre por pasta.
 
-É automático: o Mapa abre como primeira aba quando o projeto passa de 3000 símbolos. Acima de 50 mil símbolos, o grafo só abre por pasta. Projetos pequenos continuam abrindo no grafo. Cada nível é calculado de um índice por arquivo, guardado em memória até o banco mudar: no `fs/` do Linux (45 mil símbolos), o primeiro nível leva 0,2 s e os seguintes 0,01 s.
+No `fs/` do Linux (47 mil símbolos), a raiz (75 pastas) leva 0,9 s, entrar numa pasta leva 0,3 a 0,4 s e listar as 141 chamadas de uma seta leva 0,01 s.
 
 As abas Diagnóstico, Arquitetura e Dados também foram ajustadas para projetos grandes: no mesmo `fs/`, o diagnóstico leva 15 s na primeira vez (antes passava de 10 minutos) e fica em cache até o código ou as memórias mudarem.
 
@@ -685,7 +691,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>`, `--source/-s <fonte>` |
 | `cognoia impact` | símbolos alterados desde um commit e quem depende deles, com os testes a rodar | `--base/-b <commit>` (padrão `HEAD`), `--depth/-d N` (1 a 6, padrão 3), `--json` |
 | `cognoia tour` | roteiro de leitura: pontos de entrada, centros de grupo e mais usados, com o motivo | `--limit/-n N` (3 a 30, padrão 12), `--json`, `--source/-s <fonte>` |
-| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA e Mapa (projetos grandes) | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
+| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura e Dados e IA | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
 | `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
 | `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |

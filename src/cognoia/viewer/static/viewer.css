@@ -208,29 +208,22 @@ button.btn { cursor: pointer; font: inherit; font-size: 12px; }
 #helptip ul { margin: 6px 0; padding-left: 16px; } #helptip li { margin: 3px 0; }
 #helptip b { font-weight: 600; } #helptip code { font-size: 11px; }
 
-/* ---------- Mapa (folder map, ADR-055) ---------- */
-#map { width: 100%; height: 100%; display: block; user-select: none; }
+/* ---------- Arquitetura: folder trail, impact overlay, calls behind an arrow (ADR-065) ---------- */
 .crumbs { font-size: 13px; line-height: 1.6; word-break: break-all; }
 .crumbs a { color: var(--accent); cursor: pointer; } .crumbs a:hover { text-decoration: underline; }
-.crumbs a:last-child { color: var(--text); font-weight: 600; }
-.m-box { cursor: pointer; }
-.m-box rect { fill: var(--box); stroke: var(--box-line); stroke-width: 1; }
-.m-box.code rect { fill: hsl(var(--h) var(--g-sat) var(--g-light) / .16); stroke: hsl(var(--h) var(--g-sat) var(--g-light) / .7); }
-.m-box.dir rect { stroke-width: 1.6; }
-.m-box.other rect { stroke-dasharray: 4 3; fill: var(--bg); }
-.m-box.other { cursor: default; }
-.m-box:hover rect, .m-box.sel rect { stroke: var(--accent); stroke-width: 2.4; }
-.m-box.dim { opacity: .35; }
-.m-name { font-size: 12px; font-weight: 600; fill: var(--text); pointer-events: none; }
-.m-sub { font-size: 11px; fill: var(--muted); pointer-events: none; }
-.mk-mem { fill: var(--k-mem); }
-.m-link { fill: none; stroke: var(--accent); opacity: .85; }
-.m-link.in { stroke: var(--e-imports); stroke-dasharray: 5 4; }
-.m-link.faint { stroke: var(--muted); opacity: .28; }
-.mm-arrow.out { fill: var(--accent); } .mm-arrow.in { fill: var(--e-imports); } .mm-arrow.faint { fill: var(--muted); opacity: .4; }
-.m-detail h3 { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); word-break: break-all; }
-.m-detail h4 { margin: 14px 0 4px; font-size: 11px; font-weight: 600; } .m-detail h4 small { font-weight: 400; color: var(--muted); }
-.lg-box.lg-other { border-style: dashed; }
+.crumbs b { font-weight: 600; }
+.am-ext { fill: var(--muted); font-size: 10px; }
+.ag.enter { cursor: zoom-in; }
+#arch.a-impact:not(.afocus) .am:not([data-imp]) text { opacity: .4; }
+#arch.a-impact:not(.afocus) .am:not([data-imp]) .am-box { stroke-opacity: .35; }
+#arch.a-impact:not(.afocus) .ae { opacity: .22; }
+.am[data-imp="c"] .am-box { fill: color-mix(in srgb, var(--alert) 26%, var(--box)); stroke: var(--alert) !important; stroke-width: 2.4; }
+.am[data-imp="1"] .am-box { fill: color-mix(in srgb, var(--warn) 28%, var(--box)); stroke: var(--warn) !important; stroke-width: 2; }
+.am[data-imp="2"] .am-box { fill: color-mix(in srgb, var(--warn) 12%, var(--box)); stroke: var(--warn) !important; }
+.calls .link { flex-wrap: wrap; font-size: 12px; }
+.calls .link code { font-size: 11.5px; }
+.calls .c-arrow { color: var(--muted); }
+.calls small { width: 100%; margin-left: 0 !important; }
 
 /* diff impact (ADR-059): changed rows in red, dependents in amber fading with distance */
 .inline-form { display: flex; gap: 6px; margin-bottom: 6px; }

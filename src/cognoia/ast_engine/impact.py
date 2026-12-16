@@ -122,6 +122,12 @@ def diff_impact(
     impacted = sorted((n for n in depth if depth[n] > 0), key=lambda n: (depth[n], nodes[n]["file_path"], n))
     changed_entries = [entry(n) for n in sorted(changed, key=lambda n: (nodes[n]["file_path"], n))]
     impacted_entries = [entry(n) for n in impacted]
+    # Per file, uncapped: the architecture diagram paints every box, even past _MAX_LISTED.
+    per_file: dict[str, dict[str, int]] = {}
+    for nid, d in depth.items():
+        f = per_file.setdefault(nodes[nid]["file_path"], {"changed": 0, "impacted": 0, "min_depth": d})
+        f["changed" if d == 0 else "impacted"] += 1
+        f["min_depth"] = min(f["min_depth"], d)
     return {
         "available": True,
         "base": base,
@@ -129,6 +135,7 @@ def diff_impact(
         "unindexed_files": sorted(p for p in lines if p not in by_file),
         "changed": changed_entries[:_MAX_LISTED],
         "impacted": impacted_entries[:_MAX_LISTED],
+        "per_file": per_file,
         "counts": {
             "files": len(lines),
             "changed": len(changed_entries),

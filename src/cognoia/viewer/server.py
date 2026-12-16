@@ -16,14 +16,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from cognoia.ast_engine.architecture import build_architecture
+from cognoia.ast_engine.architecture import build_architecture, edge_links
 from cognoia.ast_engine.data_view import build_data_view
-from cognoia.ast_engine.folder_map import (
-    FolderIndex,
-    build_folder_index,
-    folder_detail,
-    folder_level,
-)
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
 from cognoia.config import memory_db_path, structure_db_path
 from cognoia.git_bridge.diff import get_git_context
@@ -47,7 +41,7 @@ def _render_html(
     page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
     css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
     js = "\n".join(
-        (_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js", "map.js")
+        (_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js")
     )
     if embedded_data is not None:
         js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
@@ -173,11 +167,6 @@ def build_viewer_payload(
         }
 
 
-# One FolderIndex per database, rebuilt when the index changes (structure.db or its WAL).
-_MAP_CACHE: dict[tuple[str, str], tuple[tuple[float, float], FolderIndex]] = {}
-_MAP_LOCK = threading.Lock()
-
-
 def _db_stamp(root: Path) -> tuple[float, float]:
     db_path = structure_db_path(root)
     wal = db_path.with_name(db_path.name + "-wal")
@@ -207,33 +196,6 @@ def _cached_diagnostics(root: Path) -> dict[str, Any]:
             diag = analyze_graph_diagnostics(db, branch)
         _DIAG_CACHE[key] = (stamp, diag)
         return diag
-
-
-def _folder_index(root: Path, db: CognoiaDB, branch: str, stamp: tuple[float, float]) -> FolderIndex:
-    key = (str(root), branch)
-    with _MAP_LOCK:
-        hit = _MAP_CACHE.get(key)
-        if hit is not None and hit[0] == stamp:
-            return hit[1]
-        idx = build_folder_index(db, branch)
-        _MAP_CACHE[key] = (stamp, idx)
-        return idx
-
-
-def build_map_payload(repo_root: Path, path: str = "", *, detail: bool = False) -> dict[str, Any]:
-    """One level of the folder map (or the detail of one box), see `folder_map`."""
-    root = repo_root.resolve()
-    git_ctx = get_git_context(root)
-    stamp = _db_stamp(root)  # before opening: our own connection would touch the WAL
-    with CognoiaDB(root, enable_vec=False) as db:
-        idx = _folder_index(root, db, git_ctx.branch, stamp)
-        if detail:
-            return folder_detail(db, idx, path)
-        level = folder_level(idx, path)
-        level["total_symbols"] = idx.total_symbols
-        level["graph_limit"] = VIEWER_MAX_SYMBOLS
-        level["scope_limit"] = VIEWER_SCOPE_SYMBOLS
-        return level
 
 
 def _svg_node_color(kind: str, status: str | None = None) -> str:
@@ -495,17 +457,6 @@ def make_viewer_handler(
                 self._send_json(build_viewer_payload(resolved, path=(query.get("path") or [""])[0]))
                 return
 
-            if url.path in ("/api/map", "/api/map/detail"):
-                try:
-                    payload = build_map_payload(
-                        resolved, (query.get("path") or [""])[0], detail=url.path.endswith("/detail")
-                    )
-                except KeyError as exc:
-                    self._send_json({"error": str(exc.args[0])}, HTTPStatus.NOT_FOUND)
-                    return
-                self._send_json(payload)
-                return
-
             if self.path == "/api/graph.svg":
                 svg_bytes = render_graph_svg(resolved).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -521,11 +472,26 @@ def make_viewer_handler(
                 return
 
             if url.path == "/api/architecture":
-                tests = parse_qs(url.query).get("tests", ["0"])[0] == "1"
+                tests = query.get("tests", ["0"])[0] == "1"
+                scope = (query.get("scope") or [""])[0]
                 git_ctx = get_git_context(resolved)
                 with CognoiaDB(resolved, enable_vec=False) as db:
-                    arch = build_architecture(db, git_ctx.branch, resolved, include_tests=tests)
+                    arch = build_architecture(db, git_ctx.branch, resolved, include_tests=tests, scope=scope)
                 self._send_json(arch)
+                return
+
+            if url.path == "/api/architecture/edge":
+                git_ctx = get_git_context(resolved)
+                with CognoiaDB(resolved, enable_vec=False) as db:
+                    links = edge_links(
+                        db,
+                        git_ctx.branch,
+                        query.get("src") or [],
+                        query.get("dst") or [],
+                        scope=(query.get("scope") or [""])[0],
+                        include_tests=query.get("tests", ["0"])[0] == "1",
+                    )
+                self._send_json(links)
                 return
 
             if url.path == "/api/data":

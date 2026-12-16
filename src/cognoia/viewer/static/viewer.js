@@ -471,12 +471,12 @@ function renderSidebar() {
   const D = S.data, st = D.stats || {};
   $('branch').textContent = 'branch ' + D.branch;
   const T = D.truncated, N = D.needs_scope, fmtN = (v) => v.toLocaleString('pt-BR');
-  const toMap = ' <a href="#mapa" data-to-map>Escolha uma parte no Mapa</a>.';
+  const toArch = ' <a href="#arquitetura" data-to-arch>Escolha uma pasta na aba Arquitetura</a>.';
   let note = '';
-  if (N) note = `Projeto grande demais para desenhar de uma vez (${fmtN(N.total_symbols)} símbolos).` + toMap;
+  if (N) note = `Projeto grande demais para desenhar de uma vez (${fmtN(N.total_symbols)} símbolos).` + toArch;
   else if (D.scope) note = `Mostrando só <b>${esc(D.scope)}</b>` + (T ? `: ${fmtN(T.shown_symbols)} de ${fmtN(T.total_symbols)} símbolos (os com memórias e os mais conectados).` : '.')
-    + ` <a href="/#mapa:${encodeURIComponent(D.scope)}">Voltar ao mapa</a> · <a href="/">projeto inteiro</a>`;
-  else if (T) note = `Projeto grande: mostrando ${fmtN(T.shown_symbols)} de ${fmtN(T.total_symbols)} símbolos (os com memórias e os mais conectados). Para o resto, use a busca do agente (/cg) ou o Mapa.`;
+    + ` <a href="/#arquitetura:${encodeURIComponent(D.scope)}">Ver na arquitetura</a> · <a href="/">projeto inteiro</a>`;
+  else if (T) note = `Projeto grande: mostrando ${fmtN(T.shown_symbols)} de ${fmtN(T.total_symbols)} símbolos (os com memórias e os mais conectados).` + toArch;
   $('trunc-note').hidden = !note;
   $('trunc-note').innerHTML = note;
   const alerts = [...S.alerts.values()].filter((a) => a.some((x) => x.level === 'high')).length;
@@ -580,7 +580,14 @@ function openNode(id, path) {
   if (S.nodes.has(id)) { goTo(id); if (S.layout.rowById.has(id)) return; }
   openPath(path);
 }
-window.CognoiaViewer = { openPath, openNode, searchFor, fit: () => S.layout && fit(), select };
+// `partial`: the graph holds only part of the project, so a folder or file from the architecture
+// tab is opened as its own scoped page (?path=) instead of being looked up here.
+const partial = () => !EMBEDDED_DATA && !!S.data && !S.data.scope && !!(S.data.needs_scope || S.data.truncated);
+window.CognoiaViewer = { openPath, openNode, searchFor, fit: () => S.layout && fit(), select, partial };
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-to-arch]')) return;
+  e.preventDefault(); window.CognoiaTabs?.setTab('arch');
+});
 
 // ---------- presence: lets `cognoia view` stop when the last tab closes ----------
 if (!EMBEDDED_DATA) {
@@ -600,6 +607,8 @@ if (!EMBEDDED_DATA) {
   try { S.diag = EMBEDDED_DIAG || (S.data.needs_scope ? {} : await (await fetch('/api/diagnostics')).json()); } catch { S.diag = {}; }
   buildIndex(); renderSidebar(); render(); fit();
   if (params.get('node')) openNode(params.get('node'), scope);
+  // too big to draw whole: start on the architecture, which shows it by folders (ADR-065)
+  else if (partial() && !location.hash && !scope) window.CognoiaTabs?.start('arch');
 })();
 })();
 
@@ -634,14 +643,10 @@ const HELP = {
     '<ul><li><b>Em vermelho</b>: símbolos cujas linhas mudaram.</li>' +
     '<li><b>Em âmbar</b>: quem depende deles, por chamada, import, herança ou leitura de tabela, até 3 passos. Quanto mais fraco, mais longe.</li></ul>' +
     'Use antes de um commit para saber o que testar, ou com <code>main</code> para revisar uma branch inteira. As ligações deduzidas pelo nome também contam, então a lista pode ter alguns falsos positivos. Mesma coisa no terminal: <code>cognoia impact</code>.',
-  map: '<b>Mapa</b> mostra o projeto por pastas, para repositórios grandes demais para o grafo inteiro. Cada caixa é uma pasta ou arquivo; <b>a área cresce com o número de símbolos</b> e a cor indica o tipo de conteúdo que predomina.' +
-    '<ul><li><b>Clique numa pasta</b> para entrar nela; o caminho no topo (ou Backspace) volta.</li>' +
-    '<li><b>Passe o mouse ou clique</b> numa caixa para ver as ligações dela com as outras: a espessura é o número de chamadas, imports e heranças entre as duas.</li>' +
-    '<li><b>Ligações principais</b> mostra, apagadas, as 30 mais fortes do nível.</li>' +
-    '<li><b>Abrir no grafo</b> carrega só aquela pasta no grafo detalhado, rápido mesmo num projeto enorme.</li></ul>' +
-    'Pastas pequenas demais para caber são reunidas em “(outros)”. O mapa abre sozinho quando o projeto passa de alguns milhares de símbolos; em projetos pequenos o grafo continua sendo a primeira aba.',
-  mapuses: '<b>Usa</b>: para onde esta pasta ou arquivo aponta (chamadas, imports e heranças que saem daqui). <b>Usado por</b>: quem aponta para cá. O número é a quantidade de ligações entre os dois.' +
-    ' Muitas ligações saindo indicam dependência; muitas chegando indicam uma peça central, que quebra muita coisa se mudar.',
+  archimpact: 'Pinta no diagrama o que as mudanças ainda não commitadas tocam, comparando o código atual com o commit indicado (normalmente <code>HEAD</code>):' +
+    '<ul><li><b>Vermelho</b>: a caixa tem símbolos cujas linhas mudaram.</li>' +
+    '<li><b>Âmbar forte</b>: usa diretamente algo que mudou. <b>Âmbar fraco</b>: a 2 ou 3 passos.</li></ul>' +
+    'As outras caixas ficam apagadas. Serve para ver de uma vez quais partes do sistema uma mudança alcança; a lista símbolo a símbolo fica na aba Grafo e em <code>cognoia impact</code>.',
   symbol: '<b>Símbolo</b> é um nome definido no código. Em programação, a palavra costuma valer para qualquer nome: classe, função, método, variável, constante. <b>No Cognoia, entra no grafo só o que é definição de algo que se usa</b>:' +
     '<ul><li>função e método (inclusive arrow functions em JS/TS)</li><li>classe (e struct, object), interface (trait) e enum</li>' +
     '<li>tabela SQL, seção de documentação (§) e célula de notebook</li></ul>' +

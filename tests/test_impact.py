@@ -65,6 +65,9 @@ def test_changed_body_marks_symbol_and_its_dependents(tmp_path: Path) -> None:
     assert next(r for r in res["impacted"] if r["name"] == "test_run")["test"] is True
     assert res["unindexed_files"] == ["notes/new.py"]
     assert res["counts"]["tests"] >= 1
+    # per file, uncapped, for the architecture diagram (ADR-065)
+    assert res["per_file"]["core/store.py"] == {"changed": 1, "impacted": 0, "min_depth": 0}
+    assert res["per_file"]["core/service.py"]["min_depth"] == 1
 
     with CognoiaDB(tmp_path, enable_vec=False) as db:
         shallow = diff_impact(db, branch, tmp_path, max_depth=1)

@@ -19,7 +19,6 @@
   <header class="topbar">
     <span class="brand">Cognoia</span>
     <nav class="tabs" id="tabs">
-      <button data-tab="map" id="tab-map" hidden>Mapa</button>
       <button data-tab="graph" class="on">Grafo</button>
       <button data-tab="arch">Arquitetura</button>
       <button data-tab="data">Dados e IA</button>
@@ -120,35 +119,19 @@
         <div id="telemetry"></div>
       </details>
      </div>
-     <div id="side-map" hidden>
-      <section>
-        <div class="crumbs" id="m-crumbs"></div>
-        <p class="note" id="m-note"></p>
-      </section>
-      <section>
-        <label><input type="checkbox" id="m-main" checked /> Ligações mais fortes sempre visíveis</label>
-      </section>
-      <section id="m-detail" class="m-detail"></section>
-      <section>
-        <h3>Como ler <span class="qm" data-help="map"></span></h3>
-        <div class="legend">
-          <dl>
-            <dt><span class="lg-box"></span></dt><dd><b>Caixa</b>: pasta (▸) ou arquivo deste nível; a área cresce com o nº de símbolos <span class="qm" data-help="symbol"></span></dd>
-            <dt><span class="lg-box lg-other"></span></dt><dd>itens pequenos somados numa caixa só</dd>
-            <dt><span class="mk mem"></span></dt><dd>tem memória</dd>
-          </dl>
-          <h4>Ligações <small>(ao passar o mouse)</small></h4>
-          <dl>
-            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>o que ela usa; mais grossa = mais ligações</dd>
-            <dt><svg class="lg-line" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="3 3"/></svg></dt><dd>quem usa ela</dd>
-          </dl>
-          <p class="note">Clique numa pasta para entrar; a trilha no topo volta (ou Backspace). “Abrir no grafo” mostra os símbolos só daquela parte.</p>
-        </div>
-      </section>
-     </div>
      <div id="side-arch" hidden>
       <section>
+        <div class="crumbs" id="a-crumbs" hidden></div>
         <p class="note" id="a-note"></p>
+      </section>
+      <section id="a-impact-sec">
+        <h3>Impacto das mudanças <span class="qm" data-help="archimpact"></span></h3>
+        <div class="inline-form">
+          <input id="a-impact-base" type="text" value="HEAD" title="Comparar o código atual com este commit, branch ou tag" autocomplete="off" />
+          <button id="a-impact-run" class="btn">Pintar</button>
+          <button id="a-impact-clear" class="btn" hidden>Limpar</button>
+        </div>
+        <p class="note" id="a-impact-note"></p>
       </section>
       <section>
         <h3>Ligações</h3>
@@ -188,7 +171,7 @@
             <dt><svg class="lg-line cyc" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4" stroke-dasharray="7 4"/></svg></dt><dd>ponto mais fraco do ciclo: melhor lugar para cortá-lo <span class="qm" data-help="cut"></span></dd>
             <dt><svg class="lg-line viol" viewBox="0 0 22 8"><line x1="1" y1="4" x2="21" y2="4"/></svg></dt><dd>contra as camadas do <code>config.toml</code>: camada de baixo usando a de cima <span class="qm" data-help="layers"></span></dd>
           </dl>
-          <p class="note">De cima para baixo: quem chama fica acima de quem é chamado.</p>
+          <p class="note">De cima para baixo: quem chama fica acima de quem é chamado. Numa pasta aberta, <b>↗ n ↙ n</b> numa caixa conta as ligações que saem para fora da pasta e as que chegam de fora.</p>
         </div>
       </section>
       <section>
@@ -246,13 +229,6 @@
       </div>
       <div class="hint">Arraste para mover · roda do mouse para zoom · clique para fixar · Esc limpa</div>
      </div>
-     <div class="view" id="view-map" hidden>
-      <svg id="map" xmlns="http://www.w3.org/2000/svg">
-        <defs id="m-defs"></defs>
-        <g id="m-boxes"></g><g id="m-links"></g>
-      </svg>
-      <div class="hint">Clique numa pasta para entrar · passe o mouse para ver as ligações · duplo clique num arquivo abre no grafo</div>
-     </div>
      <div class="view" id="view-arch" hidden>
       <svg id="arch" xmlns="http://www.w3.org/2000/svg">
         <defs id="a-defs"></defs>
@@ -263,7 +239,7 @@
         <button id="az-in" title="Aumentar">+</button>
         <button id="az-fit" title="Ajustar à tela">Ajustar</button>
       </div>
-      <div class="hint">Passe o mouse numa caixa ou ligação · clique para detalhes e para abrir no grafo</div>
+      <div class="hint" id="a-hint">Passe o mouse numa caixa ou ligação · clique numa ligação para ver as chamadas · duplo clique numa pasta para entrar (Backspace volta)</div>
      </div>
      <div class="view" id="view-data" hidden>
       <svg id="dview" xmlns="http://www.w3.org/2000/svg">
