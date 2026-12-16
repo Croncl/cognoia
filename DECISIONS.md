@@ -644,6 +644,7 @@
   - Reindexação incremental com 500 arquivos alterados: 82,9 s → 48,6 s.
   - `--full` por cima do índice existente: 144 s, contra 140 s num banco vazio (a limpeza deixou de custar).
   - Índice completo do zero: 140 s com extração paralela.
+  - Cache de páginas do SQLite: o padrão de 2 MB não comporta os índices de um repositório grande, e cada INSERT relia páginas do SO. Com `PRAGMA cache_size = -65536` (64 MB por conexão, alocados conforme o uso), o índice completo do subconjunto caiu de 83 s para 72 s, e o tempo de sistema de 32 s para 5 s (medido depois da otimização de `_collect_imports`, por isso a base é 83 s e não 140 s). 256 MB ou `mmap_size` ganharam só mais 1 a 2 s; `synchronous = NORMAL` não mudou nada, porque são poucos commits.
 - **Não é bug do Cognoia, mas fica registrado:** um script que chama `index_repository` sem `if __name__ == "__main__":` faz o forkserver reimportar o script em cada processo; o pool falha (cai para extração em série) e a cópia reimportada reindexa o mesmo banco. O comando `cognoia` não tem esse problema.
 - **Pendente na época:** `vec_dense` (vec0) também apagava por `entity_id` varrendo a tabela; resolvido na ADR-069.
 - **Verificação:** `tests/test_fts_ids.py` (uma linha de FTS por entidade após reindex, superseção e redação; linhas sem mapa são mapeadas ao abrir; rowid reaproveitado não apaga outra entidade) e `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash`.

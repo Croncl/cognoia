@@ -66,6 +66,10 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA busy_timeout = 5000;")
+        # The default 2 MB page cache is outgrown by the indexes of a large repo: every insert
+        # rereads B-tree pages from the OS. 64 MB (allocated only as used) cut a 94k-node
+        # index from 83 s to 72 s and its system time from 32 s to 5 s (ADR-068).
+        conn.execute("PRAGMA cache_size = -65536;")
 
         if self._want_vec:
             try:

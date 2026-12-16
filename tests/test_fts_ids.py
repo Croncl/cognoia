@@ -68,3 +68,9 @@ def test_a_reused_rowid_is_not_deleted_for_another_entity(tmp_path: Path) -> Non
         )
         db.fts_delete("memory", ["gone"])
         assert ("memory", "kept") in _fts_rows(db)
+
+
+def test_connections_use_a_page_cache_sized_for_large_indexes(tmp_path: Path) -> None:
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        for conn in (db.struct_conn, db.mem_conn):
+            assert conn.execute("PRAGMA cache_size").fetchone()[0] == -65536
