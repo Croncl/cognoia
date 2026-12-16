@@ -249,6 +249,7 @@ Para desinstalar o comando da máquina (vale para todos os projetos): `uv tool u
 | Aviso de schema ou FTS | atualização via `git pull` | `cognoia doctor --health --fix` |
 | `🔒 N memórias não verificadas` ou memórias que não chegam ao agente | memórias vindas de fora, ou criadas antes desta versão | `cognoia memory review` e `cognoia memory verify` |
 | `remember` recusa salvar ("looks like it contains a secret") | o texto tem chave, token ou senha | descreva onde o segredo está, sem o valor |
+| `remember` ou `query_brain` falham com `database is locked` logo após um commit | versão anterior ao ADR-063 segurava a escrita enquanto o hook `post-commit` calculava vetores | atualize o Cognoia (`uv tool install --force -e ".[mcp,viewer,vec]"`) |
 
 ---
 

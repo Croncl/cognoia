@@ -569,6 +569,12 @@
 - **Decisão:** em `viewer.js`, cada palavra da busca precisa bater (E). Pontos por palavra: nome igual 100, começo do nome 85, começo de uma parte (camelCase, snake_case, ponto) 70, dentro do nome 55, iniciais (`ggc` → `get_git_context`) 50, letras salteadas num trecho de até 2,5× o tamanho da palavra 20 a 40, caminho 20, corpo 8. Ordena por pontos, depois pelo nome mais curto. A chave de busca de cada nó é calculada uma vez.
 - **Por que no navegador:** o viewer já tem todos os nós carregados; a busca do MCP (`query_brain`, FTS5 + vetores) não muda.
 
+### ADR-063 — Indexação Não Segura o Banco Enquanto o Modelo Codifica
+- **Origem:** logo depois de um commit, `remember` e `query_brain` falharam com `database is locked`. O hook `post-commit` rodava `cognoia index --diff`, e a escrita ficou presa por mais de um minuto.
+- **Causa:** em `embed_code_nodes`, a fase de reuso (`copy_code_vectors`, `set_vec_key`) gravava sem commit, e o SQLite abre a transação na primeira escrita. O modelo, carregado só no primeiro `encode`, subia e codificava o primeiro lote com a trava de escrita do `structure.db` aberta: dezenas de segundos na CPU, contra um `busy_timeout` de 5 s. O mesmo acontecia com a poda de vetores órfãos antes do backfill dos vetores das memórias, que só gravava tudo no fim.
+- **Decisão:** commit antes de qualquer codificação (depois da fase de reuso e da poda) e um commit por lote no backfill das memórias. Assim nenhuma trava de escrita fica aberta enquanto o modelo trabalha.
+- **Verificação:** `test_no_write_lock_is_held_while_encoding` faz, durante cada `encode`, uma escrita de outra conexão com `timeout=0`. Falha sem a correção e passa com ela.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

@@ -249,6 +249,7 @@ To uninstall the command from the machine (affects every project): `uv tool unin
 | Schema or FTS warning | update through `git pull` | `cognoia doctor --health --fix` |
 | `🔒 N memórias não verificadas` (N unverified memories), or memories that never reach the agent | memories from elsewhere, or created before this version | `cognoia memory review` and `cognoia memory verify` |
 | `remember` refuses to save ("looks like it contains a secret") | the text has a key, token or password | describe where the secret is, without the value |
+| `remember` or `query_brain` fail with `database is locked` right after a commit | versions before ADR-063 held the write lock while the `post-commit` hook computed vectors | update Cognoia (`uv tool install --force -e ".[mcp,viewer,vec]"`) |
 
 ---
 

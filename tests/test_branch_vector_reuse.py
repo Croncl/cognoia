@@ -134,3 +134,50 @@ def test_vectors_from_before_keys_are_adopted_once(tmp_path: Path) -> None:
     with CognoiaDB(tmp_path, config=CFG, enable_vec=True) as db:
         keys = db.get_vec_keys(["main:mod.py::alpha", "main:c.py::delta"])
     assert set(keys) == {"main:mod.py::alpha", "main:c.py::delta"}
+
+
+class LockProbeEmbedder(FakeMultiRepEmbedder):
+    """Tries a write from a second connection while encoding, as `remember` would during an index."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(dim=8)
+        self.root = root
+        self.locked: list[str] = []
+
+    def _probe(self, what: str) -> None:
+        import sqlite3
+
+        conn = sqlite3.connect(self.root / ".cognoia" / "structure.db", timeout=0)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.rollback()
+        except sqlite3.OperationalError:
+            self.locked.append(what)
+        finally:
+            conn.close()
+
+    def encode_code(self, texts):  # type: ignore[no-untyped-def]
+        self._probe("code")
+        return super().encode_code(texts)
+
+    def encode_memories(self, texts):  # type: ignore[no-untyped-def]
+        self._probe("memories")
+        return super().encode_memories(texts)
+
+
+def test_no_write_lock_is_held_while_encoding(tmp_path: Path) -> None:
+    repo = _repo_with(tmp_path, {"a.py": THREE, "b.py": "def delta(x):\n    return x\n"})
+    index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=FakeMultiRepEmbedder(dim=8))
+
+    repo.branches.local.create("feature", repo.head.peel(pygit2.Commit))
+    repo.checkout(repo.branches.local["feature"], strategy=pygit2.enums.CheckoutStrategy.FORCE)
+    (tmp_path / "b.py").write_text("def delta_changed(x):\n    return x * 3\n", encoding="utf-8")
+    _commit(repo, "change b")
+    with CognoiaDB(tmp_path, config=CFG, enable_vec=False) as db:  # a memory with no vector yet
+        db.create_memory(kind="decision", title="Note", body="Recorded without vectors.", branch="feature", scope="global")
+
+    probe = LockProbeEmbedder(tmp_path)
+    summary = index_repository(tmp_path, enable_vec=True, cfg=CFG, embedder=probe)
+    assert summary.vectors_reused > 0  # the reuse phase wrote before encoding
+    assert summary.memories_backfilled == 1
+    assert probe.locked == []

@@ -200,6 +200,9 @@ def embed_code_nodes(
             reused += 1
         else:
             to_encode.append((node_id, text, key))
+    # Never hold the write lock while the model loads or encodes (tens of seconds on the CPU):
+    # `remember` from the agent would fail with "database is locked" after busy_timeout.
+    db.commit_structure()
     # Encode and store in chunks so memory stays flat however large the repository is.
     for start in range(0, len(to_encode), EMBED_CHUNK):
         chunk = to_encode[start : start + EMBED_CHUNK]
@@ -429,6 +432,7 @@ def index_repository(
             reused_vectors = embed_code_nodes(db, active_cfg, active_embedder, candidates)
         if to_process or to_delete:
             db.prune_orphan_code_vectors()
+            db.commit_structure()  # before any encoding below: no write lock held while encoding
 
         # Backfill dense embeddings for existing memories when transitioning from --no-vec or dim change
         memories_backfilled = 0
@@ -440,6 +444,7 @@ def index_repository(
                     mem_vecs = active_embedder.encode_memories([f"{m.title}\n{m.body}" for m in chunk_mems])
                     for mem_rec, mem_vec in zip(chunk_mems, mem_vecs, strict=True):
                         db.upsert_memory_dense(mem_rec.id, mem_vec)
+                    db.commit_structure()
                 memories_backfilled = len(missing_mems)
         if active_embedder is not None:
             db.delete_meta(pending_key)
