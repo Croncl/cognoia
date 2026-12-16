@@ -671,7 +671,7 @@
   - **A "retomada" refazia tudo.** Uma queda deixa o índice sem `index_state`, e sem ele a ADR-068 não confiava em nenhum hash: a execução seguinte regravava todos os arquivos, inclusive os já gravados.
 - **Decisão:**
   - `CREATE INDEX idx_nodes_file ON code_nodes(file_id)`. Como `structure.sql` roda a cada abertura, bancos antigos ganham o índice sozinhos (segundos, uma vez).
-  - Retomada real: sem `index_state` e sem `--full`, um arquivo cujo hash gravado bate com o do disco não é regravado. Ele só é extraído de novo, no mesmo pool paralelo, para que suas arestas cruas e diretas entrem na resolução global do fim (as arestas são resolvidas só depois do último bloco, então uma queda não deixa nenhuma). Esses arquivos também ficam fora do `relink` e do backfill de `data_refs`, porque já estão completos.
+  - Retomada real: sem `index_state` e sem `--full`, um arquivo cujo hash gravado bate com o do disco não é regravado. Ele só é extraído de novo, no mesmo pool paralelo, para que suas arestas cruas e diretas entrem na resolução global do fim (as arestas são resolvidas só depois do último bloco, então uma queda não deixa nenhuma). Esses arquivos ficam fora do `relink`, porque todos são reextraídos. Se a versão do leitor de dados mudou, eles também ganham os `data_refs` novos, tirados da mesma extração. Antes da correção, ficavam fora do backfill e o índice gravava a versão nova com as referências antigas (achado na validação abaixo).
 - **Medido** (subconjunto do kernel, 5086 arquivos, 94 mil nós):
   - `clear_branch_structure`: 51,4 s → 2,5 s.
   - `--full` por cima do índice existente: ~120 s → 30,3 s.
@@ -690,6 +690,16 @@
 - **Verificação:**
   - `tests/test_fts_ids.py::test_deleting_a_files_nodes_uses_an_index`: o plano do DELETE por `file_id` usa o índice e não varre.
   - `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting`: depois de uma queda, os arquivos gravados são pulados e o grafo fica igual ao completo.
+  - `tests/test_data_view.py::test_backfill_also_fills_files_resumed_after_a_crash`: leitor de dados novo e queda; a retomada preenche as referências dos arquivos pulados.
+  - Validação com `kill -9` de verdade, comparando por hash os nós, as arestas e o FTS com um índice completo: idênticos em todos os casos.
+
+    | Repositório | Linguagem | Morto em | Pulados / regravados na retomada |
+    |---|---|---|---|
+    | subconjunto do kernel | C | 1499 de 5086 arquivos gravados | 1499 / 3587 |
+    | redis | C | 499 de 1572 | 499 / 1073 |
+    | redis | C | arquivos completos, 0 arestas | 1572 / 0 |
+    | tokio | Rust | 499 de 875 | 499 / 376 |
+    | vue | TypeScript | arquivos completos, 0 arestas | 632 / 0 |
 
 ### ADR-071 — Arestas Cruas Compactas
 - **Origem:** depois da ADR-070, o pico de memória no kernel (6,6 GB) vinha das arestas cruas (`RawEdgeRef`), guardadas de todos os arquivos até a resolução global do fim. Num subconjunto do kernel, 541 mil arestas cruas ocupavam 163 MB (~300 bytes cada). No kernel inteiro são milhões.
@@ -701,6 +711,7 @@
 - **Rejeitado por ora:** resolver as arestas em blocos ou guardá-las numa tabela temporária. A resolução precisa de todos os nós e imports já gravados, e a mudança acima já tirou a maior parte do custo.
 - **Medido:**
   - subconjunto do kernel: arestas cruas 163 MB → 77 MB, grafo idêntico (nós, arestas, FTS por hash);
+  - subconjunto do kernel, índice completo: pico de RSS 610 MB → 500 MB, mesmo grafo;
   - kernel inteiro, do zero e sem vetores: 11 min 3 s / pico de 6,6 GB → 9 min 30 s / 5,6 GB, com os mesmos 1.076.220 nós e 3.323.608 arestas.
 - **Verificação:** a suíte inteira (264 testes) passa. O pickle de `RawEdgeRef` devolve um objeto igual, com os nomes internados.
 

@@ -325,7 +325,7 @@ def index_repository(
             # or resolving edges). Files are committed in whole chunks, so a stored hash that
             # matches still proves the file's nodes, search rows and data refs were written;
             # only its edges and metrics, built at the end, may be missing. Such a file is
-            # extracted again for its edges and vector candidates but not rewritten (ADR-068).
+            # extracted again for its edges and vector candidates but not rewritten (ADR-068, ADR-070).
             trust_hashes = not full and index_state is not None
             for item in current_files:
                 prev = existing_files.get(item.rel_path)
@@ -345,7 +345,8 @@ def index_repository(
         relink: set[str] = set()
         if to_process or to_delete:
             # Files are committed in chunks below; if this run dies before the graph is complete,
-            # the missing index_state makes the next run redo everything (no hash is trusted).
+            # the missing index_state makes the next run skip the files already written and
+            # extract them again only for their edges (ADR-070).
             db.clear_index_state(branch)
             db.commit_structure()
         for rel_path in sorted(to_delete):
@@ -360,8 +361,15 @@ def index_repository(
         candidates: list[tuple[str, str, str | None, str]] = []
 
         resumed_paths = {item.rel_path for item in resumed}
+        refs_outdated = db.get_meta(f"data_refs:{branch}") != DATA_REFS_VERSION
         for done, (item, extraction) in enumerate(extract_many(branch, to_process + resumed), start=1):
             if item.rel_path in resumed_paths:
+                if refs_outdated:
+                    # the crash may have come before the backfill below: a resumed file can still
+                    # hold an older scanner's refs, and the version is recorded at the end (ADR-070)
+                    file_id = int(existing_files[item.rel_path]["id"])
+                    db.replace_data_refs(file_id, extraction.data_refs)
+                    db.add_missing_nodes(file_id, extraction.nodes)
                 if vec_on:  # those already encoded keep their vectors by key
                     candidates += vector_candidates(extraction.nodes)
                 all_raw_edges.extend(extraction.raw_edges)

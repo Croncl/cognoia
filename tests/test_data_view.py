@@ -198,6 +198,22 @@ def test_backfill_fills_refs_of_unchanged_files(tmp_path: Path) -> None:
         assert db.get_meta(f"data_refs:{branch}") == DATA_REFS_VERSION
 
 
+def test_backfill_also_fills_files_resumed_after_a_crash(tmp_path: Path) -> None:
+    """A new scanner, then a run killed after it began writing: the run that resumes skips the
+    unchanged files, but they still need the new refs before the version is recorded."""
+    branch = _project(tmp_path)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        db.struct_conn.execute("DELETE FROM data_refs")
+        db.set_meta(f"data_refs:{branch}", "0")
+        db.clear_index_state(branch)  # what a crash leaves behind
+        db.struct_conn.commit()
+    summary = index_repository(tmp_path, enable_vec=False)
+    assert summary.files_indexed == 0 and summary.files_skipped > 0
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        assert len(db.get_data_refs(branch)) > 10
+        assert db.get_meta(f"data_refs:{branch}") == DATA_REFS_VERSION
+
+
 def test_refresh_updates_refs_of_edited_files(tmp_path: Path) -> None:
     from cognoia.ast_engine.refresh import refresh_working_tree
     from cognoia.config import CognoiaConfig, ensure_gitignore_entries, save_config
