@@ -327,6 +327,23 @@ cognoia diagram --source redis
 
 **Pelo agente (MCP).** Não é automático: o agente chama a tool `sources(action="add", origin="<caminho ou URL>")`, que roda em segundo plano e responde na hora. Depois, `sources(action="status", name=...)` mostra o andamento, e `query_brain(..., source="redis")`, `inspect_context(..., source="redis")` etc. consultam a fonte. Quando você cola uma mensagem muito grande (40 mil caracteres ou mais), o hook do Claude Code lembra o agente de sugerir, uma vez, passar o caminho ou a URL em vez do texto.
 
+## Skills do ECC junto com o Cognoia
+
+O [ECC](https://github.com/affaan-m/ECC) traz centenas de skills, agents e hooks para o Claude Code. Instalado inteiro, ele disputa com o Cognoia: tem skills próprias de memória e de exploração de código, hooks em todos os eventos (um deles bloqueia a primeira edição até o modelo listar importadores e API, o que o `inspect_context` já responde) e milhares de tokens de descrições fixas por sessão. O script `integrations/ecc/install.sh` instala só um subconjunto compatível:
+
+- 10 skills de fluxo de trabalho em `~/.claude/skills`: `tdd-workflow`, `verification-loop`, `e2e-testing`, `git-workflow`, `conventional-commit-review`, `delivery-gate`, `python-patterns`, `python-testing`, `context-budget`, `strategic-compact`;
+- um bloco no `~/.claude/CLAUDE.md` global, entre `<!-- cognoia-ecc:start -->` e `<!-- cognoia-ecc:end -->`: o Cognoia vem primeiro para achar e explicar código e para memória; o ECC fica com testes, verificação, revisão e commits; o que se aprende vai para `remember`; revisão de segurança é o `/security-review` do próprio Claude Code.
+
+Não instala hooks, agents, regras, o plugin, nem as skills de memória e exploração (`continuous-learning`, `code-tour`, `repo-scan`, `codebase-onboarding`, `iterative-retrieval`...). O ECC é baixado num commit fixo, conferido com este subconjunto.
+
+```bash
+integrations/ecc/install.sh              # instala ou atualiza; rodar de novo não duplica
+integrations/ecc/install.sh --uninstall  # remove as skills e o bloco do CLAUDE.md
+ECC_REF=<commit|tag> integrations/ecc/install.sh   # outra versão do ECC
+```
+
+As skills disparam sozinhas quando o pedido combina com a descrição ("corrige com teste primeiro" → `tdd-workflow`) ou pelo nome (`/verification-loop`). `delivery-gate` só bloqueia o fim da sessão se você registrar o hook de Stop dela; o script não registra.
+
 ## Linguagens
 
 | Nível | Linguagens |

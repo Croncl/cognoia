@@ -327,6 +327,23 @@ cognoia diagram --source redis
 
 **From the agent (MCP).** It is not automatic: the agent calls the `sources(action="add", origin="<path or URL>")` tool, which runs in the background and answers right away. Then `sources(action="status", name=...)` shows progress, and `query_brain(..., source="redis")`, `inspect_context(..., source="redis")` and so on query the source. When you paste a very large message (40,000 characters or more), the Claude Code hook reminds the agent to suggest, once, giving the path or URL instead of the text.
 
+## ECC skills alongside Cognoia
+
+[ECC](https://github.com/affaan-m/ECC) ships hundreds of skills, agents and hooks for Claude Code. Installed whole, it competes with Cognoia: it has its own memory and code-exploration skills, hooks on every event (one blocks the first edit until the model lists importers and public API, which `inspect_context` already answers) and thousands of tokens of always-loaded descriptions per session. `integrations/ecc/install.sh` installs only a compatible subset:
+
+- 10 workflow skills in `~/.claude/skills`: `tdd-workflow`, `verification-loop`, `e2e-testing`, `git-workflow`, `conventional-commit-review`, `delivery-gate`, `python-patterns`, `python-testing`, `context-budget`, `strategic-compact`;
+- a block in the global `~/.claude/CLAUDE.md`, between `<!-- cognoia-ecc:start -->` and `<!-- cognoia-ecc:end -->`: Cognoia comes first for finding and explaining code and for memory; ECC handles testing, verification, review and commits; lessons go to `remember`; security review is Claude Code's own `/security-review`.
+
+It installs no hooks, agents, rules or plugin, and none of the memory and exploration skills (`continuous-learning`, `code-tour`, `repo-scan`, `codebase-onboarding`, `iterative-retrieval`...). ECC is fetched at a pinned commit checked against this subset.
+
+```bash
+integrations/ecc/install.sh              # install or update; rerunning does not duplicate
+integrations/ecc/install.sh --uninstall  # remove the skills and the CLAUDE.md block
+ECC_REF=<commit|tag> integrations/ecc/install.sh   # another ECC version
+```
+
+The skills trigger on their own when a request matches their description ("fix it test-first" → `tdd-workflow`) or by name (`/verification-loop`). `delivery-gate` only blocks the end of a session if you register its Stop hook; the script does not.
+
 ## Languages
 
 | Level | Languages |
