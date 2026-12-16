@@ -575,6 +575,15 @@
 - **Decisão:** commit antes de qualquer codificação (depois da fase de reuso e da poda) e um commit por lote no backfill das memórias. Assim nenhuma trava de escrita fica aberta enquanto o modelo trabalha.
 - **Verificação:** `test_no_write_lock_is_held_while_encoding` faz, durante cada `encode`, uma escrita de outra conexão com `timeout=0`. Falha sem a correção e passa com ela.
 
+### ADR-064 — Perguntas de Avaliação Geradas por LLM Local
+- **Origem:** o `.cognoia/eval.jsonl` tinha 22 perguntas. Com tão poucas, uma diferença entre modos de busca ou modelos de embedding (ONNX int8 contra FlagEmbedding, rerankers) não se distingue do acaso.
+- **Decisão:** `cognoia eval generate` (`memory_engine/eval_gen.py`) sorteia funções, métodos e classes (fora de testes, exemplos, benchmarks e vendor; pelo menos 4 linhas) e memórias ativas (sem handoffs de sessão), e pede a um modelo do Ollama, em temperatura 0 e seed fixa, a pergunta de quem procura aquilo sem saber o nome. Grava em `.cognoia/eval.generated.jsonl`, separado do conjunto escrito à mão, no mesmo formato, com `"source": "llm:<modelo>"`.
+- **Rejeitado:** usar a primeira frase da docstring como pergunta. O FTS indexa o corpo com a docstring, então o texto ganharia de graça.
+- **Filtro de vazamento:** descarta a pergunta que cita o nome do símbolo, o nome do arquivo ou uma palavra `snake_case`/`camelCase` do trecho; nas memórias, o título ou palavras de código do corpo. No primeiro teste, uma pergunta de memória citou `build_tour`, o que levou a estender o filtro às memórias. As chamadas ao modelo têm limite de 3× o pedido.
+- **Medido (127 perguntas, `qwen3.5:4b`, cerca de 2,7 s cada):** hit@6 de memórias 25/27; de código, 22/100 no híbrido e 8/100 só com texto. Nas perguntas de código, trechos de documentação ocupam em média 3,5 dos 6 primeiros lugares; sem eles, 44/100. O conjunto manual continua em 77% no híbrido, mas foi escrito por quem conhece o código.
+- **Próximo passo (não feito):** limitar quantos trechos de documentação entram no top-k de uma busca de código, medido com este conjunto.
+- **Verificação:** `tests/test_eval_gen.py` (alvos sem testes e sem funções curtas, ordem igual com a mesma seed, filtro de vazamento, limite de chamadas, `--append` sem repetir alvos, arquivo lido por `load_cases`), com o LLM falso.
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

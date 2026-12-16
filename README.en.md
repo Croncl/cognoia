@@ -202,6 +202,7 @@ Cognoia **never changes your code**: it only reads files to build the graph. The
 | `.cognoia/structure.db`, `session_state.json` | `init` / hooks | no (rebuilt at any time; also holds the local memory-usage log) |
 | `.cognoia/trust.json` | when memories are created or approved | **never** (this machine's approvals) |
 | `.cognoia/eval.jsonl` | `eval add` | yes (the team's evaluation questions) |
+| `.cognoia/eval.generated.jsonl` | `eval generate` | yes (generated questions, so everyone measures the same) |
 | lines in `.gitignore` | `init` | yes |
 | `.mcp.json` | `setup claudecode` | no (contains an absolute path) |
 | hooks in `.claude/settings.json` | `setup claudecode` | no (contains an absolute path) |
@@ -408,6 +409,22 @@ cognoia eval run --misses     # shows the questions each mode missed
 ```
 
 A question counts as a hit when a result has one of the `expect` strings in its id or title. In this repository, with 18 questions, the right answer is among the top 6 results 50% of the time with text only and 83% in hybrid mode; reranking adds nothing. This measurement is what showed that documentation sections (in Portuguese, like the questions) pushed code down the ranking, and led to the ordering fix that raised hybrid from 61% to 83%.
+
+**Generating questions automatically (`cognoia eval generate`).** With 20 or 30 hand-written questions, a 5-point gap between two modes can be chance. The command samples the project's functions, methods and classes (outside tests, examples and benchmarks, at least 4 lines long) and active memories, and asks a local LLM, through [Ollama](https://ollama.com), for the question someone would ask to find each one without knowing its name. Nothing leaves the machine.
+
+```bash
+ollama pull qwen3.5:4b                       # once; about 3 GB
+cognoia eval generate                        # 60 code + 20 memory questions in .cognoia/eval.generated.jsonl
+cognoia eval generate -n 100 -m 25 --lang en # other amounts, questions in English
+cognoia eval generate --append               # adds new targets, without repeating those in the file
+cognoia eval run -f .cognoia/eval.generated.jsonl --misses
+```
+
+- **Why an LLM, not the docstring:** the text index holds each symbol's body, docstring included. A question copied from the docstring would favour text search unfairly.
+- **Leak filter:** the prompt forbids code names, and Cognoia drops any question that still names the symbol, the file or a code-shaped word from the snippet (`snake_case`, `camelCase`); for memories, the title or code words from the body. Model calls are capped (3× the request).
+- **Reproducible:** the same `--seed`, model and index give the same targets and questions (temperature 0). Each line records the model in `"source"`.
+- **Options:** `--code/-n`, `--memories/-m`, `--model` (default `qwen3.5:4b`, about 2 s per question on the CPU), `--lang pt|en`, `--seed`, `--out/-o`, `--append`. The Ollama address comes from `OLLAMA_HOST` (default `http://localhost:11434`).
+- **Measured on this repository (127 generated questions, top 6):** memories 25 of 27; code 22 of 100 in hybrid and 8 of 100 with text only. For code questions, documentation sections take on average 3.5 of the first 6 places; without them, code hits double (44 of 100). Generated questions are vaguer than hand-written ones (some describe a small detail), so the absolute number is low, but it works for comparing modes and models.
 
 **Memory usage (`cognoia memory usage`).** Cognoia records, on this machine only (in `structure.db`, outside Git), when each memory reaches the agent (session start, prompt recall, `query_brain`, `inspect_context`) and explicit feedback (`confirm`, `supersede`, `judge`, `verify`). The command shows how many times each memory was used and which never were. This data will guide a future importance and archiving step; for now nothing is archived automatically.
 
@@ -676,6 +693,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia memory handoff` | shows or stores the session handoff | `--goal`, `--discovery`, `--done`, `--next`, `--file` |
 | `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `verify`: `<ids>` or `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
+| `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
 | `cognoia uninstall` | removes Cognoia from the project | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <event>` | MCP server and hooks, called by the agents (no need to run them by hand) | |
 

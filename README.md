@@ -202,6 +202,7 @@ O Cognoia **nunca altera o seu código**: ele só lê os arquivos para montar o 
 | `.cognoia/structure.db`, `session_state.json` | `init` / hooks | não (é recriado a qualquer momento; guarda também o registro local de uso das memórias) |
 | `.cognoia/trust.json` | ao criar ou aprovar memórias | **nunca** (aprovações desta máquina) |
 | `.cognoia/eval.jsonl` | `eval add` | sim (perguntas de avaliação do time) |
+| `.cognoia/eval.generated.jsonl` | `eval generate` | sim (perguntas geradas, para todos medirem igual) |
 | linhas no `.gitignore` | `init` | sim |
 | `.mcp.json` | `setup claudecode` | não (contém caminho absoluto) |
 | hooks em `.claude/settings.json` | `setup claudecode` | não (contém caminho absoluto) |
@@ -408,6 +409,22 @@ cognoia eval run --misses     # mostra as perguntas que cada modo errou
 ```
 
 Uma pergunta conta como acertada quando um resultado tem, no id ou no título, um dos textos de `expect`. Neste repositório, com 18 perguntas, a resposta certa aparece entre os 6 primeiros resultados em 50% das vezes só com texto e em 83% no modo híbrido; o reranking não acrescenta nada. Foi essa medição que mostrou que seções de documentação (em português, como as perguntas) empurravam o código para baixo, e levou ao ajuste de ordenação que subiu o híbrido de 61% para 83%.
+
+**Gerar perguntas automaticamente (`cognoia eval generate`).** Com 20 ou 30 perguntas escritas à mão, uma diferença de 5 pontos entre dois modos pode ser só acaso. O comando sorteia funções, métodos e classes do projeto (fora de testes, exemplos e benchmarks, com pelo menos 4 linhas) e memórias ativas, e pede a um LLM local, via [Ollama](https://ollama.com), a pergunta que alguém faria para achar cada um sem saber o nome. Nada sai da máquina.
+
+```bash
+ollama pull qwen3.5:4b                       # uma vez; cerca de 3 GB
+cognoia eval generate                        # 60 de código + 20 de memórias em .cognoia/eval.generated.jsonl
+cognoia eval generate -n 100 -m 25 --lang en # outra quantidade, perguntas em inglês
+cognoia eval generate --append               # acrescenta alvos novos, sem repetir os do arquivo
+cognoia eval run -f .cognoia/eval.generated.jsonl --misses
+```
+
+- **Por que um LLM, e não a docstring:** o índice de texto guarda o corpo de cada símbolo, docstring incluída. Uma pergunta copiada da docstring favoreceria a busca por texto injustamente.
+- **Filtro de vazamento:** o pedido proíbe nomes de código, e o Cognoia descarta toda pergunta que ainda cite o nome do símbolo, o nome do arquivo ou uma palavra com cara de código do trecho (`snake_case`, `camelCase`); nas memórias, o título ou palavras de código do corpo. O número de chamadas ao modelo tem limite (3× o pedido).
+- **Reprodutível:** mesma `--seed`, mesmo modelo e mesmo índice dão os mesmos alvos e as mesmas perguntas (temperatura 0). Cada linha registra o modelo em `"source"`.
+- **Opções:** `--code/-n`, `--memories/-m`, `--model` (padrão `qwen3.5:4b`, cerca de 2 s por pergunta na CPU), `--lang pt|en`, `--seed`, `--out/-o`, `--append`. O endereço do Ollama vem de `OLLAMA_HOST` (padrão `http://localhost:11434`).
+- **Medido neste repositório (127 perguntas geradas, top 6):** memórias 25 de 27; código 22 de 100 no híbrido e 8 de 100 só com texto. Nas perguntas sobre código, trechos de documentação ocupam em média 3,5 dos 6 primeiros lugares; tirando esses trechos, o código acertado dobra (44 de 100). As perguntas geradas são mais vagas que as escritas à mão (algumas descrevem um detalhe pequeno), então o número absoluto é baixo, mas serve para comparar modos e modelos.
 
 **Uso das memórias (`cognoia memory usage`).** O Cognoia registra, só nesta máquina (no `structure.db`, fora do Git), quando cada memória chega ao agente (início de sessão, recall do prompt, `query_brain`, `inspect_context`) e o feedback explícito (`confirm`, `supersede`, `judge`, `verify`). O comando mostra quantas vezes cada memória foi usada e quais nunca foram. Esses dados vão orientar um futuro passo de importância e arquivamento; por enquanto nada é arquivado automaticamente.
 
@@ -676,6 +693,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia memory handoff` | mostra ou grava o handoff da sessão | `--goal`, `--discovery`, `--done`, `--next`, `--file` |
 | `cognoia memory review` / `verify` / `usage` | memórias não verificadas, aprovação e uso | `verify`: `<ids>` ou `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | mede a qualidade da busca | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
+| `cognoia eval generate` | gera perguntas de avaliação com um LLM local (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
 | `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |
 
