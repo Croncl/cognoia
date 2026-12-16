@@ -371,6 +371,10 @@ class CodeGraphStore(StoreBase):
         return f" AND ({column} = ? OR {column} LIKE ? ESCAPE '\\')", [prefix, f"{esc}/%"]
 
     def get_all_nodes(self, branch: str, path_prefix: str | None = None) -> list[sqlite3.Row]:
+        return self.iter_all_nodes(branch, path_prefix).fetchall()
+
+    def iter_all_nodes(self, branch: str, path_prefix: str | None = None) -> sqlite3.Cursor:
+        """Same rows and order as `get_all_nodes`, read as they are used (a kernel has ~1M)."""
         cond, args = self._path_filter("f.path", path_prefix)
         return self.struct_conn.execute(
             f"""
@@ -380,10 +384,14 @@ class CodeGraphStore(StoreBase):
             WHERE cn.branch = ?{cond}
             """,
             (branch, *args),
-        ).fetchall()
+        )
 
     def get_all_edges(self, branch: str, path_prefix: str | None = None) -> list[sqlite3.Row]:
         """Edges of the branch; with `path_prefix`, only those with both ends under it."""
+        return self.iter_all_edges(branch, path_prefix).fetchall()
+
+    def iter_all_edges(self, branch: str, path_prefix: str | None = None) -> sqlite3.Cursor:
+        """Same rows and order as `get_all_edges`, read as they are used."""
         cond_s, args_s = self._path_filter("fs.path", path_prefix)
         cond_d, args_d = self._path_filter("fd.path", path_prefix)
         if not cond_s:
@@ -395,7 +403,7 @@ class CodeGraphStore(StoreBase):
                 WHERE src.branch = ?
                 """,
                 (branch,),
-            ).fetchall()
+            )
         return self.struct_conn.execute(
             f"""
             SELECT ce.*
@@ -407,7 +415,7 @@ class CodeGraphStore(StoreBase):
             WHERE src.branch = ?{cond_s}{cond_d}
             """,
             (branch, *args_s, *args_d),
-        ).fetchall()
+        )
 
     def count_symbols(self, branch: str) -> int:
         return self.struct_conn.execute(

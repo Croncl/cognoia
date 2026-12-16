@@ -675,6 +675,17 @@
   - `clear_branch_structure`: 51,4 s → 2,5 s.
   - `--full` por cima do índice existente: ~120 s → 30,3 s.
   - Queda real no meio da escrita (1499 arquivos gravados, 0 arestas, sem `index_state`), depois `cognoia index` sem `--full`: 3587 arquivos gravados, 1499 pulados, 27 s. O grafo final é idêntico ao de um índice completo (nós, arestas e FTS, comparados por hash).
+  - Índice do zero: 72 s → 23 s, com o mesmo grafo.
+- **Memória.** Com a escrita rápida, o pico passou a ser o fim da execução: 11,3 GB no kernel inteiro. Três coisas seguravam dados que não precisavam:
+  - `compute_and_store_metrics` montava o grafo com `build_nx_graph` (nome, assinatura, caminho e linhas de cada nó; tipo, confiança e origem de cada aresta), e `to_undirected` copiava tudo de novo. Agora entram só os ids, na mesma ordem, então o Louvain (com semente) acha as mesmas comunidades. Verificado rodando a função antiga e a nova sobre o mesmo banco: graus e comunidades idênticos.
+  - `indexed_nodes` guardava o `CodeNodeInput` inteiro, com o corpo, de todo símbolo, mesmo sem vetores. Agora são tuplas já cortadas no texto que vai para o encoder (`vector_candidates`, 1500 caracteres), e só quando os vetores estão ligados.
+  - `resolve_raw_edges` e as métricas liam todos os nós e arestas com `fetchall`. Agora percorrem o cursor (`iter_all_nodes`, `iter_all_edges`; mesmas linhas e ordem).
+- **Kernel do Linux inteiro** (79.320 arquivos indexáveis, 1,08 milhão de nós, 3,32 milhões de arestas, 16 núcleos, sem vetores):
+  - antes desta ADR, não terminou: depois de 75 min estava em 52 mil arquivos e desacelerando;
+  - só com o índice: 16 min 26 s, pico de 11,3 GB;
+  - com o índice e a memória: 11 min 3 s, pico de 6,6 GB (gravar os arquivos ~5 min, resolver as arestas ~2 min, métricas ~2 min);
+  - retomada depois de parar a execução antiga no meio: 7 min 36 s, com 52.499 arquivos pulados.
+- **Pendente:** o pico restante (6,6 GB) é a resolução de arestas, que guarda todas as arestas cruas do repositório até o fim. Dá para resolver em blocos, mas a resolução depende de todos os nós e imports já gravados.
 - **Verificação:**
   - `tests/test_fts_ids.py::test_deleting_a_files_nodes_uses_an_index`: o plano do DELETE por `file_id` usa o índice e não varre.
   - `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_resumes_without_rewriting`: depois de uma queda, os arquivos gravados são pulados e o grafo fica igual ao completo.

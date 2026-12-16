@@ -40,12 +40,23 @@ def build_nx_graph(db: CognoiaDB, branch: str) -> nx.DiGraph:
 
 
 def compute_and_store_metrics(db: CognoiaDB, branch: str) -> dict[str, int]:
-    """Compute node degree scores and community IDs and persist them in `code_nodes`."""
-    graph = build_nx_graph(db, branch)
+    """Compute node degree scores and community IDs and persist them in `code_nodes`.
+
+    Only the structure is loaded: the attributes `build_nx_graph` copies for every node and
+    edge, then copied again by `to_undirected`, took the Linux kernel (1M nodes, 3.3M edges)
+    past 11 GB here (ADR-070). Nodes and edges go in in the same order, so Louvain (seeded)
+    finds the same communities.
+    """
+    graph = nx.DiGraph()
+    graph.add_nodes_from(row["id"] for row in db.iter_all_nodes(branch))
+    graph.add_edges_from((edge["src_id"], edge["dst_id"]) for edge in db.iter_all_edges(branch))
     if graph.number_of_nodes() == 0:
         return {"nodes": 0, "communities": 0}
 
+    degree = {nid: int(d) for nid, d in graph.degree()}
+    node_count = graph.number_of_nodes()
     undirected = graph.to_undirected()
+    del graph
     try:
         communities = nx.algorithms.community.louvain_communities(undirected, seed=42)
     except (nx.NetworkXError, ValueError):
@@ -56,15 +67,13 @@ def compute_and_store_metrics(db: CognoiaDB, branch: str) -> dict[str, int]:
         for nid in members:
             node_community[nid] = cid
 
-    for nid in graph.nodes:
-        deg = int(graph.degree(nid))
-        cid = node_community.get(nid, 0)
-        db.struct_conn.execute(
-            "UPDATE code_nodes SET degree_score = ?, community_id = ? WHERE id = ?",
-            (deg, cid, nid),
-        )
+    del undirected
+    db.struct_conn.executemany(
+        "UPDATE code_nodes SET degree_score = ?, community_id = ? WHERE id = ?",
+        ((deg, node_community.get(nid, 0), nid) for nid, deg in degree.items()),
+    )
     db.commit_structure()
-    return {"nodes": graph.number_of_nodes(), "communities": len(communities)}
+    return {"nodes": node_count, "communities": len(communities)}
 
 
 def shortest_path(db: CognoiaDB, branch: str, src_id: str, dst_id: str) -> dict[str, Any]:

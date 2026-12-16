@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -75,9 +75,24 @@ def extract_many(branch: str, items: list[DiscoveredFile]) -> Iterator[tuple[Dis
             yield item, extract_file(branch, item)
 
 
+EMBED_TEXT_CHARS = 1500
+
+
 def code_embedding_text(name: str, signature: str | None, content: str | None) -> str:
     """The exact text a code node is encoded from."""
-    return f"{name} {signature or ''}\n{(content or '')[:1500]}"
+    return f"{name} {signature or ''}\n{(content or '')[:EMBED_TEXT_CHARS]}"
+
+
+def vector_candidates(nodes: Iterable[CodeNodeInput]) -> list[tuple[str, str, str | None, str]]:
+    """`(id, name, signature, text)` for `embed_code_nodes`, cut where the encoded text is cut.
+
+    Holding whole nodes instead kept the body of every symbol in memory until the end of the
+    run (most of the 11 GB peak on the Linux kernel, ADR-070).
+    """
+    return [
+        (n.id, n.name, n.signature, (n.content_for_fts or (n.signature or n.name))[:EMBED_TEXT_CHARS])
+        for n in nodes
+    ]
 
 
 def vector_key(text: str, cfg: CognoiaConfig) -> str:
@@ -250,7 +265,8 @@ def index_repository(
 
         existing_files = db.get_files_map(branch)
         index_state = db.get_index_state(branch)
-        if (enable_vec if enable_vec is not None else active_cfg.vec_enabled) and not full:
+        vec_on = enable_vec if enable_vec is not None else active_cfg.vec_enabled
+        if vec_on and not full:
             _backfill_vec_keys(db, active_cfg)
 
         to_process: list[DiscoveredFile] = []
@@ -340,12 +356,14 @@ def index_repository(
 
         all_raw_edges: list[RawEdgeRef] = []
         all_direct_edges: list[CodeEdgeInput] = []
-        indexed_nodes: list[CodeNodeInput] = []
+        # vector candidates, only when vectors are on: a graph-only run needs none of this text
+        candidates: list[tuple[str, str, str | None, str]] = []
 
         resumed_paths = {item.rel_path for item in resumed}
         for done, (item, extraction) in enumerate(extract_many(branch, to_process + resumed), start=1):
             if item.rel_path in resumed_paths:
-                indexed_nodes.extend(extraction.nodes)  # vector candidates; done ones keep theirs
+                if vec_on:  # those already encoded keep their vectors by key
+                    candidates += vector_candidates(extraction.nodes)
                 all_raw_edges.extend(extraction.raw_edges)
                 all_direct_edges.extend(extraction.direct_edges)
                 continue
@@ -372,7 +390,8 @@ def index_repository(
             )
             db.replace_file_nodes(file_id, extraction.nodes)
             db.replace_data_refs(file_id, extraction.data_refs)
-            indexed_nodes.extend(extraction.nodes)
+            if vec_on:
+                candidates += vector_candidates(extraction.nodes)
             all_raw_edges.extend(extraction.raw_edges)
             all_direct_edges.extend(extraction.direct_edges)
 
@@ -397,7 +416,8 @@ def index_repository(
                 db.replace_data_refs(int(row["id"]), extraction.data_refs)
                 added = db.add_missing_nodes(int(row["id"]), extraction.nodes)
                 added_ids = {n.id for n in added}
-                indexed_nodes.extend(added)
+                if vec_on:
+                    candidates += vector_candidates(added)
                 all_raw_edges.extend(e for e in extraction.raw_edges if e.src_id in added_ids)
 
         db.commit_structure()
@@ -416,10 +436,9 @@ def index_repository(
 
         db.commit_structure()
         compute_and_store_metrics(db, branch)
-        vec_on = enable_vec if enable_vec is not None else active_cfg.vec_enabled
         pending_key = f"vec_pending:{branch}"
         vectors_were_pending = db.get_meta(pending_key) is not None
-        if vec_on and indexed_nodes:
+        if vec_on and candidates:
             # set before index_state: if phase 2 dies, the next run (which then sees no changed
             # file) still knows some nodes have no vectors yet
             db.set_meta(pending_key, git_ctx.head_sha)
@@ -437,9 +456,6 @@ def index_repository(
             else (get_embedder(active_cfg) if vec_on else None)
         )
         reused_vectors = 0
-        candidates = [
-            (n.id, n.name, n.signature, n.content_for_fts or (n.signature or n.name)) for n in indexed_nodes
-        ]
         model_id = vector_model_id(active_cfg)
         if vec_on and active_embedder is not None and embedder is None:
             # Vectors made by another backend or model live in another space: drop them all and

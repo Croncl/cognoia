@@ -353,7 +353,6 @@ def resolve_raw_edges(
     raw_edges: list[RawEdgeRef],
 ) -> list[CodeEdgeInput]:
     """Resolve raw symbol/import names to concrete `code_nodes.id` values with import scoping."""
-    all_nodes = db.get_all_nodes(branch)
     by_name: dict[str, list[str]] = {}
     file_by_stem: dict[str, list[str]] = {}
     file_by_rel_no_ext: dict[str, str] = {}
@@ -365,7 +364,7 @@ def resolve_raw_edges(
     rust_dirs: set[str] = set()  # folders holding .rs files: foo.rs + foo/ is a module file
     c_static_impl: set[str] = set()  # `static` functions of .c files: unreachable from other files
 
-    for row in all_nodes:
+    for row in db.iter_all_nodes(branch):  # ~1M rows on a kernel: not held all at once
         nid = row["id"]
         name = row["name"]
         kind = row["kind"]
@@ -397,7 +396,7 @@ def resolve_raw_edges(
 
     # Seed imported file relationships from already-stored IMPORTS edges
     imported_files_by_src: dict[str, set[str]] = {}
-    for edge in db.get_all_edges(branch):
+    for edge in db.iter_all_edges(branch):
         if edge["edge_type"] == "IMPORTS":
             sf = file_path_by_node_id.get(edge["src_id"])
             df = file_path_by_node_id.get(edge["dst_id"])
