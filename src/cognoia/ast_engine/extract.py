@@ -510,49 +510,123 @@ def _rust_use_paths(node: Node | None, source_bytes: bytes, prefix: str = "") ->
     return [join(_node_text(node, source_bytes).strip())]
 
 
+_PY_FROM_IMPORT_RE = re.compile(
+    r"^from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$",
+    re.DOTALL,
+)
+_PY_REL_SYM_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PY_ALIASED_SYM_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?")
+_QUOTED_IMPORT_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+_IDENT_IMPORT_RE = re.compile(r"\.?[A-Za-z_][A-Za-z0-9_./]*")
+_IMPORT_STOPWORDS = frozenset({"import", "from", "as", "use", "include", "require"})
+
+# Languages whose grammar has no import/use/mod nodes at all.
+_NO_IMPORT_SPEC_IDS = frozenset(
+    id(LANGUAGE_SPECS[lang]) for lang in ("ruby", "lua", "bash")
+)
+
+# Byte substrings that must appear in a subtree for an import node of that spec to exist
+# inside it (checked via C-level `bytes.find` before descending into function/struct bodies).
+# PHP `use` is case-insensitive, so it omits byte pruning.
+_IMPORT_MARKERS_BY_TYPES: dict[tuple[str, ...], tuple[bytes, ...]] = {
+    ("preproc_include",): (b"include",),
+    ("import_statement", "import_from_statement"): (b"import",),
+    ("import_statement",): (b"import",),
+    ("import_spec",): (b"import",),
+    ("use_declaration",): (b"use", b"mod"),
+    ("import_declaration",): (b"import",),
+    ("using_directive",): (b"using",),
+    ("import_header",): (b"import",),
+    ("import_statement", "import_declaration", "use_declaration"): (b"import", b"use", b"mod"),
+}
+
+
+def _extract_import_strings(node_type: str, text: str, imports: list[str]) -> None:
+    if node_type == "import_from_statement":
+        m_from = _PY_FROM_IMPORT_RE.match(text)
+        if m_from:
+            mod = m_from.group(1)
+            syms_raw = m_from.group(2)
+            if mod.rstrip(".") == "":
+                for sym in _PY_REL_SYM_RE.findall(syms_raw):
+                    if sym != "as":
+                        imports.append(f"{mod}{sym}")
+            else:
+                imports.append(mod)
+                for sym in _PY_ALIASED_SYM_RE.findall(syms_raw):
+                    imports.append(f"={mod}.{sym.split()[0]}")
+            return
+    if "'" in text or '"' in text:
+        quoted = _QUOTED_IMPORT_RE.findall(text)
+        if quoted:
+            imports.extend(quoted)
+            return
+    for m in _IDENT_IMPORT_RE.findall(text):
+        if m not in _IMPORT_STOPWORDS:
+            imports.append(m)
+
+
+def _has_import_marker(
+    source_bytes: bytes,
+    start: int,
+    end: int,
+    markers: tuple[bytes, ...],
+) -> bool:
+    find = source_bytes.find
+    if len(markers) == 1:
+        return find(markers[0], start, end) != -1
+    return any(find(m, start, end) != -1 for m in markers)
+
+
 def _collect_imports(root: Node, source_bytes: bytes, spec: LanguageSpec) -> list[str]:
     """Imported module names; `=pkg.mod` marks a `from pkg import mod` member (exact match only)."""
+    if id(spec) in _NO_IMPORT_SPEC_IDS:
+        return []
+    import_types = spec.import_types
+    markers = _IMPORT_MARKERS_BY_TYPES.get(import_types)
+    if markers is None and not import_types:
+        markers = (b"use", b"mod")
+    if markers is not None and not _has_import_marker(source_bytes, root.start_byte, root.end_byte, markers):
+        return []
+
     imports: list[str] = []
-    stack = [root]
-    while stack:
-        cur = stack.pop()
-        if cur.type == "use_declaration":
-            imports.extend(_rust_use_paths(cur.child_by_field_name("argument"), source_bytes))
-            continue
-        if cur.type == "mod_item" and cur.child_by_field_name("body") is None:
-            name_node = cur.child_by_field_name("name")
-            if name_node is not None:  # `mod foo;` loads foo.rs / foo/mod.rs beside this module
-                imports.append(f"self::{_node_text(name_node, source_bytes).strip()}")
-            continue
-        if cur.type in spec.import_types:
-            text = _node_text(cur, source_bytes).strip()
-            if cur.type == "import_from_statement":
-                m_from = re.match(
-                    r"^from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$",
-                    text,
-                    re.DOTALL,
+    single_marker = markers[0] if markers is not None and len(markers) == 1 else None
+    find = source_bytes.find
+    # Go `import ( "fmt" )` keeps `import_spec` inside `import_spec_list`, which lacks `import`.
+    has_import_spec = "import_spec" in import_types
+
+    cursor = root.walk()
+    reached_root = False
+    while not reached_root:
+        cur = cursor.node
+        if cur.is_named:
+            ctype = cur.type
+            if ctype == "use_declaration":
+                imports.extend(_rust_use_paths(cur.child_by_field_name("argument"), source_bytes))
+            elif ctype == "mod_item" and cur.child_by_field_name("body") is None:
+                name_node = cur.child_by_field_name("name")
+                if name_node is not None:  # `mod foo;` loads foo.rs / foo/mod.rs beside this module
+                    imports.append(f"self::{_node_text(name_node, source_bytes).strip()}")
+            elif ctype in import_types:
+                _extract_import_strings(ctype, _node_text(cur, source_bytes).strip(), imports)
+            elif (
+                cur.named_child_count
+                and (
+                    markers is None
+                    or (has_import_spec and ctype == "import_spec_list")
+                    or (
+                        find(single_marker, cur.start_byte, cur.end_byte) != -1
+                        if single_marker is not None
+                        else _has_import_marker(source_bytes, cur.start_byte, cur.end_byte, markers)
+                    )
                 )
-                if m_from:
-                    mod = m_from.group(1)
-                    syms_raw = m_from.group(2)
-                    if mod.rstrip(".") == "":
-                        for sym in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", syms_raw):
-                            if sym != "as":
-                                imports.append(f"{mod}{sym}")
-                    else:
-                        imports.append(mod)
-                        for sym in re.findall(r"[A-Za-z_][A-Za-z0-9_]*(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?", syms_raw):
-                            imports.append(f"={mod}.{sym.split()[0]}")
-                    continue
-            quoted = re.findall(r"['\"]([^'\"]+)['\"]", text)
-            if quoted:
-                imports.extend(quoted)
+                and cursor.goto_first_child()
+            ):
                 continue
-            for m in re.findall(r"\.?[A-Za-z_][A-Za-z0-9_./]*", text):
-                if m not in {"import", "from", "as", "use", "include", "require"}:
-                    imports.append(m)
-            continue
-        stack.extend(reversed(cur.children))
+        while not cursor.goto_next_sibling():
+            if not cursor.goto_parent():
+                reached_root = True
+                break
     return imports
 
 
