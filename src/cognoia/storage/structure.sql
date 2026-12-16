@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS search_fts_ids (
 );
 CREATE INDEX IF NOT EXISTS idx_search_fts_ids_entity ON search_fts_ids(entity_type, entity_id);
 
+-- rowids of vec_dense (vec0) rows by entity: vec0 has no index on its metadata columns (ADR-069)
+CREATE TABLE IF NOT EXISTS vec_dense_ids (
+    rid          INTEGER PRIMARY KEY,
+    entity_type  TEXT NOT NULL,
+    entity_id    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vec_dense_ids_entity ON vec_dense_ids(entity_type, entity_id);
+
 -- Embeddings sparse (BGE-M3 sparse output, formato compacto)
 CREATE TABLE IF NOT EXISTS vec_sparse (
     entity_id    TEXT NOT NULL,

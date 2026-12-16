@@ -68,7 +68,7 @@ Opt-in:    ColBERT como re-ranker pontual via flag --rerank
 ## 4. Arquitetura de Storage — Dois SQLites com `ATTACH`
 
 ### 4.1 `.cognoia/structure.db` — Cache Reconstruível
-Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts`, `vec_dense` (opcional, quando `sqlite-vec` ativo), `vec_sparse`, `vec_keys` (chave do texto de cada vetor de código, ADR-052), `data_refs` (tabelas, índices, modelos e bibliotecas citados em cada arquivo, ADR-050).
+Sempre no `.gitignore`. Recriado por `cognoia index --full`. Contém: `index_state`, `files`, `code_nodes`, `code_edges`, `search_fts` e `search_fts_ids` (rowid de cada linha do FTS por entidade, ADR-068), `vec_dense` (opcional, quando `sqlite-vec` ativo) e `vec_dense_ids` (o mesmo mapa para o vec0, ADR-069), `vec_sparse`, `vec_keys` (chave do texto de cada vetor de código, ADR-052), `data_refs` (tabelas, índices, modelos e bibliotecas citados em cada arquivo, ADR-050).
 
 ### 4.2 `.cognoia/memory.db` — Conhecimento Acumulado
 Opcional no `.gitignore` (commit direto para projetos pequenos ou export incremental via `.cognoia/memories.jsonl`). Contém: `memories`, `memory_links`, `vec_memory_dense` (opcional).

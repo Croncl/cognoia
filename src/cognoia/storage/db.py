@@ -86,15 +86,17 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
         table_name: str,
         ddl_sql: str,
         expected_dim: int,
-    ) -> None:
-        """Create `vec0` virtual table or recreate it if `embedding_dim` changed."""
+    ) -> bool:
+        """Create `vec0` virtual table or recreate it if `embedding_dim` changed (True)."""
         row = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
             (table_name,),
         ).fetchone()
-        if row is not None and f"FLOAT[{expected_dim}]" not in (row["sql"] or ""):
+        recreated = row is not None and f"FLOAT[{expected_dim}]" not in (row["sql"] or "")
+        if recreated:
             conn.execute(f"DROP TABLE IF EXISTS {table_name};")
         conn.execute(ddl_sql)
+        return recreated
 
     def initialize(self) -> None:
         """Create/migrate schemas in both databases and attach memory.db to structure.db."""
@@ -113,7 +115,7 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
 
         if self.vec_loaded:
             dim = int(self.config.embedding_dim)
-            self._ensure_vec0_table(
+            if self._ensure_vec0_table(
                 self.struct_conn,
                 "vec_dense",
                 f"""
@@ -124,7 +126,9 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
                 );
                 """,
                 dim,
-            )
+            ):
+                self.struct_conn.execute("DELETE FROM vec_dense_ids")
+            self.sync_dense_ids()
             self._ensure_vec0_table(
                 self.mem_conn,
                 "vec_memory_dense",

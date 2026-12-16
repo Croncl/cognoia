@@ -107,10 +107,7 @@ class CodeGraphStore(StoreBase):
                 node_ids,
             )
             if self.vec_loaded:
-                self.struct_conn.execute(
-                    f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                    node_ids,
-                )
+                self.dense_delete("code", node_ids)
         self.struct_conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
         self.struct_conn.commit()
         return node_ids
@@ -287,16 +284,15 @@ class CodeGraphStore(StoreBase):
             ).fetchall()
         ]
         self.fts_delete("code", node_ids)
-        tables = ["vec_sparse"] + (["vec_dense"] if self.vec_loaded else [])
+        if self.vec_loaded:
+            self.dense_delete("code", node_ids)
         # Chunked: a large repo has far more nodes than SQLite's bound-variable limit (32766).
         for i in range(0, len(node_ids), 500):
             chunk = node_ids[i : i + 500]
-            placeholders = ",".join("?" for _ in chunk)
-            for table in tables:
-                self.struct_conn.execute(
-                    f"DELETE FROM {table} WHERE entity_type = 'code' AND entity_id IN ({placeholders})",
-                    chunk,
-                )
+            self.struct_conn.execute(
+                f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND entity_id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            )
         self.struct_conn.execute("DELETE FROM files WHERE branch = ?", (branch,))
         self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))
         self.struct_conn.commit()

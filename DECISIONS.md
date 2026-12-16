@@ -645,8 +645,23 @@
   - `--full` por cima do índice existente: 144 s, contra 140 s num banco vazio (a limpeza deixou de custar).
   - Índice completo do zero: 140 s com extração paralela.
 - **Não é bug do Cognoia, mas fica registrado:** um script que chama `index_repository` sem `if __name__ == "__main__":` faz o forkserver reimportar o script em cada processo; o pool falha (cai para extração em série) e a cópia reimportada reindexa o mesmo banco. O comando `cognoia` não tem esse problema.
-- **Pendente:** `vec_dense` (vec0) também apaga por `entity_id` varrendo a tabela (~8 µs por linha). Fontes externas vêm com vetores desligados, então ficou para depois.
+- **Pendente na época:** `vec_dense` (vec0) também apagava por `entity_id` varrendo a tabela; resolvido na ADR-069.
 - **Verificação:** `tests/test_fts_ids.py` (uma linha de FTS por entidade após reindex, superseção e redação; linhas sem mapa são mapeadas ao abrir; rowid reaproveitado não apaga outra entidade) e `tests/test_parallel_index.py::test_graph_is_written_in_chunks_and_a_crash_trusts_no_hash`.
+
+### ADR-069 — Vetores Densos por Rowid (`vec_dense_ids`)
+- **Origem:** a pendência da ADR-068. O sqlite-vec (vec0) também não indexa as colunas de metadados, e `upsert_code_dense` apagava o vetor antigo com `DELETE FROM vec_dense WHERE entity_id = ?` a cada nó codificado. Medido com sqlite-vec 0.1.9: buscar uma entidade por `entity_id` leva 5 ms com 1670 vetores e 3,3 s com 1 milhão. Codificar uma pasta grande de uma fonte (`cognoia sources vec`, ADR-054) pagaria isso por símbolo, e o custo cresce com cada vetor já gravado.
+- **Decisão:**
+  - Tabela `vec_dense_ids(rid, entity_type, entity_id)` com índice em `(entity_type, entity_id)`, no mesmo modelo de `search_fts_ids`. `StoreBase.dense_insert`, `dense_get` e `dense_delete` encontram os rowids da entidade pelo mapa e leem ou apagam uma linha por vez com `rowid = ?`, conferindo `entity_type`/`entity_id` na própria linha.
+  - Uma linha por vez porque, no vec0, só `rowid = ?` é busca pontual (0,02 ms com 1 milhão de linhas). `rowid IN (...)` e `rowid > N` também varrem a tabela (~200 ms com 1 milhão).
+  - `upsert_code_dense`, `has_code_vectors`, `copy_code_vectors`, `drop_unkeyed_code_vectors`, `prune_orphan_code_vectors`, `clear_all_vectors`, `delete_file` e `clear_branch_structure` passam pelo mapa. A busca KNN (`search_code_dense`) não muda.
+  - Compatibilidade: `sync_dense_ids` roda ao abrir o banco, depois de criar o vec0. Ele compara o último rowid mapeado com o maior rowid da tabela-sombra `vec_dense_rowids` (busca pontual; `max(rowid)` no vec0 varre) e só lê o vec0 quando há linhas novas escritas por uma versão antiga. Um rowid do mapa que aponta para outra entidade é corrigido em vez de apagado. Se o vec0 é recriado por mudança de `embedding_dim`, o mapa é esvaziado junto.
+  - Os vetores de memória (`vec_memory_dense`) ficaram como estão: são centenas, não centenas de milhares.
+- **Medido** (50 mil vetores de 1024 dimensões): 200 upserts em 0,4 s, contra ~40 s antes (~200 ms cada). Abrir o banco com o mapa em dia: 1 ms.
+- **Verificação:** `tests/test_dense_ids.py`:
+  - upsert, cópia, remoção e poda mantêm uma linha mapeada por entidade;
+  - linhas gravadas sem o mapa são mapeadas ao abrir;
+  - um rowid reaproveitado não apaga outra entidade;
+  - mudar a dimensão esvazia o mapa.
 
 ---
 

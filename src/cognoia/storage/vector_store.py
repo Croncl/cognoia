@@ -61,14 +61,8 @@ class VectorStore(StoreBase):
     def upsert_code_dense(self, entity_id: str, embedding: list[float]) -> None:
         if not self.vec_loaded:
             return
-        self.struct_conn.execute(
-            "DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?",
-            (entity_id,),
-        )
-        self.struct_conn.execute(
-            "INSERT INTO vec_dense(entity_id, entity_type, embedding) VALUES (?, 'code', ?)",
-            (entity_id, self._serialize_f32(embedding)),
-        )
+        self.dense_delete("code", [entity_id])
+        self.dense_insert("code", entity_id, self._serialize_f32(embedding))
 
     def has_code_vectors(self, entity_id: str, dim: int) -> bool:
         """True if the node has its sparse vector and, with sqlite-vec loaded, a dense one of `dim`."""
@@ -78,10 +72,8 @@ class VectorStore(StoreBase):
             return False
         if not self.vec_loaded:
             return True
-        dense = self.struct_conn.execute(
-            "SELECT embedding FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (entity_id,)
-        ).fetchone()
-        return dense is not None and len(dense[0]) == dim * 4
+        dense = self.dense_get("code", entity_id)
+        return dense is not None and len(dense) == dim * 4
 
     def get_vec_keys(self, entity_ids: list[str]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -138,12 +130,8 @@ class VectorStore(StoreBase):
             self.struct_conn.execute(f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND {unkeyed}", chunk)
             if self.vec_loaded:
                 gone = [r[0] for r in self.struct_conn.execute(
-                    f"SELECT entity_id FROM vec_dense WHERE entity_type = 'code' AND {unkeyed}", chunk).fetchall()]
-                if gone:
-                    self.struct_conn.execute(
-                        f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({','.join('?' * len(gone))})",
-                        gone,
-                    )
+                    f"SELECT entity_id FROM vec_dense_ids WHERE entity_type = 'code' AND {unkeyed}", chunk).fetchall()]
+                self.dense_delete("code", gone)
 
     def code_texts_for_branch(
         self, branch: str, path_prefix: str | None = None
@@ -176,6 +164,7 @@ class VectorStore(StoreBase):
         self.struct_conn.execute("DELETE FROM vec_keys")
         if self.vec_loaded:
             self.struct_conn.execute("DELETE FROM vec_dense")
+            self.struct_conn.execute("DELETE FROM vec_dense_ids")
             self.mem_conn.execute("DELETE FROM vec_memory_dense")
         self.struct_conn.commit()
         self.mem_conn.commit()
@@ -187,13 +176,8 @@ class VectorStore(StoreBase):
         n = self.struct_conn.execute(f"DELETE FROM vec_sparse WHERE entity_type = 'code' AND {orphan}").rowcount
         if self.vec_loaded:
             ids = [r[0] for r in self.struct_conn.execute(
-                f"SELECT entity_id FROM vec_dense WHERE entity_type = 'code' AND {orphan}").fetchall()]
-            for i in range(0, len(ids), 500):
-                chunk = ids[i : i + 500]
-                self.struct_conn.execute(
-                    f"DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id IN ({','.join('?' * len(chunk))})",
-                    chunk,
-                )
+                f"SELECT DISTINCT entity_id FROM vec_dense_ids WHERE entity_type = 'code' AND {orphan}").fetchall()]
+            self.dense_delete("code", ids)
         self.struct_conn.execute(f"DELETE FROM vec_keys WHERE {orphan}")
         return n
 
@@ -209,10 +193,8 @@ class VectorStore(StoreBase):
             return False
         dense = None
         if self.vec_loaded:
-            dense = self.struct_conn.execute(
-                "SELECT embedding FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (src_id,)
-            ).fetchone()
-            if dense is None or len(dense[0]) != dim * 4:  # float32
+            dense = self.dense_get("code", src_id)
+            if dense is None or len(dense) != dim * 4:  # float32
                 return False
         self.struct_conn.execute(
             """
@@ -222,13 +204,8 @@ class VectorStore(StoreBase):
             (dst_id, sparse[0]),
         )
         if dense is not None:
-            self.struct_conn.execute(
-                "DELETE FROM vec_dense WHERE entity_type = 'code' AND entity_id = ?", (dst_id,)
-            )
-            self.struct_conn.execute(
-                "INSERT INTO vec_dense(entity_id, entity_type, embedding) VALUES (?, 'code', ?)",
-                (dst_id, dense[0]),
-            )
+            self.dense_delete("code", [dst_id])
+            self.dense_insert("code", dst_id, dense)
         return True
 
     def search_code_dense(
