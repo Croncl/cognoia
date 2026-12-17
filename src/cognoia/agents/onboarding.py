@@ -16,6 +16,12 @@ from typing import Any
 
 from cognoia.agents.setup import setup_agent
 
+# `init` and `index` never install packages: vector search needs one of these extras installed.
+EMBED_INSTALL_HINT = (
+    'uv tool install --force "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoia" '
+    "(ONNX int8 on CPU, ~0.65 GB; or [vec]: torch, uses the GPU, ~6.5 GB)"
+)
+
 # Marker file that tells us an agent was configured by `cognoia setup <agent>`.
 AGENT_MARKERS = {
     "claudecode": ".claude/skills/cognoia/SKILL.md",
@@ -137,7 +143,9 @@ def checklist(
     nodes: int,
     unverified: int,
     profile: dict[str, int] | None = None,
+    vec_backend: str | None = None,
 ) -> list[Step]:
+    """Status lines printed by `init`; `vec_backend` is `resolve_backend(cfg)` (None: none installed)."""
     steps: list[Step] = [Step(True, f"Index ready: {nodes} symbols.")]
     if agents:
         steps.append(Step(True, f"Agent setup up to date: {', '.join(agents)} (skill, MCP server, hooks)."))
@@ -172,12 +180,25 @@ def checklist(
         steps.append(
             Step(False, f"{unverified} memories are unverified and hidden from agents. Review: cognoia memory review")
         )
+    if vec_enabled and vec_backend is None:
+        # standard mode alone installs nothing: without a backend the search is silently text-only
+        steps.append(
+            Step(
+                False,
+                "Semantic search is on in the config, but no embedding backend is installed, so "
+                f"search is text-only (FTS5). Install one: {EMBED_INSTALL_HINT}; then run: cognoia index",
+            )
+        )
+    elif vec_enabled:
+        steps.append(Step(True, f"Semantic search on: BGE-M3 through {vec_backend}."))
     if not vec_enabled:
         minutes = max(1, round(nodes * 1.5 / 60))
         how = (
             f"cognoia init --mode standard (first indexing ~{minutes} min on CPU; "
-            "downloads the ~2.3 GB model if not cached yet)"
+            "downloads the model if not cached yet)"
         )
+        if vec_backend is None:
+            how = f"{EMBED_INSTALL_HINT}, then {how}"
         reasons = upgrade_reasons(nodes, profile or {})
         if reasons:
             steps.append(Step(False, f"Recommended: semantic search ({'; '.join(reasons)}). Run: {how}"))

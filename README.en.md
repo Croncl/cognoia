@@ -41,9 +41,10 @@ Claude Code runs the `cognoia` command from the PATH, so it must be installed gl
 **To use it** (straight from GitHub, no clone):
 
 ```bash
-uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
-# with full vector search (FlagEmbedding + torch, ~6.5 GB, uses a GPU): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
-# or lightweight on the CPU (ONNX int8, no torch, ~0.65 GB, ~2 points fewer hits): "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoia"
+uv tool install "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoia"
+# vector search on the CPU (ONNX int8, no torch, ~0.65 GB). Alternatives:
+# with a GPU (FlagEmbedding + torch, ~6.5 GB, ~2 points more hits): "cognoia[mcp,viewer,vec] @ git+https://github.com/Croncl/cognoia"
+# no vectors, text search only (FTS5): "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
 cognoia --help                                  # confirms it is on the PATH
 ```
 
@@ -167,6 +168,8 @@ Light mode (FTS5) already works well. To add BGE-M3 semantic search, edit `.cogn
 mode = "standard"
 use_vec = true
 ```
+
+`mode = "standard"` (the `cognoia init` default) only turns vector search on in the config: neither `init` nor `index` installs packages. Without the `[onnx]` or `[vec]` extra installed, search is text-only (FTS5), and `init` and `index` say so with the install command. Once the extra is installed, a plain `cognoia index` encodes the vectors that were left out.
 
 Then run `cognoia index --full`. The first time, the model is downloaded from HuggingFace into the cache (`$HF_HOME`). There are two backends for the same BGE-M3:
 

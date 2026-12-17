@@ -10,11 +10,13 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from cognoia.agents.claude_hooks import dispatch_hook_stdin
 from cognoia.agents.mcp_server import run_mcp_server
 from cognoia.agents.onboarding import (
+    EMBED_INSTALL_HINT,
     checklist,
     configure_agents,
     configured_agents,
@@ -38,7 +40,7 @@ from cognoia.git_bridge.diff import get_git_context
 from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
 from cognoia.health import run_health_check
 from cognoia.memory_engine.anchors import resolve_anchors
-from cognoia.memory_engine.embeddings import get_embedder
+from cognoia.memory_engine.embeddings import get_embedder, resolve_backend
 from cognoia.memory_engine.evaluation import (
     MODES,
     EvalCase,
@@ -223,9 +225,10 @@ def init(
         nodes=summary.nodes_total,
         unverified=len(unverified),
         profile=profile,
+        vec_backend=resolve_backend(cfg),
     ):
         mark = "[green]✓[/green]" if step.done else "[yellow]![/yellow]"
-        console.print(f" {mark} {step.text}")
+        console.print(f" {mark} {escape(step.text)}")
 
 
 def _install_git_hooks_quietly(root: Path) -> bool | None:
@@ -270,6 +273,12 @@ def index(
         console.print(
             f"[yellow]Staleness alerts:[/yellow] stale={summary.stale_triggered}, "
             f"needs_review={summary.needs_review_triggered}. Run `cognoia stale` to inspect."
+        )
+    if not no_vec and cfg.vec_enabled and resolve_backend(cfg) is None:
+        console.print(
+            "[yellow]No vectors:[/yellow] semantic search is on in the config, but no embedding "
+            f"backend is installed, so search is text-only (FTS5). Install one: {escape(EMBED_INSTALL_HINT)}; "
+            "the next `cognoia index` then encodes what is missing."
         )
 
 
