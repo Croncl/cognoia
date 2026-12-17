@@ -1,4 +1,4 @@
-"""Consolidated 8-tool FastMCP server over CognoiaToolService."""
+"""Consolidated 9-tool FastMCP server over CognoiaToolService."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from cognoia.agents.tool_service import CognoiaToolService
 from cognoia.config import load_config
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.memory_engine.lifecycle import memory_author
+from cognoia.quests import quest_action, questboard_enabled, resolve_actor
 from cognoia.sources import open_source, sources_action
 from cognoia.storage.db import CognoiaDB
 
@@ -82,7 +84,7 @@ UPFRONT = {"anthropic/alwaysLoad": True}
 
 
 def create_mcp_server(repo_root: Path):
-    """Build a FastMCP server exposing the 8 consolidated Cognoia tools."""
+    """Build a FastMCP server exposing the 9 consolidated Cognoia tools."""
     from fastmcp import FastMCP  # type: ignore[import-not-found]
 
     mcp = FastMCP("cognoia", instructions=SERVER_INSTRUCTIONS)
@@ -175,6 +177,7 @@ def create_mcp_server(repo_root: Path):
             where=where or None,
             learned=learned or None,
             rejected=rejected or None,
+            author=memory_author(_client_name()),
         )
 
     @mcp.tool()
@@ -219,7 +222,50 @@ def create_mcp_server(repo_root: Path):
             topic_key=topic_key or None,
         )
 
+    if questboard_enabled(repo_root):
+        _register_quest_tool(mcp, repo_root, tolerant)
+
     return mcp
+
+
+def _register_quest_tool(mcp: Any, repo_root: Path, tolerant: Any) -> None:
+    """The questboard tool costs ~230 tokens of schema in every session, so it is only
+    offered once the repository uses a board (ADR-073)."""
+
+    @mcp.tool()
+    @tolerant
+    def quest(
+        action: str = "board",
+        id: str = "",
+        title: str = "",
+        body: str = "",
+        accept: str = "",
+        to: str = "",
+        priority: int = 2,
+        note: str = "",
+        branch: str = "",
+    ) -> dict[str, Any]:
+        """Questboard shared by the agents of this repo. action: board (yours, ready, to
+        review) | show | post (title, body, accept criteria, to agent/role/local, priority
+        0-4) | claim (id, or best ready) | note | submit (note=result, branch) | approve |
+        reject (note) | release | block (note) | cancel. Never review your own quest."""
+        return quest_action(
+            repo_root, action, actor=resolve_actor(_client_name()), id=id, title=title,
+            body=body, accept=accept, to=to, priority=priority, note=note, branch=branch,
+        )
+
+
+def _client_name() -> str | None:
+    """The MCP client's name from the initialize handshake (`claude-code`, `qwen-code`...)."""
+    try:
+        from fastmcp.server.dependencies import get_context  # type: ignore[import-not-found]
+
+        params = get_context().session.client_params  # type: ignore[union-attr]
+        # `client_info` in recent MCP SDKs, `clientInfo` in older ones
+        info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+        return str(info.name) if info and info.name else None
+    except Exception:  # noqa: BLE001 - outside a request, or an older client
+        return None
 
 
 def run_mcp_server(repo_root: Path) -> None:

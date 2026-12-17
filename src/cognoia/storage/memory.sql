@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS memories (
     commit_sha      TEXT,
     created_at      TEXT NOT NULL,
     revalidated_at  TEXT,
-    topic_key       TEXT                -- chave estável de tópico (ex.: 'architecture/auth-model'); agrupa versões
+    topic_key       TEXT,               -- chave estável de tópico (ex.: 'architecture/auth-model'); agrupa versões
+    author          TEXT                -- agente que gravou (COGNOIA_AGENT ou nome do cliente MCP); NULL = desconhecido
 );
 
 -- Ancoragem memória <-> nó estrutural ou arquivo

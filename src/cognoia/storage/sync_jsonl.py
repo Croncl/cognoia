@@ -31,6 +31,15 @@ def _record_json(rec: dict[str, Any]) -> str:
     return json.dumps(rec, ensure_ascii=False, sort_keys=True)
 
 
+def _as_record(mem: Any) -> dict[str, Any]:
+    """Exported form of a memory. `author` only when known, so memories saved before it
+    existed keep the same bytes and fingerprint (no rewrite of every chunk)."""
+    rec = asdict(mem)
+    if rec.get("author") is None:
+        rec.pop("author", None)
+    return rec
+
+
 def _fingerprint(rec: dict[str, Any]) -> str:
     return hashlib.sha256(_record_json(rec).encode("utf-8")).hexdigest()
 
@@ -53,6 +62,7 @@ def _apply_record(db: CognoiaDB, rec: dict[str, Any]) -> str:
             created_at=rec.get("created_at"),
             targets=rec.get("links", []),
             topic_key=rec.get("topic_key"),
+            author=rec.get("author"),
         )
         if rec.get("revalidated_at"):
             db.update_memory_status(
@@ -97,7 +107,7 @@ def export_memories(db: CognoiaDB, output_path: Path) -> int:
     memories = db.list_memories()
     with output_path.open("w", encoding="utf-8") as f:
         for mem in memories:
-            f.write(_record_json(asdict(mem)) + "\n")
+            f.write(_record_json(_as_record(mem)) + "\n")
     return len(memories)
 
 
@@ -138,7 +148,7 @@ def export_chunks(db: CognoiaDB, chunks_dir: Path) -> dict[str, Any]:
 
     delta = [
         rec
-        for rec in (asdict(m) for m in db.list_memories())
+        for rec in (_as_record(m) for m in db.list_memories())
         if latest.get(rec["id"]) != _fingerprint(rec)
     ]
     if not delta:

@@ -111,6 +111,7 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
         self.mem_conn.executescript(_MEMORY_SQL.read_text(encoding="utf-8"))
         self._migrate_memory_schema()
         self.sync_fts_ids()
+        self.sync_memory_search()
 
         if struct_ver < STRUCTURE_SCHEMA_VERSION:
             self.struct_conn.execute(f"PRAGMA user_version = {STRUCTURE_SCHEMA_VERSION};")
@@ -148,11 +149,41 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
         self.mem_conn.commit()
         self.ensure_attached()
 
+    def sync_memory_search(self) -> tuple[int, int]:
+        """Bring the memory rows of `search_fts` (in this checkout's structure.db) in line with
+        memory.db; returns (added, removed).
+
+        memory.db changes under this checkout's feet: another worktree writes the same file
+        (ADR-072) and a team pull replaces it. Both read the id map, which is indexed, so an
+        open with nothing to do costs two small queries.
+        """
+        live = {
+            r[0] for r in self.mem_conn.execute("SELECT id FROM memories WHERE status != 'superseded'")
+        }
+        indexed = {
+            r[0]
+            for r in self.struct_conn.execute(
+                "SELECT entity_id FROM search_fts_ids WHERE entity_type = 'memory'"
+            )
+        }
+        missing, extra = live - indexed, indexed - live
+        if extra:
+            self.fts_delete("memory", extra)
+        for mid in missing:
+            row = self.mem_conn.execute("SELECT title, body FROM memories WHERE id = ?", (mid,)).fetchone()
+            if row is not None:
+                self.fts_insert("memory", mid, row["title"], row["body"])
+        if missing or extra:
+            self.struct_conn.commit()
+        return len(missing), len(extra)
+
     def _migrate_memory_schema(self) -> None:
         """Additive, idempotent migrations for `memory.db` created by older versions."""
         cols = {r["name"] for r in self.mem_conn.execute("PRAGMA table_info(memories)")}
         if "topic_key" not in cols:
             self.mem_conn.execute("ALTER TABLE memories ADD COLUMN topic_key TEXT")
+        if "author" not in cols:  # who saved it (ADR-075)
+            self.mem_conn.execute("ALTER TABLE memories ADD COLUMN author TEXT")
         self.mem_conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_memories_topic ON memories(topic_key, status)"
         )

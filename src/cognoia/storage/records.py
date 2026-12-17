@@ -60,3 +60,4 @@ class MemoryRecord:
     revalidated_at: str | None
     links: list[dict[str, str]]
     topic_key: str | None = None
+    author: str | None = None  # agent that saved it (ADR-075); None = unknown

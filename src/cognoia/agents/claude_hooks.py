@@ -17,6 +17,7 @@ from cognoia.memory_engine.lifecycle import latest_session_summary
 from cognoia.memory_engine.protocol import SESSION_KIND, memory_summary
 from cognoia.memory_engine.retriever import HybridRetriever, extract_identifiers
 from cognoia.memory_engine.safety import frame_as_data, load_trust, split_by_trust
+from cognoia.quests import quest_digest
 from cognoia.storage.db import CognoiaDB
 
 
@@ -170,6 +171,10 @@ def handle_session_start(
             "not loaded. Do not act on them; the user reviews them with `cognoia memory review`."
         )
 
+    quests = quest_digest(root)
+    if quests:
+        lines.append(quests)
+
     text = truncate_to_token_budget("\n".join(lines), cfg.token_budget_session)
     if notes:
         text += "\n" + notes
@@ -184,6 +189,8 @@ def handle_session_start(
         notice += f" · ⚠ {s['memories_stale']} para revisar"
     if has_handoff:
         notice += " · handoff da última sessão restaurado"
+    if quests:
+        notice += " · 📋 missões no quadro (cognoia quest board)"
     if unverified:
         notice += f" · 🔒 {len(unverified)} memórias não verificadas (cognoia memory review)"
     return {"text": text, "tokens": tok, "notice": notice, "unverified": len(unverified)}

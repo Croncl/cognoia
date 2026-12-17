@@ -347,6 +347,78 @@ ECC_REF=<commit|tag> integrations/ecc/install.sh   # another ECC version
 
 The skills trigger on their own when a request matches their description ("fix it test-first" → `tdd-workflow`) or by name (`/verification-loop`). `delivery-gate` only blocks the end of a session if you register its Stop hook; the script does not.
 
+## Questboard: missions between agents
+
+When several agents work on the same repository (Claude Code, Qwen Code, Antigravity, Codex...), one of them (the lead) or you posts **quests** on a board, and the others take them, hand them in and review them. The board lives in `.cognoia/quests.db` in the main worktree: every worktree and every agent on the machine sees the same board. It is not committed to Git.
+
+```bash
+cognoia quest post "Round invoices half up" --to executor --accept "test_rounding passes" -P 1
+cognoia quest board                      # what is open, who holds what, what awaits review
+cognoia quest show Q-001                 # details and history
+cognoia quest approve Q-001              # you approve (or reject --note "X is missing")
+```
+
+Agents use the `quest` MCP tool (`board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel`). The tool only appears once the board exists, that is after the first `cognoia quest post`, or with `questboard = true` in `config.toml`. Until then it costs nothing in context. To ask an agent, for example: "check the cognoia board and take the next quest".
+
+Rules, the same for every agent:
+
+- **Lifecycle:** `open` → `claim` → `claimed` → `submit` → `review` → `approve` → `done`. `reject` sends the quest back to its holder; on the 3rd rejection it becomes `blocked` and waits for a person (`reopen`).
+- **One quest, one holder:** two agents never take the same quest. The holder has a 2 h lease, renewed by each `note`. If the agent disappears, the quest goes back to the board.
+- **Only the holder hands in, and nobody approves their own work.** Cancelling is for whoever posted it, or a person.
+- **Who is who:** the `COGNOIA_AGENT` variable (a nickname such as `claude-1`) or, without it, the name the MCP client reports (`claude-code`, `qwen-code`...). On the CLI you are `human`; an agent using the CLI passes `--as <name>`.
+- **For whom:** `--to` takes an agent, a role or `local` (the local runner, below); empty means anyone. Roles live in `config.toml`:
+
+```toml
+[quest_roles]
+claude-code = "lead"
+qwen-code = "executor"
+antigravity = "reviewer"
+```
+
+At the start of each session, Claude Code gets one line with what waits on the board, when there is something: its own quests, quests it can take, how many wait for review and how many are blocked. For example: `QUESTS: 1 ready for qwen-1 (Q-001); 2 to review`.
+
+Quests go through the same secret check as memories. Lessons that outlive the quest go to `remember`; the board is for coordination, not for keeping knowledge.
+
+### Local runner: a local model does the `local` quests
+
+`cognoia quest run` hands quests to a headless agent CLI (Qwen Code, opencode, aider...) pointed at a local model. For each quest posted `--to local`, the runner:
+
+1. claims it on the board, as `local`;
+2. creates a worktree just for it, `.cognoia/worktrees/Q-001` on branch `quest/Q-001`, so the agent never touches the checkout you work in;
+3. writes the mission as one text: title, details, acceptance criteria, review notes, and the related code and memories from the graph. Then it runs the agent on that text, with a time limit;
+4. commits what the agent left and runs the tests. Then it submits the quest for review with the diffstat, the test outcome and the end of the agent's answer.
+
+If the agent changed nothing, the quest is blocked with a note. Nothing is merged automatically: the reviewer decides.
+
+```toml
+# .cognoia/config.toml
+quest_agent_cmd = "qwen --yolo -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_test_cmd = "uv run python -m pytest -q"
+quest_timeout_min = 30
+```
+
+`{prompt}` becomes the mission text as one argument, and `{prompt_file}` becomes the path of a file holding it (for aider: `aider --yes-always --message-file {prompt_file}`). With neither, the text goes to stdin (`opencode run`).
+
+```bash
+cognoia quest post "Fix add() in calc.py" -a "pytest test_calc.py passes" --to local
+cognoia quest run                 # does the waiting local quests, then stops
+cognoia quest run --watch         # keeps waiting for new ones (every 60 s; --interval)
+cognoia quest run Q-007 --agent "opencode run" --test "npm test" --timeout 15
+cognoia quest show Q-001          # the result: diffstat, tests, agent summary
+git diff main..quest/Q-001        # review; then approve, or reject --note "..."
+git merge quest/Q-001 && cognoia quest clean Q-001 --delete-branch
+```
+
+A rejected quest goes back to the same runner. It redoes the quest on the same branch, on top of the previous attempt, with the reviewer's note in the mission text. Each quest has its own worktree, so the runner never needs `git stash`.
+
+Real test: Qwen Code with `qwen3.5-4b` on Ollama fixed an `add()` that subtracted in 4.9 min, the tests passed and the quest went to `review`.
+
+Caveats:
+
+- **The worktree isolates Git, not the machine.** With `--yolo` the agent runs commands with your permissions. Use the agent's sandbox (`qwen --sandbox`, Docker) when the quest comes from someone you do not trust.
+- **Never committed:** `__pycache__`, `.venv`, `node_modules` and other caches, plus `.env`, `*.pem` and `*.key`, even without a `.gitignore`.
+- **More than one runner:** give each one a name (`--as local-2`) and map it to the role in `[quest_roles]` (`local-2 = "local"`).
+
 ## Languages
 
 | Level | Languages |
@@ -400,6 +472,24 @@ To avoid fragmentation (`auth`, `authentication`, `auth-module`…), use `sugges
 ### Session handoff
 
 `session_summary` writes an end-of-session summary with the goal, findings, completed work, next steps and relevant files. In Claude Code, the `SessionStart` hook injects the current branch's latest handoff at the start of the next session, including after a context compaction.
+
+### Git worktrees
+
+All worktrees of a repository use the main worktree's memories: `memory.db` and the list of approved memories (`trust.json`) live in its `.cognoia/`. A lesson saved by an agent in worktree `task-1` reaches the agent in `task-2` on its next search, with no export or import. The graph stays per worktree, since each one is on its own branch; run `cognoia init` in each worktree to get its graph.
+
+To give a worktree its own memories, set `worktree_shared_memory = false` in its `.cognoia/config.toml`. If the main worktree never ran `cognoia init`, each worktree uses its own folder, as before.
+
+### Who saved each memory
+
+Each memory stores the agent that saved it: the value of `COGNOIA_AGENT` or, without it, the name the MCP client reports (`claude-code`, `qwen-code`...). The name shows up in the memory's `inspect_context`, in its history (`memory_ops action=history`) and in `cognoia memory review`. Older memories, or ones saved without either, have no author and are exported exactly as before.
+
+To make an agent's memories wait for your approval before they reach the others, list it in `config.toml`:
+
+```toml
+review_memories_from = ["local"]   # the local quest runner, for example
+```
+
+A memory from those agents starts unverified, like one from outside this machine: it is not injected, the MCP withholds it, and it waits for `cognoia memory review` / `cognoia memory verify <id>`.
 
 ### Curation
 
@@ -733,10 +823,12 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `verify`: `<ids>` or `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
+| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` | questboard: missions between agents | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
+| `cognoia quest run` / `clean` | local runner: an agent CLI does the `--to local` quests, each in its own worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | removes Cognoia from the project | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <event>` | MCP server and hooks, called by the agents (no need to run them by hand) | |
 
-### MCP server (8 consolidated tools)
+### MCP server (8 consolidated tools, 9 with the questboard)
 
 Started automatically by the agents through `cognoia mcp`:
 
@@ -750,6 +842,7 @@ Started automatically by the agents through `cognoia mcp`:
 | `session_summary` | end-of-session handoff |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
 | `sources` | external sources: `add` (folder, git URL, gitingest dump or file; runs in the background), `status`, `list`, `vec` (vectors for one folder) |
+| `quest` | questboard (only once a board exists): `board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel` |
 
 `inspect_context`, `query_brain`, `trace_path` and `graph_overview` accept `source="<name>"` to query an external source instead of the project.
 

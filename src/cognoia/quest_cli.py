@@ -1,0 +1,233 @@
+"""`cognoia quest ...`: the questboard from the terminal (ADR-073).
+
+A person acts as `human`; an agent driving the CLI from its shell passes `--as <name>` or sets
+`COGNOIA_AGENT`. Same rules as the MCP tool: they live in `cognoia.quests`.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from cognoia.quests import LIVE, STATUSES, Quest, QuestBoard, QuestError, resolve_actor
+
+quest_app = typer.Typer(
+    help="Questboard: missions posted by a lead agent or a person and taken by the others.",
+    no_args_is_help=True,
+)
+console = Console()
+PathOpt = Annotated[Path, typer.Option("--path", "-p", help="Repository root path.")]
+AsOpt = Annotated[str | None, typer.Option("--as", help="Act as this agent (default: $COGNOIA_AGENT or human).")]
+_STATUS_STYLE = {"open": "green", "claimed": "cyan", "review": "yellow", "blocked": "red", "done": "dim", "cancelled": "dim"}
+
+
+def _board(path: Path) -> QuestBoard:
+    from cognoia.cli import _resolve_root
+
+    return QuestBoard(_resolve_root(path))
+
+
+def _run(path: Path, fn) -> Quest:
+    with _board(path) as board:
+        try:
+            return fn(board)
+        except (QuestError, ValueError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
+
+
+def _done(q: Quest, verb: str) -> None:
+    holder = f" ({q.holder})" if q.holder else ""
+    console.print(f"{q.id} {verb}: [{_STATUS_STYLE.get(q.status, '')}]{q.status}[/]{holder}  {q.title}")
+
+
+@quest_app.command("post")
+def post(
+    title: Annotated[str, typer.Argument(help="What has to be done, in one line.")],
+    body: Annotated[str, typer.Option("--body", "-b", help="Details, context, constraints.")] = "",
+    accept: Annotated[str, typer.Option("--accept", "-a", help="Acceptance criteria: how to tell it is done.")] = "",
+    to: Annotated[str, typer.Option("--to", help="Agent, role (executor, verificador...) or 'local'; empty = anyone.")] = "",
+    priority: Annotated[int, typer.Option("--priority", "-P", help="0 (highest) to 4.")] = 2,
+    parent: Annotated[str | None, typer.Option("--parent", help="Parent quest id (sub-mission).")] = None,
+    target: Annotated[list[str] | None, typer.Option("--target", "-t", help="Graph node id or file (repeatable).")] = None,
+    as_: AsOpt = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Post a new quest on the board."""
+    actor = as_ or resolve_actor()
+    q = _run(path, lambda b: b.post(title, actor=actor, body=body, accept=accept, to=to,
+                                     priority=priority, parent=parent, targets=target))
+    _done(q, "posted")
+
+
+@quest_app.command("board")
+def board(
+    all_: Annotated[bool, typer.Option("--all", help="Include done and cancelled quests.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    path: PathOpt = Path("."),
+) -> None:
+    """Show the board."""
+    with _board(path) as b:
+        quests = b.list(STATUSES if all_ else LIVE)
+    if as_json:
+        typer.echo(json.dumps([q.full() for q in quests], ensure_ascii=False, indent=1))
+        return
+    if not quests:
+        console.print("The board is empty. Post one with `cognoia quest post \"...\" --accept \"...\"`.")
+        return
+    tbl = Table(title="Questboard")
+    for col in ("id", "P", "status", "to", "holder", "title"):
+        tbl.add_column(col)
+    for q in quests:
+        status = q.status + (" (lease expired)" if q.lease_expired else "")
+        tbl.add_row(q.id, str(q.priority), f"[{_STATUS_STYLE.get(q.status, '')}]{status}[/]",
+                    q.to or "-", q.holder or "-", q.title)
+    console.print(tbl)
+
+
+@quest_app.command("show")
+def show(qid: Annotated[str, typer.Argument(help="Quest id (Q-007 or 7).")], path: PathOpt = Path(".")) -> None:
+    """Show a quest and its history."""
+    with _board(path) as b:
+        try:
+            q, events = b.get(qid), b.events(qid)
+        except QuestError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
+    console.print(f"[bold]{q.id}[/bold] [{_STATUS_STYLE.get(q.status, '')}]{q.status}[/]  P{q.priority}  {q.title}")
+    for label, value in (("to", q.to), ("holder", q.holder), ("lease until", q.lease_until), ("parent", q.parent),
+                         ("branch", q.branch), ("targets", ", ".join(q.targets)), ("posted by", q.created_by)):
+        if value:
+            console.print(f"  {label}: {value}")
+    for label, value in (("Details", q.body), ("Acceptance", q.accept), ("Result", q.result)):
+        if value:
+            console.print(f"\n[bold]{label}[/bold]\n{value}")
+    if events:
+        console.print("\n[bold]History[/bold]")
+        for e in events:
+            note = f"  {e['note']}" if e["note"] else ""
+            console.print(f"  {e['at']}  {e['actor']:<14} {e['event']}{note}")
+
+
+@quest_app.command("claim")
+def claim(
+    qid: Annotated[str | None, typer.Argument(help="Quest id; omit to take the best ready one.")] = None,
+    as_: AsOpt = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Take a quest."""
+    actor = as_ or resolve_actor()
+    _done(_run(path, lambda b: b.claim(qid, actor=actor)), "claimed")
+
+
+@quest_app.command("submit")
+def submit(
+    qid: Annotated[str, typer.Argument(help="Quest id.")],
+    result: Annotated[str, typer.Option("--result", "-r", help="What was done and how to check it.")],
+    branch: Annotated[str | None, typer.Option("--branch", help="Branch with the work.")] = None,
+    as_: AsOpt = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Hand a claimed quest in for review."""
+    actor = as_ or resolve_actor()
+    _done(_run(path, lambda b: b.submit(qid, actor=actor, result=result, branch=branch)), "submitted")
+
+
+def _simple(name: str, verb: str, method: str, note_required: bool = False) -> None:
+    def command(
+        qid: Annotated[str, typer.Argument(help="Quest id.")],
+        note: Annotated[str, typer.Option("--note", "-n", help="Why / what is missing.")] = "",
+        as_: AsOpt = None,
+        path: PathOpt = Path("."),
+    ) -> None:
+        actor = as_ or resolve_actor()
+        _done(_run(path, lambda b: getattr(b, method)(qid, actor=actor, note=note)), verb)
+
+    command.__doc__ = {
+        "approve": "Approve a quest in review (not your own).",
+        "reject": "Send a quest in review back to its holder, with a note.",
+        "release": "Give a claimed quest back to the board.",
+        "block": "Mark a quest as waiting for something, with a note.",
+        "reopen": "Put a blocked or cancelled quest back on the board.",
+        "cancel": "Cancel a quest (whoever posted it, or a person).",
+        "note": "Add a progress note (renews your lease).",
+    }[name]
+    quest_app.command(name)(command)
+
+
+for _name, _verb, _method in (
+    ("approve", "approved", "approve"),
+    ("reject", "rejected", "reject"),
+    ("release", "released", "release"),
+    ("block", "blocked", "block"),
+    ("reopen", "reopened", "reopen"),
+    ("cancel", "cancelled", "cancel"),
+    ("note", "noted", "note"),
+):
+    _simple(_name, _verb, _method)
+
+
+@quest_app.command("run")
+def run(
+    qid: Annotated[str | None, typer.Argument(help="Quest id; omit to take the next one posted to --to.")] = None,
+    to: Annotated[str, typer.Option("--to", help="Take quests posted to this name or role.")] = "local",
+    agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
+    test: Annotated[str | None, typer.Option("--test", help="Test command run in the worktree (default: quest_test_cmd).")] = None,
+    timeout: Annotated[float | None, typer.Option("--timeout", help="Minutes for the agent and for the tests (default: quest_timeout_min).")] = None,
+    once: Annotated[bool, typer.Option("--once", help="Do at most one quest.")] = False,
+    watch: Annotated[bool, typer.Option("--watch", help="Keep waiting for new quests.")] = False,
+    interval: Annotated[int, typer.Option("--interval", help="Seconds between checks with --watch.")] = 60,
+    as_: AsOpt = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Headless runner: a local agent CLI does the quests posted to `local`, each in its own worktree."""
+    import time
+
+    from cognoia.cli import _resolve_root
+    from cognoia.quest_runner import RunnerError, run_quest
+
+    root = _resolve_root(path)
+    actor = as_ or (resolve_actor() if resolve_actor() != "human" else to)
+    done = 0
+    while True:
+        try:
+            outcome = run_quest(root, actor=actor, target=to, agent_cmd=agent, test_cmd=test,
+                                timeout_min=timeout, qid=qid, echo=console.print)
+        except (RunnerError, QuestError, ValueError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
+        if outcome is not None:
+            done += 1
+            style = "yellow" if outcome.status == "review" else "red"
+            console.print(f"[{style}]{outcome.quest} -> {outcome.status}[/] ({outcome.branch})")
+        if qid or once:
+            break
+        if outcome is None:
+            if not watch:
+                break
+            time.sleep(interval)
+    if not done:
+        console.print(f"No quest waiting for {actor} (posted --to {to}).")
+
+
+@quest_app.command("clean")
+def clean(
+    qid: Annotated[str, typer.Argument(help="Quest id.")],
+    delete_branch: Annotated[bool, typer.Option("--delete-branch", help="Also delete the quest/Q-... branch.")] = False,
+    path: PathOpt = Path("."),
+) -> None:
+    """Remove the runner's worktree of a quest (after merging, or to discard the attempt)."""
+    from cognoia.cli import _resolve_root
+    from cognoia.quest_runner import RunnerError, remove_worktree
+
+    try:
+        remove_worktree(_resolve_root(path), qid, delete_branch=delete_branch)
+    except (RunnerError, QuestError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"{qid} worktree removed" + (" with its branch" if delete_branch else ""))

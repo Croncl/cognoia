@@ -64,6 +64,23 @@ class CognoiaConfig:
     # list of gitignore-style patterns; a file belongs to the first layer that matches it and
     # a use of a file in a higher layer is reported as a layer violation (viewer, diagram).
     layers: list[list[str]] = field(default_factory=list)
+    # In a linked git worktree, use the main checkout's memory.db and trust list (ADR-072).
+    worktree_shared_memory: bool = True
+    # Questboard roles (ADR-073): agent name -> role, e.g. {"claude-code" = "lider"}. A quest
+    # posted `to` a role can be claimed by any agent mapped to it.
+    quest_roles: dict[str, str] = field(default_factory=dict)
+    # Offer the `quest` MCP tool even before the board exists (it appears by itself once it does).
+    questboard: bool = False
+    # Headless runner (`cognoia quest run`, ADR-074): the agent CLI that does a quest in its own
+    # worktree. `{prompt}` becomes the mission text as one argument, `{prompt_file}` the path of
+    # a file holding it; with neither, the text goes to stdin. E.g. "qwen --yolo -p {prompt}".
+    quest_agent_cmd: str = ""
+    # Run in the quest's worktree after the agent; its exit code and tail go into the result.
+    quest_test_cmd: str = ""
+    quest_timeout_min: int = 30
+    # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
+    # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
+    review_memories_from: list[str] = field(default_factory=list)
 
     @property
     def team_mode(self) -> bool:
@@ -100,6 +117,62 @@ def cognoia_dir(repo_root: Path) -> Path:
     return current
 
 
+def main_worktree_root(repo_root: Path) -> Path | None:
+    """Root of the main checkout when `repo_root` is a linked git worktree, else None.
+
+    Reads files only (no `git` process): a linked worktree has a `.git` *file*
+    (`gitdir: <common>/worktrees/<name>`) and that folder has a `commondir` file pointing at
+    the shared `.git`. The main checkout is the parent of a common dir named `.git`; a bare
+    repository has none.
+    """
+    dot_git = repo_root / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        first = dot_git.read_text(encoding="utf-8").strip().splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    if not first.startswith("gitdir:"):
+        return None
+    gitdir = Path(first[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = (repo_root / gitdir).resolve()
+    commondir_file = gitdir / "commondir"
+    if not commondir_file.is_file():
+        return None  # a submodule also has a `.git` file, but no commondir
+    try:
+        common = Path(commondir_file.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    if not common.is_absolute():
+        common = (gitdir / common).resolve()
+    if common.name != ".git":
+        return None
+    main = common.parent
+    return None if main.resolve() == repo_root.resolve() else main
+
+
+def shared_data_dir(repo_root: Path) -> Path:
+    """Where the memories and the local trust list live (ADR-072).
+
+    Every worktree of a repository shares the main checkout's `.cognoia/`, so a memory saved
+    in one worktree reaches the agents of all the others; the graph, the config and
+    `structure.db` stay per worktree, since each one holds its own branch. Falls back to the
+    worktree's own folder when the main checkout was never initialized or the worktree's
+    config sets `worktree_shared_memory = false`.
+    """
+    own = cognoia_dir(repo_root)
+    if _DATA_DIR_OVERRIDES.get(repo_root.resolve()) is not None:
+        return own
+    main = main_worktree_root(repo_root)
+    if main is None:
+        return own
+    main_dir = cognoia_dir(main)
+    if not main_dir.is_dir() or not load_config(repo_root).worktree_shared_memory:
+        return own
+    return main_dir
+
+
 def config_path(repo_root: Path) -> Path:
     return cognoia_dir(repo_root) / "config.toml"
 
@@ -109,7 +182,7 @@ def structure_db_path(repo_root: Path) -> Path:
 
 
 def memory_db_path(repo_root: Path) -> Path:
-    return cognoia_dir(repo_root) / "memory.db"
+    return shared_data_dir(repo_root) / "memory.db"
 
 
 def memories_jsonl_path(repo_root: Path) -> Path:
@@ -145,6 +218,17 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         guard_mode=str(raw.get("guard_mode", defaults.guard_mode)),
         ignore_patterns=list(raw.get("ignore_patterns", defaults.ignore_patterns)),
         layers=_parse_layers(raw.get("layers", [])),
+        worktree_shared_memory=bool(raw.get("worktree_shared_memory", defaults.worktree_shared_memory)),
+        questboard=bool(raw.get("questboard", defaults.questboard)),
+        quest_agent_cmd=str(raw.get("quest_agent_cmd", defaults.quest_agent_cmd)),
+        quest_test_cmd=str(raw.get("quest_test_cmd", defaults.quest_test_cmd)),
+        quest_timeout_min=int(raw.get("quest_timeout_min", defaults.quest_timeout_min)),
+        review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
+        if isinstance(raw.get("review_memories_from"), list)
+        else [],
+        quest_roles={str(k): str(v) for k, v in (raw.get("quest_roles") or {}).items()}
+        if isinstance(raw.get("quest_roles"), dict)
+        else {},
     )
 
 
@@ -194,6 +278,10 @@ GITIGNORE_ENTRIES = (
     ".cognoia/structure.db-shm",
     ".cognoia/trust.json",
     ".cognoia/session_state.json",  # per-session hook state, never shared
+    ".cognoia/quests.db",  # questboard: local coordination, changes every minute (ADR-073)
+    ".cognoia/quests.db-wal",
+    ".cognoia/quests.db-shm",
+    ".cognoia/worktrees/",  # one git worktree per quest of the headless runner (ADR-074)
 )
 
 

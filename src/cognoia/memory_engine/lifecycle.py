@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+
+from cognoia.config import load_config
 from cognoia.fault import log_error
 from cognoia.memory_engine.embeddings import EmbedderProtocol
 from cognoia.memory_engine.protocol import (
@@ -27,11 +30,13 @@ def store_memory(
     supersedes_id: str | None = None,
     embedder: EmbedderProtocol | None = None,
     topic_key: str | None = None,
+    author: str | None = None,
 ) -> str:
     """Persist a memory and optionally index its dense embedding.
 
     A `topic_key` is normalized and, when a live memory already owns it, the new memory
-    supersedes that one (see `CognoiaDB.create_memory`).
+    supersedes that one (see `CognoiaDB.create_memory`). `author` is the agent that saved it;
+    one listed in `review_memories_from` gets no trust at birth (ADR-075).
     """
     ensure_no_secrets(title, body)
     if topic_key:
@@ -46,6 +51,7 @@ def store_memory(
         targets=targets,
         supersedes_id=supersedes_id,
         topic_key=topic_key,
+        author=author,
     )
     if embedder is not None and db.vec_loaded:
         try:
@@ -55,8 +61,20 @@ def store_memory(
             vecs = []
         if vecs:
             db.upsert_memory_dense(mem_id, vecs[0])
-    trust_new_memory(db, mem_id)
+    if not needs_review(db, author):
+        trust_new_memory(db, mem_id)
     return mem_id
+
+
+def memory_author(client_name: str | None = None) -> str | None:
+    """Who is saving: `COGNOIA_AGENT`, else the MCP client's name; None when unknown."""
+    return (os.environ.get("COGNOIA_AGENT") or client_name or "").strip() or None
+
+
+def needs_review(db: CognoiaDB, author: str | None) -> bool:
+    """True for memories of agents the project wants a person to approve first."""
+    root = getattr(db, "repo_root", None)
+    return bool(author and root is not None and author in load_config(root).review_memories_from)
 
 
 def supersede_memory(
@@ -88,6 +106,7 @@ def supersede_memory(
             supersedes_id=memory_id,
             embedder=embedder,
             topic_key=existing.topic_key,
+            author=memory_author(),
         )
 
     db.update_memory_status(memory_id, "superseded")

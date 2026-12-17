@@ -134,9 +134,11 @@ def load_trust(db: Any) -> TrustStore:
     looks exactly like an upgrade, and its shared memory.db may carry hostile memories.
     Existing users approve their memories once with `cognoia memory verify --all`.
     """
-    from cognoia.config import cognoia_dir
+    from cognoia.config import shared_data_dir
 
-    return TrustStore(cognoia_dir(Path(db.repo_root).resolve()))
+    # Shared across worktrees with memory.db (ADR-072): a memory approved in one worktree is
+    # approved in all of them.
+    return TrustStore(shared_data_dir(Path(db.repo_root).resolve()))
 
 
 def split_by_trust(db: Any, memories: Iterable[Any]) -> tuple[list[Any], list[Any]]:

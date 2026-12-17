@@ -715,6 +715,75 @@
   - kernel inteiro, do zero e sem vetores: 11 min 3 s / pico de 6,6 GB → 9 min 30 s / 5,6 GB, com os mesmos 1.076.220 nós e 3.323.608 arestas.
 - **Verificação:** a suíte inteira (264 testes) passa. O pickle de `RawEdgeRef` devolve um objeto igual, com os nomes internados.
 
+### ADR-072 — Memórias Compartilhadas entre Worktrees do Git
+- **Origem:** avaliação do plano Blackboard.ai v0.4 (item 10-A). Com uma worktree por tarefa ou por agente, cada worktree tinha o seu `.cognoia/`: uma memória gravada numa não chegava aos agentes das outras, e as cópias de `memory.db` (binário) divergiam sem como mesclar.
+- **Decisão:**
+  - `main_worktree_root` descobre a worktree principal só lendo arquivos, sem processo `git`: numa worktree secundária, `.git` é um arquivo `gitdir: <comum>/worktrees/<nome>` e essa pasta tem um `commondir`. Submódulo (sem `commondir`) e repositório bare não contam.
+  - `shared_data_dir` devolve o `.cognoia/` da principal; `memory.db` (com os vetores das memórias, `vec_memory_dense`) e `trust.json` passam a morar lá. Uma memória aprovada numa worktree vale em todas.
+  - Grafo, `structure.db`, `config.toml` e o estado da sessão continuam por worktree, porque cada uma está numa branch. O staleness não se mistura: os ids dos nós levam a branch, como já acontecia ao trocar de branch num checkout só.
+  - O índice de texto das memórias fica em `structure.db`, que é de cada worktree. `CognoiaDB.initialize` chama `sync_memory_search`, que acrescenta as memórias que faltam e tira as órfãs comparando ids pelo mapa indexado `search_fts_ids`. Sem diferença, custa duas consultas pequenas. Isso também cobre o `memory.db` trocado por um `git pull` no modo equipe, que antes só era corrigido por `cognoia doctor --fix`.
+  - Volta ao `.cognoia/` próprio quando a principal nunca rodou `cognoia init` ou quando o `config.toml` da worktree tem `worktree_shared_memory = false`. Fontes externas (`register_data_dir`) não são afetadas.
+- **Rejeitado:** apontar `memory.db` para um caminho absoluto configurável (frágil entre máquinas); sincronizar por exportação/importação de pedaços no início e no fim de cada tarefa (o plano sugeria como provisório; com o banco comum é desnecessário).
+- **Verificação:** [tests/test_worktree_shared_memory.py](tests/test_worktree_shared_memory.py) com `git worktree add` real (dentro e fora do projeto; memória gravada na worktree, achada e confiável na principal; opção desligada; principal sem `init`) e `test_open_syncs_memory_rows_with_memory_db` em [tests/test_fts_ids.py](tests/test_fts_ids.py). Neste repositório, uma worktree nova (sem índice) achou pela busca a memória gravada na principal, por `fts5+dense`. Suíte: 275 testes.
+
+### ADR-073 — Questboard: Missões entre Agentes
+- **Origem:** o usuário quer um quadro de missões compartilhado: um agente principal (ou a pessoa) distribui missões, os outros pegam, entregam e revisam, e mais tarde um agente local sem interface executa as missões marcadas `local`. O plano Blackboard.ai v0.4 deixava tarefas fora do Cognoia (Beads/Agent Mail); como o autor do Cognoia é o próprio usuário, o quadro entra aqui, sem dependências externas.
+- **Decisão:**
+  - `quests.db` próprio em `shared_data_dir` (ADR-072): o mesmo quadro para todas as worktrees e agentes da máquina. Fica fora do `memory.db`, que pode ir para o Git e é conhecimento durável; o quadro é coordenação, muda a cada minuto e entra no `.gitignore`.
+  - Ciclo `open → claimed → review → done`, com `blocked` e `cancelled`. Cada transição é um `UPDATE … WHERE <estado ainda vale>` dentro de `BEGIN IMMEDIATE`: com seis conexões disputando a mesma missão, uma ganha e cinco recebem erro.
+  - Regras aplicadas pelo código, não por convenção: só quem pegou entrega; ninguém aprova nem rejeita o próprio trabalho; o lease é de 2 h, renovado por `note`, e uma missão esquecida volta ao quadro; na 3ª rejeição a missão fica `blocked` para uma pessoa; cancelar é de quem postou ou de `human`; título, corpo, critérios e resultado passam por `ensure_no_secrets`.
+  - Identidade: `COGNOIA_AGENT`, senão o `client_info.name` do handshake MCP, senão `human` (CLI, com `--as`). `quest_roles` no `config.toml` liga um agente a um papel; `to` aceita agente, papel, `local` ou vazio.
+  - Uma única tool MCP `quest(action=…)`, com 927 caracteres de esquema (teto em `test_context_budget.py`). Ela só é registrada quando o quadro existe ou com `questboard = true`, para não custar contexto a quem trabalha com um agente só.
+- **Rejeitado:** guardar as missões como memórias (a injeção automática ficaria poluída e gravar no mesmo tópico substitui sem aviso, o próprio plano aponta isso); uma tool por ação (cerca de 10 esquemas); adotar Beads ou Agent Mail agora (dependências e daemon para um problema que cabe numa tabela).
+- **Próximo:** executor local (`cognoia quest run`): pega missões `to=local`, cria a worktree `quest/Q-NNN`, roda um agente CLI headless com a missão e o contexto do grafo e entrega para revisão com o diff e os testes.
+- **Verificação:** [tests/test_quests.py](tests/test_quests.py): ciclo e regras de dono, rejeições até `blocked`, lease vencido, corrida de 6 threads, segredos e direito de cancelar, quadro visto de outra worktree, tool só com quadro e papel pelo `COGNOIA_AGENT`, nome do cliente MCP como autor (cliente FastMCP real) e CLI de ponta a ponta. Suíte: 285 testes.
+
+### ADR-074 — Executor Local de Missões (`cognoia quest run`)
+- **Origem:** o usuário quer delegar pelo quadro (ADR-073) a um agente com modelo local. Na conversa, o usuário escolheu entre duas opções: um agente CLI headless ou um laço próprio do Cognoia falando direto com o modelo. Ficou com o agente CLI: Qwen Code, opencode e aider já editam arquivos, rodam comandos e se recuperam de erro, e reescrever isso aqui seria pior.
+- **Decisão:**
+  - **Missões atendidas:** o executor só pega missões postadas `to = local` (ou o `--to` que receber), nunca as sem destino. Delegar a um modelo local é um ato explícito de quem posta.
+  - **Isolamento:** uma worktree por missão, em `.cognoia/worktrees/Q-NNN` no branch `quest/Q-NNN`, criada a partir do HEAD do checkout principal. A pasta tem um `.gitignore` com `*`, então não aparece no `git status` do usuário. Uma missão rejeitada é refeita na mesma worktree, por cima da tentativa anterior, com as notas de rejeição no texto da missão.
+  - **Agente:** o comando vem de `quest_agent_cmd` (ou `--agent`). `{prompt}` vira um argumento, `{prompt_file}` vira um caminho; sem nenhum dos dois, o texto vai pela entrada padrão. O agente roda com `COGNOIA_AGENT` e `COGNOIA_QUEST` no ambiente e com o limite de `quest_timeout_min`. O lease é pedido com pelo menos o dobro desse tempo e renovado no início da execução.
+  - **Contexto:** `fast_prompt_recall` no grafo do checkout principal (código e memórias confiáveis), marcado como dado de referência. Sem índice, a missão roda sem esse contexto.
+  - **Entrega:**
+    - commit do que o agente deixou, com a identidade `cognoia-quest` e sem os caches e arquivos de segredo comuns (`NEVER_COMMIT`), mesmo num repositório sem `.gitignore`;
+    - roda `quest_test_cmd`;
+    - `submit` com o diffstat desde a base, o resultado e o fim da saída dos testes, o fim da resposta do agente e os comandos para revisar e mesclar, passando por `redact_secrets`.
+  - **Sem mudança:** se o agente não mudou nada, a missão fica `blocked`. Reenviar faria o modelo girar em falso.
+  - **Revisão:** nada é mesclado sozinho. Revisar, mesclar e limpar (`cognoia quest clean --delete-branch`) é de quem revisa.
+- **Rejeitado:**
+  - laço próprio com chamadas de ferramenta via API do Ollama/OpenAI (duplica o que os agentes CLI fazem);
+  - rodar no checkout do usuário com `git stash` (mistura o trabalho do agente com o da pessoa);
+  - aprovar sozinho quando os testes passam (quem revisa existe justamente para o que os testes não pegam).
+- **Limite conhecido:** a worktree isola o Git, não a máquina. Com `--yolo` o agente executa comandos com as permissões do usuário; a sandbox fica com o agente (`qwen --sandbox`). O README avisa.
+- **Verificação:**
+  - [tests/test_quest_runner.py](tests/test_quest_runner.py) cobre:
+    - missão feita na sua worktree, com o checkout principal intocado, só o arquivo da missão no commit (sem `__pycache__` e `.env`) e missão de outro destino ignorada;
+    - rejeição refeita no mesmo branch com a nota, com os testes falhando no resultado;
+    - agente sem mudança bloqueia a missão;
+    - os três modos de passar o texto da missão (argumento, arquivo, entrada padrão);
+    - `run` e `clean` pela CLI.
+  - Teste real: Qwen Code com `qwen3.5-4b-32k` no Ollama corrigiu `add()` em 4,9 min, os testes passaram e a missão foi para `review`. Foi esse teste que mostrou o `__pycache__` entrando no commit, o que levou ao `NEVER_COMMIT`.
+
+### ADR-075 — Autor das Memórias e Revisão por Agente
+- **Origem:** item 10-B do plano Blackboard.ai v0.4. Com vários agentes gravando no mesmo `memory.db` (ADR-072), incluindo um modelo local pequeno (ADR-074), dava para saber quando e em qual branch uma memória foi gravada, mas não quem a gravou. Também não havia como exigir revisão humana das memórias de um agente específico.
+- **Decisão:**
+  - Nova coluna `memories.author`, com migração aditiva. O valor vem de `COGNOIA_AGENT` ou, sem ele, do `client_info.name` do handshake MCP (o mesmo `_client_name` do questboard). Sem nenhum dos dois, fica NULL, ou seja, desconhecido. Não se grava `human`: a CLI também é usada por agentes pelo shell, e o rótulo seria falso.
+  - Exportação (`memories.jsonl` e chunks): `author` só aparece quando existe. Assim as memórias antigas mantêm os mesmos bytes e a mesma impressão digital, e o próximo `export --chunks` não reescreve tudo. A importação preserva o autor.
+  - O autor aparece no `inspect_context` de uma memória, no `history` e no `cognoia memory review`. Na busca ele não aparece: cada linha de resultado tem custo de contexto.
+  - `review_memories_from = [...]` no config. As memórias desses agentes não entram no `trust.json` ao nascer e seguem o caminho das memórias de fora da máquina (ADR-020): ficam retidas até `cognoia memory verify`. O padrão é uma lista vazia, ou seja, opt-in. Neste repositório o valor é `["local"]`, o executor de missões.
+  - Linha `QUESTS:` no SessionStart: missões do agente, missões que ele pode pegar, quantas esperam revisão e quantas estão bloqueadas. Só aparece se o quadro existe e tem algo vivo. Ler o quadro nunca o cria.
+- **Rejeitado:**
+  - autor como texto no corpo da memória (entraria na busca e no hash de confiança);
+  - desconfiar por padrão de qualquer agente que não seja o principal (a maioria dos usuários tem um só agente, e cada memória viraria trabalho de revisão).
+- **Verificação:**
+  - [tests/test_memory_author.py](tests/test_memory_author.py) cobre:
+    - o autor via `COGNOIA_AGENT` pela CLI, e ausente sem ele;
+    - a retenção e aprovação de um agente listado;
+    - o autor vindo do nome do cliente MCP, com um cliente FastMCP real;
+    - a exportação sem `author` para memórias sem autor, e a ida e volta preservando o autor quando ele existe.
+  - `test_session_start_shows_what_waits_on_the_board` em [tests/test_quests.py](tests/test_quests.py).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

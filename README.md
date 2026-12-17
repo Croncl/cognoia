@@ -48,7 +48,7 @@ uv tool install "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoi
 cognoia --help                                  # confirma que está no PATH
 ```
 
-Para atualizar depois: `uv tool upgrade cognoia`.
+Para atualizar depois: `uv tool upgrade cognoia`. 
 
 **Para desenvolver** (a partir de um clone):
 
@@ -347,6 +347,78 @@ ECC_REF=<commit|tag> integrations/ecc/install.sh   # outra versão do ECC
 
 As skills disparam sozinhas quando o pedido combina com a descrição ("corrige com teste primeiro" → `tdd-workflow`) ou pelo nome (`/verification-loop`). `delivery-gate` só bloqueia o fim da sessão se você registrar o hook de Stop dela; o script não registra.
 
+## Questboard: missões entre agentes
+
+Quando vários agentes trabalham no mesmo repositório (Claude Code, Qwen Code, Antigravity, Codex...), um deles (o principal) ou você posta **missões** num quadro, e os outros as pegam, entregam e revisam. O quadro fica em `.cognoia/quests.db` na worktree principal: todas as worktrees e todos os agentes da máquina veem o mesmo quadro. Ele não vai para o Git.
+
+```bash
+cognoia quest post "Arredondar faturas para cima" --to executor --accept "test_rounding passa" -P 1
+cognoia quest board                      # o que está aberto, com quem, o que espera revisão
+cognoia quest show Q-001                 # detalhes e histórico
+cognoia quest approve Q-001              # você aprova (ou reject --note "falta X")
+```
+
+Os agentes usam a tool MCP `quest` (`board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel`). A tool só aparece depois que o quadro existe, ou seja, depois do primeiro `cognoia quest post`, ou com `questboard = true` no `config.toml`. Antes disso não custa nada no contexto. Para pedir a um agente, por exemplo: "veja o quadro do cognoia e pegue a próxima missão".
+
+Regras, iguais para todos os agentes:
+
+- **Ciclo:** `open` → `claim` → `claimed` → `submit` → `review` → `approve` → `done`. `reject` devolve a missão a quem a pegou; na 3ª rejeição ela fica `blocked` e espera uma pessoa (`reopen`).
+- **Uma missão, um dono:** dois agentes nunca pegam a mesma missão. Quem pegou tem um prazo de 2 h, renovado a cada `note`. Se o agente sumir, a missão volta ao quadro.
+- **Só quem pegou entrega, e ninguém aprova o próprio trabalho.** Cancelar é de quem postou ou de uma pessoa.
+- **Quem é quem:** a variável `COGNOIA_AGENT` (um apelido, como `claude-1`) ou, sem ela, o nome que o cliente MCP informa (`claude-code`, `qwen-code`...). Na CLI você é `human`; um agente que usa a CLI passa `--as <nome>`.
+- **Para quem:** `--to` aceita um agente, um papel ou `local` (o executor local, abaixo); vazio vale para qualquer um. Os papéis ficam no `config.toml`:
+
+```toml
+[quest_roles]
+claude-code = "lider"
+qwen-code = "executor"
+antigravity = "verificador"
+```
+
+No início de cada sessão, o Claude Code recebe uma linha com o que espera no quadro, quando há algo: missões dele, missões que ele pode pegar, quantas esperam revisão e quantas estão bloqueadas. Por exemplo: `QUESTS: 1 ready for qwen-1 (Q-001); 2 to review`.
+
+Missões passam pela mesma checagem de segredos das memórias. Lições que valem depois da missão vão para `remember`; o quadro é para coordenar, não para guardar conhecimento.
+
+### Executor local: um modelo local faz as missões `local`
+
+`cognoia quest run` entrega missões a um agente CLI sem interface (Qwen Code, opencode, aider...) apontado para um modelo local. Para cada missão postada `--to local`, o executor:
+
+1. pega a missão no quadro, como `local`;
+2. cria uma worktree só para ela, `.cognoia/worktrees/Q-001` no branch `quest/Q-001`, assim o agente nunca mexe no checkout em que você trabalha;
+3. monta a missão num texto: título, detalhes, critérios de aceite, notas de revisão e o código e as memórias relacionados, vindos do grafo. Depois roda o agente com esse texto, com limite de tempo;
+4. faz commit do que o agente deixou e roda os testes. Depois entrega a missão para revisão com o diffstat, o resultado dos testes e o fim da resposta do agente.
+
+Se o agente não mudar nada, a missão fica `blocked` com uma nota. Nada é mesclado sozinho: quem revisa decide.
+
+```toml
+# .cognoia/config.toml
+quest_agent_cmd = "qwen --yolo -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_test_cmd = "uv run python -m pytest -q"
+quest_timeout_min = 30
+```
+
+`{prompt}` vira o texto da missão como um argumento, e `{prompt_file}` vira o caminho de um arquivo com ele (para o aider: `aider --yes-always --message-file {prompt_file}`). Sem nenhum dos dois, o texto vai pela entrada padrão (`opencode run`).
+
+```bash
+cognoia quest post "Corrigir add() em calc.py" -a "pytest test_calc.py passa" --to local
+cognoia quest run                 # faz as missões local que estão esperando e para
+cognoia quest run --watch         # fica esperando novas (a cada 60 s; --interval)
+cognoia quest run Q-007 --agent "opencode run" --test "npm test" --timeout 15
+cognoia quest show Q-001          # o resultado: diffstat, testes, resumo do agente
+git diff main..quest/Q-001        # revisar; depois approve ou reject --note "..."
+git merge quest/Q-001 && cognoia quest clean Q-001 --delete-branch
+```
+
+Uma missão rejeitada volta para o mesmo executor. Ele a refaz no mesmo branch, por cima da tentativa anterior, com a nota de quem revisou no texto da missão. Cada missão tem a sua worktree, por isso o executor não precisa de `git stash`.
+
+Teste real: Qwen Code com `qwen3.5-4b` no Ollama corrigiu um `add()` que subtraía em 4,9 min, os testes passaram e a missão foi para `review`.
+
+Cuidados:
+
+- **A worktree isola o Git, não a máquina.** Com `--yolo` o agente roda comandos com as suas permissões. Use a sandbox do agente (`qwen --sandbox`, Docker) se a missão vier de alguém em quem você não confia.
+- **O que nunca entra no commit:** `__pycache__`, `.venv`, `node_modules` e outros caches, além de `.env`, `*.pem` e `*.key`, mesmo sem `.gitignore`.
+- **Mais de um executor:** dê um nome a cada um (`--as local-2`) e ligue-o ao papel em `[quest_roles]` (`local-2 = "local"`).
+
 ## Linguagens
 
 | Nível | Linguagens |
@@ -400,6 +472,24 @@ Para evitar fragmentação (`auth`, `authentication`, `auth-module`…), use `su
 ### Handoff de sessão
 
 `session_summary` grava um resumo de fim de sessão com objetivo, descobertas, trabalho concluído, próximos passos e arquivos relevantes. No Claude Code, o hook `SessionStart` injeta o último handoff da branch atual no início da sessão seguinte, inclusive depois de uma compactação de contexto.
+
+### Worktrees do Git
+
+Todas as worktrees de um repositório usam as memórias da worktree principal: o `memory.db` e a lista de memórias aprovadas (`trust.json`) ficam no `.cognoia/` dela. Uma lição gravada por um agente na worktree `tarefa-1` aparece para o agente da `tarefa-2` na próxima busca, sem exportar nem importar nada. O grafo continua separado por worktree, porque cada uma está numa branch; rode `cognoia init` em cada worktree para ter o grafo dela.
+
+Para uma worktree usar memórias próprias, ponha `worktree_shared_memory = false` no `.cognoia/config.toml` dela. Se a principal nunca rodou `cognoia init`, cada worktree usa a sua pasta, como antes.
+
+### Quem gravou cada memória
+
+Cada memória guarda o agente que a gravou: o valor de `COGNOIA_AGENT` ou, sem ele, o nome que o cliente MCP informa (`claude-code`, `qwen-code`...). O nome aparece no `inspect_context` da memória, no histórico (`memory_ops action=history`) e no `cognoia memory review`. Memórias antigas, ou gravadas sem nenhum dos dois, ficam sem autor e são exportadas exatamente como antes.
+
+Para que as memórias de um agente esperem a sua aprovação antes de chegar aos outros, liste-o no `config.toml`:
+
+```toml
+review_memories_from = ["local"]   # o executor local de missões, por exemplo
+```
+
+Uma memória desses agentes nasce não verificada, como uma que veio de fora da máquina: não é injetada, o MCP a retém, e ela espera o `cognoia memory review` / `cognoia memory verify <id>`.
 
 ### Curadoria
 
@@ -733,10 +823,12 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia memory review` / `verify` / `usage` | memórias não verificadas, aprovação e uso | `verify`: `<ids>` ou `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | mede a qualidade da busca | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | gera perguntas de avaliação com um LLM local (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
+| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` | questboard: missões entre agentes | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; os demais: `--note/-n`; todos: `--as <agente>` |
+| `cognoia quest run` / `clean` | executor local: um agente CLI faz as missões `--to local`, cada uma na sua worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |
 
-### Servidor MCP (8 tools consolidadas)
+### Servidor MCP (8 tools consolidadas, 9 com o questboard)
 
 Iniciado automaticamente pelos agentes via `cognoia mcp`:
 
@@ -750,6 +842,7 @@ Iniciado automaticamente pelos agentes via `cognoia mcp`:
 | `session_summary` | handoff de fim de sessão |
 | `memory_ops` | `history`, `confirm`, `supersede`, `topics`, `suggest_topic`, `compare`, `judge` |
 | `sources` | fontes externas: `add` (pasta, URL git, dump do gitingest ou arquivo; roda em segundo plano), `status`, `list`, `vec` (vetores para uma pasta) |
+| `quest` | questboard (só quando o quadro existe): `board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel` |
 
 `inspect_context`, `query_brain`, `trace_path` e `graph_overview` aceitam `source="<nome>"` para consultar uma fonte externa em vez do projeto.
 

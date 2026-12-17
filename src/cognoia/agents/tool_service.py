@@ -24,6 +24,7 @@ from cognoia.memory_engine.anchors import resolve_anchors
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.memory_engine.lifecycle import (
     get_history,
+    memory_author,
     revalidate_memory,
     store_memory,
     store_session_summary,
@@ -201,6 +202,8 @@ class CognoiaToolService:
                 "targets": [link["target_id"] for link in m.links],
             }
         }
+        if m.author:
+            out["memory"]["author"] = m.author
         if verified:
             db.record_memory_events([m.id], "surfaced", "inspect_context")
         else:
@@ -642,6 +645,7 @@ class CognoiaToolService:
         where: str | None = None,
         learned: str | None = None,
         rejected: str | None = None,
+        author: str | None = None,
     ) -> dict[str, Any]:
         """Persist a memory following the Memory Protocol (What / Why / Where / Learned)."""
         if any((what, why, where, learned, rejected)):
@@ -669,6 +673,7 @@ class CognoiaToolService:
                     supersedes_id=supersedes_id,
                     embedder=self.embedder,
                     topic_key=topic_key,
+                    author=author or memory_author(),
                 )
             except SecretDetectedError as exc:
                 return {"error": str(exc), "secret_types": exc.kinds}
@@ -792,6 +797,7 @@ class CognoiaToolService:
                             "topic_key": m.topic_key,
                             "commit_sha": m.commit_sha,
                             "created_at": m.created_at,
+                            **({"author": m.author} if m.author else {}),
                         }
                         for m in chain
                     ],

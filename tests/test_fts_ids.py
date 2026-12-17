@@ -37,19 +37,20 @@ def test_reindex_and_memories_keep_one_fts_row_per_entity(tmp_path: Path) -> Non
 
 def test_rows_written_without_the_map_are_mapped_on_open(tmp_path: Path) -> None:
     """A version before ADR-068 inserts into search_fts only; opening the DB maps those rows,
-    so the next delete still finds them."""
+    so the next delete still finds them. (A code row: an orphan memory row would be dropped
+    on open by sync_memory_search, ADR-072.)"""
     (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
     index_repository(tmp_path, full=True, enable_vec=False)
     with CognoiaDB(tmp_path, enable_vec=False) as db:
         db.struct_conn.execute(
-            "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES ('memory', 'old', 't', 'b')"
+            "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES ('code', 'old', 't', 'b')"
         )
         db.commit_structure()
 
     with CognoiaDB(tmp_path, enable_vec=False) as db:
-        assert ("memory", "old") in _mapped(db)
-        db.fts_delete("memory", ["old"])
-        assert ("memory", "old") not in _fts_rows(db)
+        assert ("code", "old") in _mapped(db)
+        db.fts_delete("code", ["old"])
+        assert ("code", "old") not in _fts_rows(db)
         assert _fts_rows(db) == _mapped(db)
 
 
@@ -88,3 +89,22 @@ def test_deleting_a_files_nodes_uses_an_index(tmp_path: Path) -> None:
         )
         assert "SEARCH code_nodes USING COVERING INDEX idx_nodes_file" in plan
         assert "SCAN" not in plan
+
+
+def test_open_syncs_memory_rows_with_memory_db(tmp_path: Path) -> None:
+    """memory.db may change under this checkout (another worktree, a team pull): opening adds
+    the missing memory rows and drops the orphans (ADR-072)."""
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    index_repository(tmp_path, full=True, enable_vec=False)
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        mid = db.create_memory(kind="decision", title="Retry policy", body="b", branch="local")
+        db.commit_structure()
+        db.fts_delete("memory", [mid])  # as if written by another checkout
+        db.fts_insert("memory", "orphan", "t", "b")
+        db.commit_structure()
+
+    with CognoiaDB(tmp_path, enable_vec=False) as db:
+        mapped = _mapped(db)
+        assert ("memory", mid) in mapped
+        assert ("memory", "orphan") not in mapped
+        assert _fts_rows(db) == mapped

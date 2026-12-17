@@ -51,6 +51,7 @@ from cognoia.memory_engine.evaluation import (
 )
 from cognoia.memory_engine.lifecycle import (
     latest_session_summary,
+    memory_author,
     revalidate_memory,
     store_memory,
     store_session_summary,
@@ -106,6 +107,10 @@ app.add_typer(sync_app, name="sync")
 app.add_typer(memory_app, name="memory")
 app.add_typer(eval_app, name="eval")
 app.add_typer(hooks_app, name="hooks")
+
+from cognoia.quest_cli import quest_app
+
+app.add_typer(quest_app, name="quest")
 
 console = Console()
 RepoPathOption = Annotated[Path, typer.Option("--path", "-p", help="Repository root path.")]
@@ -559,6 +564,7 @@ def remember(
                 supersedes_id=supersedes,
                 embedder=embedder,
                 topic_key=topic,
+                author=memory_author(),
             )
         except SecretDetectedError as exc:
             console.print(f"[red]{exc}[/red]")
@@ -1474,7 +1480,8 @@ def memory_review(
     )
     for m in unverified:
         secrets = find_secrets(m.title, m.body)
-        console.rule(f"[bold]{m.id}[/bold] · {m.kind} · {m.branch} · {m.created_at[:16]}")
+        by = f" · by {m.author}" if m.author else ""
+        console.rule(f"[bold]{m.id}[/bold] · {m.kind} · {m.branch} · {m.created_at[:16]}{by}")
         console.print(f"[bold]{m.title}[/bold]")
         console.print(m.body, markup=False, highlight=False)
         if secrets:

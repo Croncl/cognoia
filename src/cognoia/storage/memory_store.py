@@ -31,6 +31,7 @@ class MemoryStore(StoreBase):
         version: int | None = None,
         created_at: str | None = None,
         topic_key: str | None = None,
+        author: str | None = None,
     ) -> str:
         """Insert a versioned episodic memory and anchor links.
 
@@ -64,13 +65,13 @@ class MemoryStore(StoreBase):
             """
             INSERT INTO memories(
                 id, kind, scope, title, body, status, version,
-                supersedes_id, branch, commit_sha, created_at, revalidated_at, topic_key
+                supersedes_id, branch, commit_sha, created_at, revalidated_at, topic_key, author
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
             """,
             (
                 mem_id, kind, scope, title, body, status, ver,
-                supersedes_id, branch, commit_sha, ts, topic_key,
+                supersedes_id, branch, commit_sha, ts, topic_key, author,
             ),
         )
 
@@ -137,6 +138,7 @@ class MemoryStore(StoreBase):
             revalidated_at=row["revalidated_at"],
             links=links,
             topic_key=row["topic_key"] if "topic_key" in row.keys() else None,  # noqa: SIM118 (sqlite3.Row)
+            author=row["author"] if "author" in row.keys() else None,  # noqa: SIM118 (sqlite3.Row)
         )
 
     def get_topic_head(self, topic_key: str) -> MemoryRecord | None:
