@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -165,7 +166,7 @@ def prune_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) ->
 
 
 
-def _node_ids(db: CognoiaDB, file_row) -> set[str]:
+def _node_ids(db: CognoiaDB, file_row: sqlite3.Row) -> set[str]:
     rows = db.struct_conn.execute("SELECT id FROM code_nodes WHERE file_id = ?", (int(file_row["id"]),))
     return {r[0] for r in rows}
 
