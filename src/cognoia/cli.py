@@ -24,7 +24,7 @@ from cognoia.agents.onboarding import (
 )
 from cognoia.agents.setup import SUPPORTED_AGENTS, remove_agent_config, setup_agent
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
-from cognoia.ast_engine.indexer import index_repository
+from cognoia.ast_engine.indexer import IndexSummary, index_repository
 from cognoia.config import (
     CognoiaConfig,
     cognoia_dir,
@@ -287,7 +287,7 @@ def index(
         )
 
 
-def _print_source_summary(name: str, summary) -> None:
+def _print_source_summary(name: str, summary: IndexSummary) -> None:
     console.print(
         f"[green]Source[/green] [bold]{name}[/bold]: indexed={summary.files_indexed} "
         f"skipped={summary.files_skipped} deleted={summary.files_deleted} "
