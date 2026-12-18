@@ -13,10 +13,15 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cognoia.config import CognoiaConfig, load_config, register_data_dir, save_config
+
+if TYPE_CHECKING:
+    from cognoia.ast_engine.indexer import IndexSummary
 
 SOURCE_FILE = "source.json"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -225,7 +230,7 @@ def _save_source(src: Source) -> None:
     (src.home / SOURCE_FILE).write_text(json.dumps(asdict(src), indent=2), encoding="utf-8")
 
 
-def index_source(src: Source, *, full: bool = False):  # -> IndexSummary
+def index_source(src: Source, *, full: bool = False) -> IndexSummary:
     """Build or update the source's graph and full-text search (phase 1 only, no vectors)."""
     from cognoia.ast_engine.indexer import index_repository
 
@@ -239,7 +244,7 @@ def embed_source_folder(
     *,
     embedder=None,
     low_priority: bool = True,
-    on_chunk=None,
+    on_chunk: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
     """Add vectors for the symbols under `folder` ("" = the whole source).
 
