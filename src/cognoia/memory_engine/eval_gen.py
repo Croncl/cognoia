@@ -29,7 +29,10 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cognoia.storage.db import CognoiaDB
 
 from cognoia.ast_engine.roles import path_role
 from cognoia.memory_engine.evaluation import EvalCase
@@ -90,7 +93,7 @@ def _order_key(seed: int, ident: str) -> str:
     return hashlib.sha1(f"{seed}:{ident}".encode()).hexdigest()
 
 
-def code_targets(db: Any, repo_root: Path, branch: str, *, seed: int = 0) -> Iterator[Target]:
+def code_targets(db: CognoiaDB, repo_root: Path, branch: str, *, seed: int = 0) -> Iterator[Target]:
     """Functions, methods and classes outside tests and examples, in seed order."""
     rows = db.struct_conn.execute(
         f"""
@@ -126,7 +129,7 @@ def code_targets(db: Any, repo_root: Path, branch: str, *, seed: int = 0) -> Ite
         )
 
 
-def memory_targets(db: Any, *, seed: int = 0) -> Iterator[Target]:
+def memory_targets(db: CognoiaDB, *, seed: int = 0) -> Iterator[Target]:
     """Active memories, in seed order. Session handoffs are skipped: they summarize, not answer."""
     mems = [m for m in db.list_memories(statuses=["active"]) if m.kind != "session_summary"]
     for m in sorted(mems, key=lambda m: _order_key(seed, m.id)):
