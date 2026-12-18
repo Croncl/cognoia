@@ -297,7 +297,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
             diffs = out_dir / "diffs"
             diffs.mkdir(exist_ok=True)
             (diffs / f"{wd.name}.diff").write_text(
-                subprocess.run(["git", "diff"], cwd=wd, capture_output=True, text=True).stdout,
+                subprocess.run(["git", "diff"], cwd=wd, capture_output=True, text=True, check=False).stdout,
                 encoding="utf-8")
         with results.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
