@@ -73,6 +73,7 @@ from cognoia.memory_engine.safety import (
     split_by_trust,
 )
 from cognoia.sources import (
+    Source,
     SourceError,
     embed_source_folder,
     index_source,
@@ -322,7 +323,7 @@ def ingest(
         _embed_folder(src, folder)
 
 
-def _embed_folder(src, folder: str) -> None:
+def _embed_folder(src: Source, folder: str) -> None:
     label = folder if folder not in ("", ".") else "(all)"
 
     def progress(done: int, total: int) -> None:
