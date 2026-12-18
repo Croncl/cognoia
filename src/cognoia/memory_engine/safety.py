@@ -20,7 +20,10 @@ import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cognoia.storage.db import CognoiaDB
 
 # (label, pattern). Labels are reported; matched values never are.
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -127,7 +130,7 @@ class TrustStore:
         self.exists = True
 
 
-def load_trust(db: Any) -> TrustStore:
+def load_trust(db: CognoiaDB) -> TrustStore:
     """Open the trust store for `db`'s project.
 
     Nothing is trusted automatically, not even on the first run: a freshly cloned repository
@@ -141,7 +144,7 @@ def load_trust(db: Any) -> TrustStore:
     return TrustStore(shared_data_dir(Path(db.repo_root).resolve()))
 
 
-def split_by_trust(db: Any, memories: Iterable[Any]) -> tuple[list[Any], list[Any]]:
+def split_by_trust(db: CognoiaDB, memories: Iterable[Any]) -> tuple[list[Any], list[Any]]:
     """(verified, unverified) for the given memories."""
     store = load_trust(db)
     verified: list[Any] = []
@@ -151,7 +154,7 @@ def split_by_trust(db: Any, memories: Iterable[Any]) -> tuple[list[Any], list[An
     return verified, unverified
 
 
-def trust_new_memory(db: Any, memory_id: str) -> None:
+def trust_new_memory(db: CognoiaDB, memory_id: str) -> None:
     """Memories created on this machine are trusted from birth."""
     mem = db.get_memory(memory_id)
     if mem is None:
