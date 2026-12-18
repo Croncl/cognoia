@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from cognoia.config import CognoiaConfig
 
@@ -153,7 +153,7 @@ class BGEM3Embedder:
         self.batch_size = batch_size
         self._model = None
 
-    def _ensure_model(self):
+    def _ensure_model(self) -> Any:
         if self._model is not None:
             return self._model
         try:
@@ -297,7 +297,7 @@ class OnnxBGEM3Embedder:
         self._skip_ids: set[int] = set()
         self._pad_id = 1
 
-    def _ensure_model(self):
+    def _ensure_model(self) -> Any:
         if self._session is not None:
             return self._session
         try:
