@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,7 @@ class FirstCallContext:
         return {**result, "session_context": notes} if notes else result
 
 
-def _tolerant(repo_root: Path, fn, first_call: FirstCallContext | None = None):
+def _tolerant(repo_root: Path, fn: Callable[..., Any], first_call: FirstCallContext | None = None) -> Callable[..., Any]:
     """Turn an unexpected exception in a tool into a structured error (ADR-038)."""
 
     @functools.wraps(fn)
@@ -101,7 +102,7 @@ def create_mcp_server(repo_root: Path):
             source_services[source] = CognoiaToolService(src.root_path, refresh=False, state_root=repo_root)
         return source_services[source]
 
-    def tolerant(fn):
+    def tolerant(fn: Callable[..., Any]) -> Callable[..., Any]:
         return _tolerant(repo_root, fn, first_call)
 
     @mcp.tool(meta=UPFRONT)
