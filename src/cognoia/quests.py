@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -306,7 +307,7 @@ class QuestBoard:
         where: str,
         where_params: tuple[Any, ...] = (),
         note: str = "",
-        check=None,
+        check: Callable[[Quest], None] | None = None,
     ) -> Quest:
         """One guarded transition: read, check the rules, UPDATE ... WHERE <state still holds>."""
         seq = parse_id(qid)
@@ -354,7 +355,7 @@ class QuestBoard:
             check=check,
         )
 
-    def _holder_only(self, actor: str):
+    def _holder_only(self, actor: str) -> Callable[[Quest], None]:
         def check(q: Quest) -> None:
             if q.holder != actor:
                 raise QuestError(f"{q.id} is held by {q.holder or 'nobody'}, not {actor}")
@@ -386,7 +387,7 @@ class QuestBoard:
             note=branch or "", check=self._holder_only(actor),
         )
 
-    def _not_own(self, actor: str):
+    def _not_own(self, actor: str) -> Callable[[Quest], None]:
         def check(q: Quest) -> None:
             if q.holder == actor:
                 raise QuestError(f"{actor} did {q.id}; someone else must review it")
