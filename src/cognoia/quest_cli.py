@@ -7,6 +7,7 @@ A person acts as `human`; an agent driving the CLI from its shell passes `--as <
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -32,7 +33,7 @@ def _board(path: Path) -> QuestBoard:
     return QuestBoard(_resolve_root(path))
 
 
-def _run(path: Path, fn) -> Quest:
+def _run(path: Path, fn: Callable[[QuestBoard], Quest]) -> Quest:
     with _board(path) as board:
         try:
             return fn(board)
