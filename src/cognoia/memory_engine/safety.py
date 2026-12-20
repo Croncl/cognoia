@@ -89,6 +89,7 @@ TRUST_FILE = "trust.json"
 
 
 def content_hash(title: str, body: str) -> str:
+    """SHA-256 of the title and body, one per line: the memory's content fingerprint."""
     return hashlib.sha256(f"{title}\n{body}".encode()).hexdigest()
 
 

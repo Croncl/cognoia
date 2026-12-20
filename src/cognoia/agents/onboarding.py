@@ -53,6 +53,7 @@ class Step:
 
 
 def configured_agents(root: Path) -> list[str]:
+    """Agents already set up in this project: those whose marker file (AGENT_MARKERS) exists."""
     return [agent for agent, marker in AGENT_MARKERS.items() if (root / marker).exists()]
 
 
