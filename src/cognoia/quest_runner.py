@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -204,6 +205,35 @@ def build_prompt(
     return "\n".join(parts) + "\n"
 
 
+def model_of(cmd: str) -> str:
+    """The model named in an agent command (`-m X`, `--model X`, `--model=X`), or ''."""
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return ""
+    for i, arg in enumerate(argv):
+        if arg in ("-m", "--model") and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--model="):
+            return arg.split("=", 1)[1]
+    return ""
+
+
+def started_label(program: str, model: str) -> str:
+    """`agent qwen, model qwen3.5-4b-32k:latest`: the runner's start note, read back by the viewer."""
+    label = f"agent {Path(program).name}"
+    return f"{label}, model {model}" if model else label
+
+
+AGENT_NOTE = re.compile(r"\(agent (?P<agent>[^,)]+)(?:, model (?P<model>[^)]+))?\)")
+
+
+def agent_of_note(note: str) -> tuple[str, str] | None:
+    """(agent program, model) from a runner start note, None for any other note."""
+    m = AGENT_NOTE.search(note) if note.startswith("runner: agent started") else None
+    return (m["agent"], m["model"] or "") if m else None
+
+
 def agent_argv(cmd: str, prompt: str, prompt_file: Path) -> tuple[list[str], str | None]:
     """argv for the agent and the stdin to feed it (when no placeholder takes the prompt)."""
     argv = shlex.split(cmd)
@@ -282,10 +312,13 @@ def run_quest(
     """Do one quest end to end. None when nothing is waiting for this runner."""
     main = project_root(repo_root.resolve())
     cfg = load_config(main)
-    agent_cmd = agent_cmd if agent_cmd is not None else cfg.quest_agent_cmd
+    named = cfg.quest_agents.get(target)
+    agent_cmd = agent_cmd if agent_cmd is not None else (named.cmd if named else cfg.quest_agent_cmd)
     test_cmd = test_cmd if test_cmd is not None else cfg.quest_test_cmd
     timeout_s = 60 * (timeout_min if timeout_min is not None else cfg.quest_timeout_min)
-    window = context_tokens if context_tokens is not None else cfg.quest_context_tokens
+    window = context_tokens if context_tokens is not None else (
+        named.context_tokens if named else cfg.quest_context_tokens)
+    model = (named.model if named and named.cmd == agent_cmd else "") or model_of(agent_cmd)
     if not agent_cmd.strip():
         raise RunnerError(
             "no agent command: set quest_agent_cmd in .cognoia/config.toml "
@@ -320,11 +353,11 @@ def run_quest(
                               context_tokens=window, worktree=worktree)
         prompt_file = cognoia_dir(main) / "worktrees" / f"{quest.id}.prompt.md"
         prompt_file.write_text(prompt, encoding="utf-8")
-        board.note(quest.id, actor=actor, note=f"runner: agent started in {branch}",
-                   lease_hours=max(2.0, 2 * timeout_s / 3600))
+        argv, stdin = agent_argv(agent_cmd, prompt, prompt_file)
+        board.note(quest.id, actor=actor, lease_hours=max(2.0, 2 * timeout_s / 3600),
+                   note=f"runner: agent started in {branch} ({started_label(argv[0], model)})")
 
         env = {**os.environ, "COGNOIA_AGENT": actor, "COGNOIA_QUEST": quest.id}
-        argv, stdin = agent_argv(agent_cmd, prompt, prompt_file)
         echo(f"{quest.id} running {argv[0]} (timeout {timeout_s / 60:.0f} min)")
         started = time.monotonic()
         agent_log = prompt_file.with_suffix("").with_suffix(".log")

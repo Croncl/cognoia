@@ -22,6 +22,7 @@
       <button data-tab="graph" class="on">Grafo</button>
       <button data-tab="arch">Arquitetura</button>
       <button data-tab="data">Dados e IA</button>
+      <button data-tab="quests">Questboard</button>
     </nav>
     <span id="branch" class="pill"></span>
     <div id="chips" class="chips"></div>
@@ -213,6 +214,30 @@
         </div>
       </section>
      </div>
+     <div id="side-quests" hidden>
+      <section>
+        <p class="note" id="q-note"></p>
+        <div class="btn-row"><button id="q-refresh" class="btn">Atualizar</button></div>
+      </section>
+      <section>
+        <h3>Agentes</h3>
+        <div id="q-agents"></div>
+      </section>
+      <section>
+        <h3>Mostrar</h3>
+        <label><input type="checkbox" id="q-byarea" checked /> Separar por área</label>
+        <label><input type="checkbox" id="q-cancelled" /> Canceladas</label>
+      </section>
+      <section>
+        <h3>Áreas</h3>
+        <div id="q-areas" class="legend"></div>
+        <p class="note">A área sai dos arquivos-alvo da missão, pelas mesmas regras da aba Arquitetura; alvos em várias áreas = integração.</p>
+      </section>
+      <section>
+        <h3>Histórico</h3>
+        <div id="q-history"></div>
+      </section>
+     </div>
     </aside>
     <main class="stage" id="stage">
      <div class="view" id="view-graph">
@@ -251,6 +276,9 @@
         <button id="dz-fit" title="Ajustar à tela">Ajustar</button>
       </div>
       <div class="hint">Passe o mouse numa caixa · clique para ver quem lê, grava ou usa, e para abrir no grafo</div>
+     </div>
+     <div class="view" id="view-quests" hidden>
+      <div id="q-board" class="qboard"></div>
      </div>
       <div id="tooltip" hidden></div>
     </main>

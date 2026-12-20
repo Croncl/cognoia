@@ -41,7 +41,7 @@ def _render_html(
     page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
     css = (_STATIC_DIR / "viewer.css").read_text(encoding="utf-8")
     js = "\n".join(
-        (_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js")
+        (_STATIC_DIR / name).read_text(encoding="utf-8") for name in ("viewer.js", "arch.js", "data.js", "quests.js")
     )
     if embedded_data is not None:
         js = js.replace("/*__DATA__*/null", _json_for_script(embedded_data), 1)
@@ -500,6 +500,12 @@ def make_viewer_handler(
                 with CognoiaDB(resolved, enable_vec=False) as db:
                     view = build_data_view(db, git_ctx.branch, resolved, include_tests=tests)
                 self._send_json(view)
+                return
+
+            if url.path == "/api/quests":
+                from cognoia.viewer.quest_view import build_questboard_view
+
+                self._send_json(build_questboard_view(resolved))
                 return
 
             if url.path == "/api/tour":

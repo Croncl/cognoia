@@ -836,6 +836,34 @@
     - `test_new_symbol_in_a_deferred_file_is_not_a_silent_miss`;
   - [tests/test_concurrency.py](tests/test_concurrency.py): versão curta do estresse (3 agentes, 1 worktree, 4 s) e a troca atômica do `session_state`.
 
+### ADR-077 — Vários Executores no Questboard (Codex) e Aba Questboard no Viewer
+
+- **Data:** 2026-12-19
+- **Decisão (executores):**
+  - `[quest_agents.<nome>]` no `config.toml` (`cmd`, `context_tokens`, `model`). `cognoia quest run --to <nome>` usa essa entrada no lugar de `quest_agent_cmd`. Sem entrada, vale o comando global.
+  - `context_tokens` da entrada **não herda** `quest_context_tokens`: a janela de 32k do modelo local apertaria à toa um Codex de janela grande.
+  - Codex: `codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -`.
+    - Sem `approval_policy="never"`, o `exec` herda `on-request` e recusa na hora qualquer pedido de aprovação, porque não há quem aprove.
+    - O sandbox `workspace-write` limita a escrita à worktree da missão.
+    - O `-` faz ler a missão pela entrada padrão.
+  - O executor grava na nota de início o programa e o modelo: `runner: agent started in quest/Q-012 (agent codex, model gpt-6-luna)`. O modelo vem de `-m`/`--model` no comando ou do campo `model`. `agent_of_note` lê a nota de volta.
+- **Decisão (viewer):**
+  - aba Questboard, servida por `/api/quests` ([src/cognoia/viewer/quest_view.py](src/cognoia/viewer/quest_view.py)) e [quests.js](src/cognoia/viewer/static/quests.js);
+  - colunas por estado e linhas por área. A área sai dos alvos com o mesmo `path_role` da aba Arquitetura (ADR-060), mais documentação (`.md`, `.rst`, `.txt`, `.adoc`), integração (alvos em mais de uma área) e geral (sem alvo). Não há rótulo de área na missão: os alvos já dizem onde ela mexe, e um campo a mais seria mais uma coisa para o agente que posta esquecer;
+  - cartões com responsável e modelo. Missões anteriores à nota com modelo mostram o modelo atual do config para aquele agente, em itálico e marcado como suposição;
+  - agentes em ação, histórico dos 60 últimos eventos (na ordem de inserção, porque eventos no mesmo segundo ficavam fora de ordem quando ordenados pelo horário) e detalhes com a linha do tempo;
+  - atualização a cada 10 s só com a aba visível;
+  - olhar o quadro não cria o `quests.db`.
+- **Rejeitado:**
+  - deixar a área como campo livre na missão;
+  - embutir o quadro no HTML exportado (é um retrato que envelhece na hora);
+  - descobrir o modelo do Codex lendo o cabeçalho do log (frágil; o `-m` explícito diz a verdade).
+- **Verificação:**
+  - [tests/test_quest_runner.py](tests/test_quest_runner.py): `test_named_agent_takes_quests_posted_to_it`, `test_model_of_reads_the_model_flag`;
+  - [tests/test_quest_view.py](tests/test_quest_view.py): áreas, agente e modelo, suposição do config, histórico, rota e aba;
+  - teste real: o Codex fez a Q-012 (anotação de tipo em `mcp_server.py`) em 0,3 min, com a suíte passando; revisada, aprovada e mesclada;
+  - aba conferida no Chromium (capturas com e sem separação por área e com o painel de detalhes).
+
 ---
 
 ## Checklist para Verificação Posterior em Campo

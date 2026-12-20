@@ -137,7 +137,7 @@ Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | tudo `ok` |
 | Terminal | `cognoia stats` | símbolos, memórias e economia estimada de tokens |
-| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura (com entrada em pastas, chamadas por seta e impacto) e Dados e IA (encerra 30 s após fechar a aba) |
+| Navegador | `cognoia view` | abas Grafo (símbolos, memórias e histórico), Arquitetura (com entrada em pastas, chamadas por seta e impacto), Dados e IA e Questboard (missões por estado e área, com agente e modelo; encerra 30 s após fechar a aba) |
 
 ### 5. No dia a dia
 
@@ -423,6 +423,22 @@ Com janela de até 32k, o contexto do grafo também cai de 6 para 3 itens. Sem o
 
 A saída do agente fica em `.cognoia/worktrees/Q-NNN.log`, gravada à medida que sai. Assim, ela continua lá mesmo se o executor encerrar o agente por tempo. Nesse caso, o executor encerra também os processos filhos do agente, para que não continuem ocupando o modelo.
 
+**Mais de um executor: Codex, Claude Code...** Cada nome em `[quest_agents]` é um executor à parte. `cognoia quest run --to codex` pega as missões postadas `--to codex` e usa o comando dessa entrada no lugar de `quest_agent_cmd`, sem herdar `quest_context_tokens` (o Codex tem janela grande). O modelo sai de `-m`/`--model` no comando, ou de `model = "..."`, e fica registrado na missão, assim o quadro e a aba Questboard do viewer mostram quem fez o quê e com qual modelo.
+
+```toml
+[quest_agents.codex]
+# approval_policy="never": o `codex exec` não tem quem aprove; o sandbox workspace-write limita o que ele pode mudar
+cmd = '''codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -'''
+context_tokens = 0
+```
+
+```bash
+cognoia quest post "Anotar o retorno de create_mcp_server" -t src/cognoia/agents/mcp_server.py --to codex
+cognoia quest run --to codex --watch    # um executor por agente; podem rodar ao mesmo tempo
+```
+
+O `-` final faz o Codex ler a missão pela entrada padrão. O executor roda cada agente como ele mesmo (`COGNOIA_AGENT=codex`), então o quadro mostra `codex` como responsável. Teste real: o Codex fez a Q-012 deste repositório (uma anotação de tipo) em 0,3 min, com os testes passando. Se o `codex` da extensão do editor não estiver no PATH, aponte o comando para o binário dela (`~/.vscode*/extensions/openai.chatgpt-*/bin/*/codex`) ou crie um link em `~/.local/bin`.
+
 Uma missão rejeitada volta para o mesmo executor. Ele a refaz no mesmo branch, por cima da tentativa anterior, com a nota de quem revisou no texto da missão. Cada missão tem a sua worktree, por isso o executor não precisa de `git stash`.
 
 Teste real: Qwen Code com `qwen3.5-4b` no Ollama corrigiu um `add()` que subtraía em 4,9 min, os testes passaram e a missão foi para `review`.
@@ -680,7 +696,7 @@ cognoia query "event loop" --source redis
 cognoia impact
 cognoia tour
 
-# Abre o visualizador web local no navegador: abas Grafo, Arquitetura e Dados e IA.
+# Abre o visualizador web local no navegador: abas Grafo, Arquitetura, Dados e IA e Questboard.
 # Encerra sozinho 30 s depois que você fecha a aba (ou com Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # não encerra ao fechar a aba
@@ -775,6 +791,18 @@ cognoia diagram --data --json      # tudo
 
 Agentes recebem o resumo com `graph_overview(mode="data")`. **Não aparecem:** nomes montados em tempo de execução, SQL dinâmico e o conteúdo enviado a APIs externas.
 
+### Questboard no viewer (aba Questboard)
+
+A aba **Questboard** do `cognoia view` mostra o quadro de missões:
+
+- **Colunas por estado:** aberta, em execução, em revisão, bloqueada, concluída (e canceladas, se marcar).
+- **Linhas por área:** a área sai dos arquivos-alvo da missão, pelas mesmas regras de papéis da aba Arquitetura (interface, linha de comando, API / rotas, núcleo, dados, utilitário, configuração, teste). `.md`, `.rst`, `.txt` e `.adoc` contam como documentação, alvos em mais de uma área viram integração, e missão sem alvo fica em geral. Desmarque "Separar por área" para ver só as colunas.
+- **Cartões:** id, título, área, prioridade alta, quem está com a missão e o modelo. Missões em execução pulsam e dizem há quanto tempo começaram. O modelo vem da nota do executor. Para missões anteriores a esse registro, aparece em itálico o modelo que o config dá hoje àquele agente.
+- **Barra lateral:** os agentes (o que cada um está fazendo agora, quantas fez, com quais modelos), a contagem por área e o histórico dos últimos 60 eventos (quem postou, pegou, entregou, aprovou, devolveu).
+- **Clique num cartão:** missão, critérios de aceite, alvos, branch, resultado (diffstat, testes, resumo do agente) e a linha do tempo da missão.
+
+A aba se atualiza sozinha a cada 10 s enquanto está aberta. Abra direto com `cognoia view` e `#questboard` no endereço. Ela precisa do servidor: o HTML exportado não traz o quadro.
+
 ### Impacto das mudanças (`cognoia impact` e no viewer)
 
 Antes de um commit: o que as suas mudanças podem quebrar ([ADR-059](DECISIONS.md)). O Cognoia compara o código atual com um commit (padrão `HEAD`), incluindo arquivos novos ainda não adicionados ao git, e:
@@ -851,7 +879,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>`, `--source/-s <fonte>` |
 | `cognoia impact` | símbolos alterados desde um commit e quem depende deles, com os testes a rodar | `--base/-b <commit>` (padrão `HEAD`), `--depth/-d N` (1 a 6, padrão 3), `--json` |
 | `cognoia tour` | roteiro de leitura: pontos de entrada, centros de grupo e mais usados, com o motivo | `--limit/-n N` (3 a 30, padrão 12), `--json`, `--source/-s <fonte>` |
-| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura e Dados e IA | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
+| `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA e Questboard | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
 | `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
 | `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |
@@ -861,7 +889,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia eval add` / `run` | mede a qualidade da busca | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | gera perguntas de avaliação com um LLM local (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
 | `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` | questboard: missões entre agentes | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; os demais: `--note/-n`; todos: `--as <agente>` |
-| `cognoia quest run` / `clean` | executor local: um agente CLI faz as missões `--to local`, cada uma na sua worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
+| `cognoia quest run` / `clean` | executor: um agente CLI faz as missões `--to local` (ou `--to codex` etc., com `[quest_agents]`), cada uma na sua worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |
 

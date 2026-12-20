@@ -137,7 +137,7 @@ Tool calls (`query_brain`, `inspect_context`, `remember`, …) also show up in t
 | Terminal | `claude mcp list` | `cognoia: ✓ Connected` |
 | Terminal | `cognoia doctor --health` | everything `ok` |
 | Terminal | `cognoia stats` | symbols, memories and estimated token savings |
-| Browser | `cognoia view` | Grafo (symbols, memories and history), Arquitetura (with folder drill-down, calls per arrow and impact) and Dados e IA tabs (stops 30 s after you close the tab) |
+| Browser | `cognoia view` | Grafo (symbols, memories and history), Arquitetura (with folder drill-down, calls per arrow and impact), Dados e IA and Questboard tabs (quests by status and area, with agent and model; stops 30 s after you close the tab) |
 
 ### 5. Day to day
 
@@ -423,6 +423,22 @@ With a window of 32k or less, the graph context also drops from 6 to 3 items. Wi
 
 The agent's output goes to `.cognoia/worktrees/Q-NNN.log` as it is produced, so it is still there if the runner stops the agent on a timeout. In that case the runner also stops the agent's child processes, so they do not keep the model busy.
 
+**More than one runner: Codex, Claude Code...** Each name under `[quest_agents]` is a runner of its own. `cognoia quest run --to codex` takes the quests posted `--to codex` and uses that entry's command instead of `quest_agent_cmd`, without inheriting `quest_context_tokens` (Codex has a large window). The model comes from `-m`/`--model` in the command, or from `model = "..."`, and is recorded on the quest, so the board and the viewer's Questboard tab show who did what with which model.
+
+```toml
+[quest_agents.codex]
+# approval_policy="never": `codex exec` has nobody to ask; the workspace-write sandbox limits what it can change
+cmd = '''codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -'''
+context_tokens = 0
+```
+
+```bash
+cognoia quest post "Annotate create_mcp_server's return" -t src/cognoia/agents/mcp_server.py --to codex
+cognoia quest run --to codex --watch    # one runner per agent; they can run at the same time
+```
+
+The final `-` makes Codex read the mission from standard input. The runner runs each agent as itself (`COGNOIA_AGENT=codex`), so the board shows `codex` as the holder. Real test: Codex did this repository's Q-012 (a type annotation) in 0.3 min, with the tests passing. If the editor extension's `codex` is not on PATH, point the command at its binary (`~/.vscode*/extensions/openai.chatgpt-*/bin/*/codex`) or link it into `~/.local/bin`.
+
 A rejected quest goes back to the same runner. It redoes the quest on the same branch, on top of the previous attempt, with the reviewer's note in the mission text. Each quest has its own worktree, so the runner never needs `git stash`.
 
 Real test: Qwen Code with `qwen3.5-4b` on Ollama fixed an `add()` that subtracted in 4.9 min, the tests passed and the quest went to `review`.
@@ -680,7 +696,7 @@ cognoia query "event loop" --source redis
 cognoia impact
 cognoia tour
 
-# Opens the local web viewer in the browser: Grafo, Arquitetura and Dados e IA tabs.
+# Opens the local web viewer in the browser: Grafo, Arquitetura, Dados e IA and Questboard tabs.
 # Stops by itself 30 s after you close the tab (or with Ctrl+C).
 cognoia view
 cognoia view --keep-alive            # does not stop when the tab closes
@@ -775,6 +791,18 @@ cognoia diagram --data --json      # everything
 
 Agents get the summary with `graph_overview(mode="data")`. **Not visible:** names built at runtime, dynamic SQL, and what is sent to external APIs.
 
+### Questboard in the viewer (Questboard tab)
+
+The **Questboard** tab of `cognoia view` shows the quest board:
+
+- **Columns by status:** open, running, in review, blocked, done (and cancelled, if ticked).
+- **Rows by area:** the area comes from the quest's target files, by the same role rules as the Arquitetura tab (interface, command line, API / routes, core, data, utility, configuration, test). `.md`, `.rst`, `.txt` and `.adoc` count as documentation, targets in more than one area make it integration, and a quest with no target goes under general. Untick "Separar por área" to see only the columns.
+- **Cards:** id, title, area, high priority, who holds the quest and the model. Running quests pulse and say how long ago they started. The model comes from the runner's note. For quests older than that note, the model the config gives that agent today appears in italics.
+- **Side panel:** the agents (what each one is doing now, how many it has done, with which models), the count per area and the history of the last 60 events (who posted, claimed, submitted, approved, sent back).
+- **Click a card:** mission, acceptance criteria, targets, branch, result (diffstat, tests, the agent's summary) and the quest's timeline.
+
+The tab refreshes itself every 10 s while it is open. Open it directly with `cognoia view` and `#questboard` in the address. It needs the server: the exported HTML does not include the board.
+
 ### Change impact (`cognoia impact` and in the viewer)
 
 Before a commit: what your changes may break ([ADR-059](DECISIONS.md)). Cognoia compares the current code with a commit (default `HEAD`), including new files not yet added to git, and:
@@ -851,7 +879,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia diagram` | architecture, or data and AI with `--data` | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <file>`, `--source/-s <source>` |
 | `cognoia impact` | symbols changed since a commit and who depends on them, with the tests to run | `--base/-b <commit>` (default `HEAD`), `--depth/-d N` (1 to 6, default 3), `--json` |
 | `cognoia tour` | reading order: entry points, group centers and most used symbols, with the reason | `--limit/-n N` (3 to 30, default 12), `--json`, `--source/-s <source>` |
-| `cognoia view` | browser viewer: Grafo, Arquitetura and Dados e IA tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
+| `cognoia view` | browser viewer: Grafo, Arquitetura, Dados e IA and Questboard tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
 | `cognoia setup <agent>` | installs skill, MCP and hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
 | `cognoia hooks git install` / `uninstall` | `post-commit`, `post-checkout` and `post-merge` git hooks that keep the index fresh | |
 | `cognoia sync export` / `import` | memories as JSONL or chunks for Git | `--file/-f`, `--format jsonl\|chunks` |
@@ -861,7 +889,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
 | `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` | questboard: missions between agents | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
-| `cognoia quest run` / `clean` | local runner: an agent CLI does the `--to local` quests, each in its own worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
+| `cognoia quest run` / `clean` | runner: an agent CLI does the `--to local` quests (or `--to codex` etc., with `[quest_agents]`), each in its own worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | removes Cognoia from the project | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <event>` | MCP server and hooks, called by the agents (no need to run them by hand) | |
 

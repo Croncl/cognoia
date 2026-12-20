@@ -177,17 +177,17 @@ for _name, _verb, _method in (
 def run(
     qid: Annotated[str | None, typer.Argument(help="Quest id; omit to take the next one posted to --to.")] = None,
     to: Annotated[str, typer.Option("--to", help="Take quests posted to this name or role.")] = "local",
-    agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
+    agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: [quest_agents.<--to>] cmd, else quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
     test: Annotated[str | None, typer.Option("--test", help="Test command run in the worktree (default: quest_test_cmd).")] = None,
     timeout: Annotated[float | None, typer.Option("--timeout", help="Minutes for the agent and for the tests (default: quest_timeout_min).")] = None,
-    context: Annotated[int | None, typer.Option("--context", help="Model context window in tokens (default: quest_context_tokens; 0 = not set).")] = None,
+    context: Annotated[int | None, typer.Option("--context", help="Model context window in tokens (default: the agent's context_tokens or quest_context_tokens; 0 = not set).")] = None,
     once: Annotated[bool, typer.Option("--once", help="Do at most one quest.")] = False,
     watch: Annotated[bool, typer.Option("--watch", help="Keep waiting for new quests.")] = False,
     interval: Annotated[int, typer.Option("--interval", help="Seconds between checks with --watch.")] = 60,
     as_: AsOpt = None,
     path: PathOpt = Path("."),
 ) -> None:
-    """Headless runner: a local agent CLI does the quests posted to `local`, each in its own worktree."""
+    """Headless runner: an agent CLI does the quests posted to --to (`local`, `codex`...), each in its own worktree."""
     import time
 
     from cognoia.cli import _resolve_root

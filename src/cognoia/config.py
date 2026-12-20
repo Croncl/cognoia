@@ -33,6 +33,17 @@ DEFAULT_IGNORE_PATTERNS: list[str] = [
 
 
 @dataclass
+class QuestAgent:
+    """One headless agent of the questboard runner, picked by `cognoia quest run --to <name>`."""
+
+    cmd: str
+    # Its model's context window (0 = not set); not inherited from quest_context_tokens.
+    context_tokens: int = 0
+    # Shown on the board and in the viewer; taken from `-m`/`--model` in cmd when empty.
+    model: str = ""
+
+
+@dataclass
 class CognoiaConfig:
     """Project-level Cognoia configuration stored in `.cognoia/config.toml`."""
 
@@ -82,6 +93,9 @@ class CognoiaConfig:
     # the size of each target file, tells the agent to read big files in slices and keeps
     # the graph context short: agent CLIs fill a 32k window fast (system prompt, tools, files).
     quest_context_tokens: int = 0
+    # More runners by name (ADR-077): [quest_agents.codex] cmd = "codex exec ... -". `quest run
+    # --to codex` uses this entry instead of quest_agent_cmd / quest_context_tokens.
+    quest_agents: dict[str, QuestAgent] = field(default_factory=dict)
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
@@ -234,7 +248,23 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         quest_roles={str(k): str(v) for k, v in (raw.get("quest_roles") or {}).items()}
         if isinstance(raw.get("quest_roles"), dict)
         else {},
+        quest_agents=_parse_quest_agents(raw.get("quest_agents")),
     )
+
+
+def _parse_quest_agents(raw: object) -> dict[str, QuestAgent]:
+    """`[quest_agents.<name>]` tables; a bare string is taken as the command."""
+    if not isinstance(raw, dict):
+        return {}
+    agents: dict[str, QuestAgent] = {}
+    for name, entry in raw.items():
+        if isinstance(entry, str):
+            entry = {"cmd": entry}
+        if isinstance(entry, dict) and str(entry.get("cmd", "")).strip():
+            agents[str(name)] = QuestAgent(cmd=str(entry["cmd"]),
+                                           context_tokens=int(entry.get("context_tokens", 0)),
+                                           model=str(entry.get("model", "")))
+    return agents
 
 
 def _parse_layers(raw: object) -> list[list[str]]:

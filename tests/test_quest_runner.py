@@ -13,8 +13,8 @@ import pytest
 from typer.testing import CliRunner
 
 from cognoia.cli import app
-from cognoia.config import CognoiaConfig, save_config
-from cognoia.quest_runner import RunnerError, _run, agent_argv, run_quest
+from cognoia.config import CognoiaConfig, QuestAgent, save_config
+from cognoia.quest_runner import RunnerError, _run, agent_argv, agent_of_note, model_of, run_quest
 from cognoia.quests import QuestBoard
 
 runner = CliRunner()
@@ -196,3 +196,32 @@ def test_tests_do_not_run_as_the_agent(tmp_path: Path) -> None:
     run_quest(root, agent_cmd=agent, test_cmd=f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}")
     with QuestBoard(root) as b:
         assert "AGENT=- QUEST=-" in (b.get("Q-001").result or "")
+
+
+def test_named_agent_takes_quests_posted_to_it(tmp_path: Path) -> None:
+    """[quest_agents.codex] replaces quest_agent_cmd and quest_context_tokens for --to codex (ADR-077)."""
+    root = _repo(tmp_path / "proj")
+    agent = _script(tmp_path, "agent.py", AGENT)  # no placeholder: the mission goes to stdin
+    save_config(root, CognoiaConfig(mode="light", use_vec=False, quest_agent_cmd="false-local-agent",
+                                    quest_context_tokens=32768,
+                                    quest_agents={"codex": QuestAgent(cmd=agent, model="gpt-test")}))
+    with QuestBoard(root) as b:
+        b.post("For the local model", actor="claude-code", to="local")
+        b.post("Write the notes", actor="claude-code", to="codex")
+
+    out = run_quest(root, actor="codex", target="codex", test_cmd="")
+    assert out is not None and (out.quest, out.status) == ("Q-002", "review")
+    prompt = (root / ".cognoia" / "worktrees" / "Q-002.prompt.md").read_text()
+    assert "Your context window is" not in prompt  # the local window is not inherited
+    with QuestBoard(root) as b:
+        assert (b.get("Q-002").holder, b.get("Q-001").status) == ("codex", "open")
+        started = [agent_of_note(e["note"]) for e in b.events("Q-002") if agent_of_note(e["note"])]
+    assert started == [(Path(sys.executable).name, "gpt-test")]
+
+
+def test_model_of_reads_the_model_flag() -> None:
+    assert model_of("qwen --yolo -m qwen3.5-4b-32k:latest {prompt}") == "qwen3.5-4b-32k:latest"
+    assert model_of("codex exec --model=gpt-5 -") == "gpt-5"
+    assert model_of("codex exec -") == ""
+    assert agent_of_note("runner: agent started in quest/Q-1 (agent qwen)") == ("qwen", "")
+    assert agent_of_note("review note (agent x)") is None

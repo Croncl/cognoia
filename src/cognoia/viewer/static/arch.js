@@ -498,18 +498,21 @@ function zoomAt(mx, my, f) {
 async function setTab(tab) {
   AS.tab = tab;
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
-  const arch = tab === 'arch', data = tab === 'data', graph = tab === 'graph';
+  const arch = tab === 'arch', data = tab === 'data', graph = tab === 'graph', quests = tab === 'quests';
   $('view-arch').hidden = !arch; $('side-arch').hidden = !arch;
   $('view-data').hidden = !data; $('side-data').hidden = !data;
+  $('view-quests').hidden = !quests; $('side-quests').hidden = !quests;
   $('view-graph').hidden = !graph; $('side-graph').hidden = !graph;
   tip.hidden = true;
   window.CognoiaViewer?.select(null); AS.selected = null;
-  history.replaceState(null, '', arch ? '#arquitetura' + (AS.scope ? ':' + encodeURIComponent(AS.scope) : '') : data ? '#dados' : location.pathname + location.search);
+  history.replaceState(null, '', arch ? '#arquitetura' + (AS.scope ? ':' + encodeURIComponent(AS.scope) : '') : data ? '#dados' : quests ? '#questboard' : location.pathname + location.search);
+  window.CognoiaQuests?.active(quests);
   if (graph) {
     if (!AS.graphSeen) { AS.graphSeen = true; window.CognoiaViewer?.fit(); }
     return;
   }
   if (data) { window.CognoiaData?.show(); return; }
+  if (quests) return;
   if (!AS.data) {
     $('a-note').textContent = 'Carregando…';
     try { await load(); } catch (err) { $('a-note').textContent = 'Não foi possível carregar a arquitetura: ' + err; return; }
