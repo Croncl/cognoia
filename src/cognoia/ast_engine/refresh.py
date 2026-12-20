@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cognoia.ast_engine.detect import compute_sha256_bytes, discover_single_file
+from cognoia.ast_engine.detect import DiscoveredFile, compute_sha256_bytes, discover_single_file
 from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
@@ -93,7 +93,7 @@ def changed_paths(repo_root: Path, db: CognoiaDB, branch: str, cfg: CognoiaConfi
     return items, sorted(p for p in deleted if p in stored)
 
 
-def _unchanged_on_disk(item) -> bool:  # type: ignore[no-untyped-def]
+def _unchanged_on_disk(item: DiscoveredFile) -> bool:
     try:
         return compute_sha256_bytes(item.abs_path.read_bytes()) == item.file_hash
     except OSError:
