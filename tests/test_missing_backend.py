@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pygit2
+from test_hybrid_retrieval import FakeMultiRepEmbedder
 from typer.testing import CliRunner
 
 from cognoia import cli
@@ -15,7 +16,6 @@ from cognoia.cli import app
 from cognoia.config import CognoiaConfig, save_config
 from cognoia.memory_engine import embeddings
 from cognoia.storage.db import CognoiaDB
-from tests.test_hybrid_retrieval import FakeMultiRepEmbedder
 
 runner = CliRunner()
 

@@ -1,0 +1,36 @@
+# Weekly: resolve every dependency to its newest allowed version and run the tests.
+# Catches breaking releases (like tokenizers 1.0, ADR-078) before users do. Nothing is committed:
+# a failure here means "a new upstream version breaks Cognoia", and GitHub emails the failure.
+name: deps-upgrade
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"  # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest-deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Upgrade the lock to the newest versions
+        run: |
+          cp uv.lock uv.lock.before
+          uv lock --upgrade
+          diff <(grep -A1 '^name = ' uv.lock.before) <(grep -A1 '^name = ' uv.lock) || true
+      # [vec] (torch) is left out: too heavy for CI; its tests skip without it.
+      - name: Install with the upgraded lock
+        run: uv sync --extra dev --extra onnx --extra mcp --extra viewer --extra watch --extra docs --extra sql
+      - name: Tests
+        run: uv run pytest -q
