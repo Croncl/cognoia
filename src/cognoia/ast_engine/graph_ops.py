@@ -118,6 +118,7 @@ def shortest_path(db: CognoiaDB, branch: str, src_id: str, dst_id: str) -> dict[
 
 
 def god_nodes(db: CognoiaDB, branch: str, limit: int = 10) -> list[dict[str, Any]]:
+    """Most connected non-file nodes of the branch, highest degree_score first."""
     rows = db.struct_conn.execute(
         """
         SELECT cn.id, cn.name, cn.kind, cn.degree_score, cn.community_id, f.path AS file_path
