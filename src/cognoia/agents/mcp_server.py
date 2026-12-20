@@ -6,7 +6,7 @@ import functools
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cognoia.agents.claude_hooks import _load_session_state, context_notes
 from cognoia.agents.tool_service import CognoiaToolService
@@ -17,6 +17,9 @@ from cognoia.memory_engine.lifecycle import memory_author
 from cognoia.quests import quest_action, questboard_enabled, resolve_actor
 from cognoia.sources import open_source, sources_action
 from cognoia.storage.db import CognoiaDB
+
+if TYPE_CHECKING:
+    from fastmcp import FastMCP
 
 # Rules for every MCP client, sent once in the initialize response. Claude Code puts them in
 # the system prompt; Codex, Cursor and Antigravity have no SessionStart hook to say this.
@@ -84,7 +87,7 @@ def _tolerant(repo_root: Path, fn: Callable[..., Any], first_call: FirstCallCont
 UPFRONT = {"anthropic/alwaysLoad": True}
 
 
-def create_mcp_server(repo_root: Path):
+def create_mcp_server(repo_root: Path) -> FastMCP:
     """Build a FastMCP server exposing the 9 consolidated Cognoia tools."""
     from fastmcp import FastMCP  # type: ignore[import-not-found]
 
