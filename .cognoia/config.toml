@@ -43,6 +43,8 @@ review_memories_from = [
 ]
 
 [quest_roles]
+# the editor's Qwen Code acts as "qwen" (COGNOIA_AGENT): it may take the quests posted --to local
+qwen = "local"
 
 [quest_agents.codex]
 cmd = '''codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -'''

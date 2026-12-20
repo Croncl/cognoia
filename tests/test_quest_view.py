@@ -72,3 +72,30 @@ def test_quests_route_and_tab(tmp_path: Path) -> None:
         server.server_close()
     assert data["exists"] and data["quests"][0]["title"] == "Something"
     assert 'data-tab="quests"' in page and "window.CognoiaQuests" in page
+
+
+def test_roster_lists_available_agents_before_any_quest(tmp_path: Path) -> None:
+    from cognoia.agents.setup import setup_agent
+    from cognoia.config import QuestAgent
+
+    save_config(tmp_path, CognoiaConfig(
+        mode="light", use_vec=False, quest_agent_cmd="qwen -m small {prompt}", quest_context_tokens=32768,
+        quest_agents={"codex": QuestAgent(cmd="codex exec -m gpt-x -")}, quest_roles={"local": "executor"},
+    ))
+    setup_agent(tmp_path, "roo")
+    setup_agent(tmp_path, "codex")
+    agents = {a["name"]: a for a in build_questboard_view(tmp_path)["agents"]}  # no board yet
+    assert agents["local"]["kinds"] == ["runner"] and agents["local"]["model"] == "small"
+    assert agents["local"]["context_tokens"] == 32768 and agents["local"]["role"] == "executor"
+    assert agents["codex"]["kinds"] == ["runner", "chat"] and agents["codex"]["model"] == "gpt-x"
+    assert agents["roo"]["kinds"] == ["chat"] and agents["roo"]["product"] == "Roo Code"
+
+    with QuestBoard(tmp_path) as b:
+        b.post("A", actor="human", to="roo")
+        b.post("B", actor="human", to="executor")  # by role
+        b.post("C", actor="human", to="someone")
+        b.claim("Q-003", actor="someone")
+    agents = {a["name"]: a for a in build_questboard_view(tmp_path)["agents"]}
+    assert agents["roo"]["queue"] == 1 and agents["local"]["queue"] == 1
+    assert agents["someone"]["kinds"] == [] and agents["someone"]["working"] == ["Q-003"]
+    assert agents["someone"]["last_at"]

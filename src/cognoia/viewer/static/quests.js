@@ -17,6 +17,28 @@ const QS = { data: null, byArea: true, cancelled: false, selected: null, timer: 
 const hue = (a) => Math.round((Math.max(0, Object.keys(QS.data?.area_labels || {}).indexOf(a)) * 137.5 + 210) % 360);
 const areaStyle = (a) => `--qa: hsl(${hue(a)} calc(var(--g-sat) + 15%) var(--g-light))`;
 
+const KIND_SHORT = { runner: 'executor', chat: 'chat' };
+
+// Hover balloon of an agent: what it is, how it runs and how to hand it a quest.
+function agentTip(a) {
+  const D = QS.data;
+  const rows = [];
+  const row = (k, v) => { if (v) rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  row('Produto', esc(a.product));
+  if (a.kinds.includes('runner')) row('Executor', 'sem interface: <code>cognoia quest run --to ' + esc(a.name) + ' --watch</code>');
+  if (a.kinds.includes('chat')) row('Chat (MCP)', `configurado por <code>cognoia setup ${esc(a.setup)}</code>; peça no chat: “pegue a próxima missão”`);
+  if (!a.kinds.length) row('Origem', 'já pegou missão, mas não está na config nem num setup');
+  row('Programa', esc(a.program));
+  row('Comando', a.cmd ? `<code>${esc(a.cmd)}</code>` : '');
+  row('Modelo', esc(a.model || a.models.join(', ')));
+  row('Janela', a.context_tokens ? `${a.context_tokens.toLocaleString('pt-BR')} tokens` : '');
+  row('Papel', esc(a.role));
+  row('Delegar', `<code>cognoia quest post "..." --to ${esc(a.name)}</code>`);
+  row('Missões', `${a.working.length} em execução · ${a.review} em revisão · ${a.done} feitas · ${a.queue} na fila`);
+  row('Última ação', a.last_at ? `${esc(ago(a.last_at, D.now))} (${esc(when(a.last_at))})` : 'nenhuma ainda');
+  return `<b>${esc(a.name)}</b><dl>${rows.join('')}</dl>`;
+}
+
 function ago(iso, now) {
   if (!iso) return '';
   const s = Math.max(0, (Date.parse(now) - Date.parse(iso)) / 1000);
@@ -80,11 +102,11 @@ function renderSide() {
   $('q-note').textContent = D.exists
     ? `${D.quests.length} missões: ${counts.claimed} em execução, ${counts.review} em revisão, ${counts.open} abertas, ${counts.done} concluídas. Atualiza sozinho a cada ${REFRESH_MS / 1000} s.`
     : 'O questboard ainda não existe neste projeto.';
-  $('q-agents').innerHTML = D.agents.length ? D.agents.map((a) => `<div class="q-agent">
-      <div><b>${esc(a.name)}</b>${a.working.length ? ' <span class="pulse"></span>' : ''}<span class="n">${a.done} feitas${a.review ? ` · ${a.review} em revisão` : ''}</span></div>
+  $('q-agents').innerHTML = D.agents.length ? D.agents.map((a) => `<div class="q-agent${a.kinds.length ? '' : ' seen'}" data-agent="${esc(a.name)}">
+      <div><b>${esc(a.name)}</b>${a.working.length ? ' <span class="pulse"></span>' : ''}${a.kinds.map((k) => `<span class="q-kind">${KIND_SHORT[k]}</span>`).join('')}<span class="n">${a.done} feitas${a.queue ? ` · ${a.queue} na fila` : ''}</span></div>
       ${a.models.length ? `<div class="q-models">${a.models.map(esc).join(', ')}</div>` : ''}
       ${a.working.map((id) => { const q = D.quests.find((x) => x.id === id); return `<div class="q-now" data-q="${esc(id)}">▶ ${esc(id)} ${esc(q?.title || '')}</div>`; }).join('')}
-    </div>`).join('') : '<p class="note">Nenhum agente pegou missão ainda.</p>';
+    </div>`).join('') : '<p class="note">Nenhum agente configurado: <code>cognoia setup &lt;agente&gt;</code> ou <code>[quest_agents]</code> no config.toml.</p>';
   const areaCount = {};
   for (const q of D.quests) areaCount[q.area] = (areaCount[q.area] || 0) + 1;
   $('q-areas').innerHTML = `<dl>${Object.keys(D.area_labels).filter((a) => areaCount[a]).map((a) =>
@@ -139,6 +161,23 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && QS.on) { QS.selected = null; $('details').hidden = true; renderBoard(); } });
 $('d-close').addEventListener('click', () => { if (QS.on) { QS.selected = null; renderBoard(); } });
 $('q-refresh').addEventListener('click', refresh);
+const tip = document.createElement('div');
+tip.id = 'q-tip';
+tip.hidden = true;
+document.body.appendChild(tip);
+$('q-agents').addEventListener('mouseover', (e) => {
+  const el = e.target.closest('[data-agent]');
+  const a = el && QS.data?.agents.find((x) => x.name === el.dataset.agent);
+  if (!a) return;
+  tip.innerHTML = agentTip(a);
+  tip.hidden = false;
+  const r = el.getBoundingClientRect();
+  const left = Math.min(r.right + 8, window.innerWidth - tip.offsetWidth - 8);
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, Math.min(r.top, window.innerHeight - tip.offsetHeight - 8))}px`;
+});
+$('q-agents').addEventListener('mouseleave', () => { tip.hidden = true; });
+$('q-agents').addEventListener('mouseout', (e) => { if (!e.relatedTarget?.closest?.('[data-agent]')) tip.hidden = true; });
 $('q-byarea').addEventListener('change', (e) => { QS.byArea = e.target.checked; if (QS.data) renderBoard(); });
 $('q-cancelled').addEventListener('change', (e) => { QS.cancelled = e.target.checked; if (QS.data) renderBoard(); });
 

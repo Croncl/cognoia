@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from cognoia.agents.onboarding import configured_agents
 from cognoia.ast_engine.roles import ROLE_LABEL, ROLE_ORDER, path_role
 from cognoia.config import CognoiaConfig, load_config, shared_data_dir
 from cognoia.quest_runner import agent_of_note, model_of
@@ -28,6 +29,18 @@ STATUS_LABEL = {
 }
 DOC_SUFFIXES = frozenset({".md", ".rst", ".txt", ".adoc"})
 HISTORY_LIMIT = 60
+# `cognoia setup <agent>` name -> (product, name it acts under on the board). Chat agents are
+# named by COGNOIA_AGENT (roo, cline) or by their MCP client name (claude-code, qwen-code).
+CHAT_AGENTS = {
+    "claudecode": ("Claude Code", "claude-code"),
+    "codex": ("Codex", "codex"),
+    "qwen": ("Qwen Code", "qwen-code"),
+    "roo": ("Roo Code", "roo"),
+    "cline": ("Cline", "cline"),
+    "cursor": ("Cursor", "cursor"),
+    "gemini": ("Gemini CLI", "gemini-cli"),
+    "antigravity": ("Antigravity", "antigravity"),
+}
 
 
 def target_path(target: str) -> str:
@@ -53,6 +66,34 @@ def configured_models(cfg: CognoiaConfig) -> dict[str, str]:
     for name, agent in cfg.quest_agents.items():
         models[name] = agent.model or model_of(agent.cmd)
     return {name: model for name, model in models.items() if model}
+
+
+def available_agents(repo_root: Path, cfg: CognoiaConfig) -> dict[str, dict[str, Any]]:
+    """Agents that can take quests here, before any quest is run: the headless runners of the
+    config (`local` and `[quest_agents.*]`) and the chat agents set up with `cognoia setup`."""
+    roster: dict[str, dict[str, Any]] = {}
+
+    def entry(name: str) -> dict[str, Any]:
+        return roster.setdefault(name, {"name": name, "kinds": [], "product": "", "cmd": "", "program": "",
+                                        "model": "", "context_tokens": 0, "setup": ""})
+
+    runners = {"local": (cfg.quest_agent_cmd, cfg.quest_context_tokens, "")} if cfg.quest_agent_cmd else {}
+    runners |= {n: (a.cmd, a.context_tokens, a.model) for n, a in cfg.quest_agents.items() if a.cmd}
+    for name, (cmd, window, model) in runners.items():
+        e = entry(name)
+        e["kinds"].append("runner")
+        e["cmd"], e["context_tokens"] = cmd, window
+        e["program"] = PurePosixPath(cmd.split()[0]).name if cmd.split() else ""
+        e["model"] = model or model_of(cmd)
+    for agent in configured_agents(repo_root):
+        product, name = CHAT_AGENTS.get(agent, (agent, agent))
+        e = entry(name)
+        e["kinds"].append("chat")
+        e["product"], e["setup"] = product, agent
+    for name, role in cfg.quest_roles.items():
+        if name in roster:
+            roster[name]["role"] = role
+    return roster
 
 
 def _card(q: Quest, events: list[dict[str, str]]) -> dict[str, Any]:
@@ -85,7 +126,8 @@ def build_questboard_view(repo_root: Path) -> dict[str, Any]:
         "now": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
     if not (shared_data_dir(repo_root) / QUESTS_FILE).is_file():
-        return {**head, "exists": False, "quests": [], "history": [], "agents": []}
+        cfg = load_config(repo_root)
+        return {**head, "exists": False, "quests": [], "history": [], "agents": _agent_list(repo_root, cfg, [], [])}
     with QuestBoard(repo_root) as board:
         quests = board.list(statuses=None)
         # One read in insertion order: events in the same second keep the order they happened in.
@@ -94,7 +136,8 @@ def build_questboard_view(repo_root: Path) -> dict[str, Any]:
     for r in rows:
         events.setdefault(r["seq"], []).append({k: r[k] for k in ("at", "actor", "event", "note")})
     cards = [_card(q, events.get(q.seq, [])) for q in quests]
-    guesses = configured_models(load_config(repo_root))
+    cfg = load_config(repo_root)
+    guesses = configured_models(cfg)
     for c in cards:
         if not c["model"] and c.get("holder") in guesses:
             c["model"], c["model_guess"] = guesses[c["holder"]], True
@@ -104,17 +147,39 @@ def build_questboard_view(repo_root: Path) -> dict[str, Any]:
         for r in reversed(rows[-HISTORY_LIMIT:])
         if r["seq"] in title
     ]
-    agents: dict[str, dict[str, Any]] = {}
-    for c in cards:
-        if not c.get("holder"):
-            continue
-        a = agents.setdefault(c["holder"], {"name": c["holder"], "working": [], "review": 0, "done": 0, "models": set()})
-        if c["model"]:
-            a["models"].add(c["model"])
-        if c["status"] == "claimed":
-            a["working"].append(c["id"])
-        elif c["status"] in ("review", "done"):
-            a[c["status"]] += 1
-    agent_list = [{**a, "models": sorted(a["models"])} for a in agents.values()]
-    agent_list.sort(key=lambda a: (-len(a["working"]), -a["done"], a["name"]))
+    agent_list = _agent_list(repo_root, cfg, cards, rows)
     return {**head, "exists": True, "quests": cards, "history": history, "agents": agent_list}
+
+
+def _agent_list(
+    repo_root: Path, cfg: CognoiaConfig, cards: list[dict[str, Any]], rows: list[Any]
+) -> list[dict[str, Any]]:
+    """Available agents (config and setup) plus anyone who has held a quest, with what each one
+    is doing, has done and has waiting for it; the tab shows the details on hover."""
+    agents = available_agents(repo_root, cfg)
+    for name in {c["holder"] for c in cards if c.get("holder")}:
+        agents.setdefault(name, {"name": name, "kinds": [], "product": "", "cmd": "", "program": "",
+                                 "model": "", "context_tokens": 0, "setup": ""})
+    for a in agents.values():
+        a.update(working=[], review=0, done=0, queue=0, models=set(), last_at="")
+        if a["model"]:
+            a["models"].add(a["model"])
+    for c in cards:
+        holder = agents.get(c.get("holder") or "")
+        if holder is not None:
+            if c["model"]:
+                holder["models"].add(c["model"])
+            if c["status"] == "claimed":
+                holder["working"].append(c["id"])
+            elif c["status"] in ("review", "done"):
+                holder[c["status"]] += 1
+        if c["status"] == "open":
+            for a in agents.values():
+                if c.get("to") and c["to"] in (a["name"], a.get("role")):
+                    a["queue"] += 1
+    for r in rows:
+        if r["actor"] in agents:
+            agents[r["actor"]]["last_at"] = max(agents[r["actor"]]["last_at"], r["at"])
+    out = [{**a, "models": sorted(a["models"])} for a in agents.values()]
+    out.sort(key=lambda a: (-len(a["working"]), not a["kinds"], -a["done"], a["name"]))
+    return out

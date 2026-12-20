@@ -285,6 +285,15 @@ button.btn { cursor: pointer; font: inherit; font-size: 12px; }
 @keyframes q-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
 .q-agent { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .q-agent > div:first-child { display: flex; align-items: center; gap: 6px; }
+.q-agent { cursor: help; }
+.q-agent.seen b { color: var(--muted); }
+.q-kind { font-size: 10px; padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+#q-tip { position: fixed; z-index: 50; max-width: 420px; padding: 8px 10px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); font-size: 12px; pointer-events: none; }
+#q-tip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 6px 0 0; }
+#q-tip dt { color: var(--muted); }
+#q-tip dd { margin: 0; overflow-wrap: anywhere; }
+#q-tip code { font-size: 11px; }
 .q-models { color: var(--muted); font: 11px ui-monospace, monospace; }
 .q-now { margin-top: 3px; font-size: 12px; cursor: pointer; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .q-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: var(--qa); }
