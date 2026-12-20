@@ -22,6 +22,7 @@ from cognoia.config import CognoiaConfig, load_config, register_data_dir, save_c
 
 if TYPE_CHECKING:
     from cognoia.ast_engine.indexer import IndexSummary
+    from cognoia.memory_engine.embeddings import EmbedderProtocol
 
 SOURCE_FILE = "source.json"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -242,7 +243,7 @@ def embed_source_folder(
     src: Source,
     folder: str = "",
     *,
-    embedder=None,
+    embedder: EmbedderProtocol | None = None,
     low_priority: bool = True,
     on_chunk: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
