@@ -67,6 +67,7 @@ class DiscoveredFile:
 
 
 def compute_sha256_bytes(data: bytes) -> str:
+    """Hex SHA-256 of raw bytes."""
     return hashlib.sha256(data).hexdigest()
 
 
