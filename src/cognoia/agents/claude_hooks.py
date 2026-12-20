@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -52,7 +53,15 @@ def _load_session_state(repo_root: Path) -> dict[str, Any]:
 def _save_session_state(repo_root: Path, state: dict[str, Any]) -> None:
     path = _session_state_path(repo_root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state), encoding="utf-8")
+    # Several agents' hooks write this file at once: a reader that met a half-written file
+    # would reset every session's dedupe. Write a private temp file, then swap it in.
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 MAX_TRACKED_SESSIONS = 8

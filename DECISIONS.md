@@ -765,6 +765,25 @@
     - `run` e `clean` pela CLI.
   - Teste real: Qwen Code com `qwen3.5-4b-32k` no Ollama corrigiu `add()` em 4,9 min, os testes passaram e a missão foi para `review`. Foi esse teste que mostrou o `__pycache__` entrando no commit, o que levou ao `NEVER_COMMIT`.
 
+- **Adendo (2026-12-17), janela de contexto:** a primeira missão real com `qwen3.5-4b-32k` (Q-001, uma linha a mudar) passou 22 min sem alterar nada. Uma janela de 32k divide espaço entre o prompt de sistema do agente CLI, as ferramentas, os arquivos lidos e as saídas de comando. Criado `quest_context_tokens` (ou `--context`), opcional porque depende do modelo. Com ele, o texto da missão ganha uma seção "Context budget":
+  - o tamanho da janela;
+  - o tamanho de cada arquivo-alvo;
+  - "ler em fatias" para arquivos acima de 1/8 da janela;
+  - cortar saídas longas e não rodar a suíte, que o executor roda depois.
+
+  Com janela de até 32k, o contexto do grafo cai para 3 itens. Teste: `test_prompt_respects_the_models_context_window`.
+- **Adendo (2026-12-18), a causa real do travamento:** a janela não era o gargalo. Pelos chats do qwen-code (`~/.qwen/projects/<cwd>/chats/*.jsonl`, eventos `api_response`/`api_error`), o problema era outro:
+  - o primeiro pedido já tinha 14.672 tokens de instruções, extensões e catálogo de memória do próprio CLI;
+  - a leitura a ~137 tokens/s dava 107 s até o primeiro token;
+  - o cache de prefixo não era reaproveitado, então cada turno relia tudo;
+  - depois de ler o arquivo inteiro (~20k), todo pedido estourava o tempo limite interno do qwen-code (483 s) e era repetido até os 30 min.
+
+  Com `--safe-mode`, a mesma missão terminou certa em 4,2 min: 7 turnos, de 13,1k a 15,4k tokens de entrada, com o primeiro token em 1 a 2 s a partir do segundo turno. O ganho veio do cache de prefixo voltar a ser reaproveitado, não de um pedido menor. O qwen-code avisa que ignora `--core-tools` em safe mode. O comando recomendado no README e no `.cognoia/config.toml` passou a incluir `--safe-mode`.
+
+  No mesmo episódio, a saída do agente se perdia no tempo esgotado (`capture_output` não devolve o parcial), e os filhos `node` do qwen-code continuavam ocupando o modelo. Agora `_run` grava a saída em `.cognoia/worktrees/Q-NNN.log` à medida que sai, roda o agente numa sessão própria e mata o grupo de processos no timeout. As notas de bloqueio e de resultado apontam para o log. Teste: `test_agent_output_survives_a_timeout_and_its_children_are_killed`.
+
+  Ambiente dos testes da missão: o executor passava `COGNOIA_AGENT=local` também para o `quest_test_cmd`. Com isso, os passos "como humano" dos testes do próprio Cognoia agiam como `local`, e `test_cli_round_trip` falhava em toda missão. Agora os testes rodam sem `COGNOIA_AGENT`/`COGNOIA_QUEST` (teste: `test_tests_do_not_run_as_the_agent`). Numa worktree, `uv run` cria um `.venv` novo sem as extras, ou seja, sem pytest. Por isso, o `quest_test_cmd` deste repositório usa o `.venv` principal com `PYTHONPATH=src`.
+
 ### ADR-075 — Autor das Memórias e Revisão por Agente
 - **Origem:** item 10-B do plano Blackboard.ai v0.4. Com vários agentes gravando no mesmo `memory.db` (ADR-072), incluindo um modelo local pequeno (ADR-074), dava para saber quando e em qual branch uma memória foi gravada, mas não quem a gravou. Também não havia como exigir revisão humana das memórias de um agente específico.
 - **Decisão:**
@@ -783,6 +802,39 @@
     - o autor vindo do nome do cliente MCP, com um cliente FastMCP real;
     - a exportação sem `author` para memórias sem autor, e a ida e volta preservando o autor quando ele existe.
   - `test_session_start_shows_what_waits_on_the_board` em [tests/test_quests.py](tests/test_quests.py).
+
+### ADR-076 — Escrita Concorrente: Teste de Estresse e Duas Correções na Atualização do Grafo
+- **Origem:** item 10-C do plano Blackboard.ai v0.4. Com memórias compartilhadas entre worktrees (ADR-072), o questboard (ADR-073) e o executor local (ADR-074), vários processos escrevem nos mesmos bancos ao mesmo tempo. Faltava medir isso.
+- **Teste:** [benchmarks/concurrency/stress.py](benchmarks/concurrency/stress.py). Cada agente é um processo do sistema, como um servidor MCP por agente. Por um tempo fixo, cada um sorteia uma operação:
+  - gravar memória;
+  - editar o próprio arquivo e logo em seguida buscar o símbolo novo;
+  - buscar e inspecionar;
+  - hooks SessionStart e de prompt;
+  - postar, pegar, entregar e aprovar missões.
+
+  No fim, o teste confere quatro coisas: nenhuma memória perdida; todas encontráveis em todas as checkouts; nenhuma missão com dois donos; `session_state.json` válido.
+- **O que o teste achou:** a primeira rodada com a checagem de "editei, logo enxergo" falhou em cerca de 3% das edições, até com um agente só. Eram duas causas:
+  1. **Indexador do hook rodando.** Enquanto o `index --diff` disparado por um commit ou checkout roda, a atualização da consulta se afasta de propósito (ADR-035) e marca os arquivos editados como `stale`. Só que a nota só aparecia quando algum resultado vinha de um arquivo `stale`. Um símbolo recém-escrito, ainda fora do grafo, dava um MISS sem aviso, e o agente concluía que o símbolo não existe. Agora `query_brain`, e `inspect_context` quando não acha o alvo, devolvem `pending`: até 10 arquivos editados que a resposta não cobre, com uma nota dizendo para lê-los direto.
+  2. **Atualização perdida entre agentes.** Cada consulta reindexa todos os arquivos sujos da checkout, não só os do próprio agente. O agente B lia o arquivo de A; A reescrevia e gravava a versão nova; B gravava a versão velha por cima. A busca seguinte de A não achava o que A acabara de escrever (a consulta depois disso corrigia). Agora `store_items` abre a transação com `BEGIN IMMEDIATE`, lê o mapa de arquivos já com a trava, e não grava um arquivo cujo hash no disco mudou desde a leitura. Esse arquivo vira `stale` nesta resposta. Quem o escreveu faz a própria atualização depois de escrever, espera a trava e grava a versão atual.
+- **Também:** `_save_session_state` agora escreve um arquivo temporário por processo e o troca com `os.replace`. Um leitor que achasse o arquivo pela metade zeraria a deduplicação de todas as sessões.
+- **Números** (Linux, 30 s cada rodada, depois das correções):
+
+  | Rodada | Operações | Falhas | p95 memória | p95 editar+buscar | p95 busca | p95 hooks | p95 missão |
+  |---|---|---|---|---|---|---|---|
+  | 10 agentes, checkout única, antes das correções | 13.283 | 107 | 21,7 ms | 22,4 ms | 52,1 ms | 130 ms | 1,9 ms |
+  | 10 agentes, checkout única (3 rodadas) | 9.262 a 10.079 | 0 | 43 a 44 ms | 45 a 49 ms | 86 a 94 ms | 141 a 159 ms | 2,6 a 3,0 ms |
+  | 5 agentes, 2 worktrees (com o executor local rodando ao lado) | 5.937 | 0 | 33,5 ms | 30,6 ms | 53,3 ms | 104 ms | 5,7 ms |
+
+  Em todas as rodadas: nenhuma memória perdida, todas encontráveis em cada checkout, nenhuma missão inconsistente ou com dois donos, e `session_state.json` válido.
+- **Custo aceito:** com 10 agentes editando na mesma checkout, o p95 de escrita mais ou menos dobrou, porque as atualizações agora passam uma de cada vez pela trava de escrita. Antes elas corriam em paralelo e às vezes gravavam conteúdo velho. Em uso normal, com um ou dois agentes por checkout, a diferença some.
+- **Rejeitado:**
+  - cada agente reindexar só os arquivos que ele editou (o Cognoia não sabe quem editou o quê, e o grafo tem de refletir a checkout inteira);
+  - tentar de novo dentro da consulta até o arquivo estabilizar (esconde a corrida em vez de impedi-la).
+- **Verificação:**
+  - em [tests/test_live_refresh.py](tests/test_live_refresh.py):
+    - `test_refresh_never_stores_content_older_than_the_disk`;
+    - `test_new_symbol_in_a_deferred_file_is_not_a_silent_miss`;
+  - [tests/test_concurrency.py](tests/test_concurrency.py): versão curta do estresse (3 agentes, 1 worktree, 4 s) e a troca atômica do `session_state`.
 
 ---
 

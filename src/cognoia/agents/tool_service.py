@@ -64,6 +64,17 @@ STALE_NOTE = (
     "Files marked `stale` changed since indexing and could not be refreshed now: "
     "their line ranges may be off; confirm with a short read."
 )
+PENDING_NOTE = (
+    "Files in `pending` were edited but are not in the graph yet (an index is running): "
+    "symbols in them may be missing from this answer; read them directly if needed."
+)
+PENDING_MAX = 10
+
+
+def _pending(stale: list[str] | None, shown: set[str]) -> dict[str, Any]:
+    """Edited files the refresh deferred and the answer does not show: a MISS must not look final."""
+    rest = sorted(set(stale or []) - shown)
+    return {"pending": rest[:PENDING_MAX], "note": PENDING_NOTE} if rest else {}
 
 
 # Lean answers (ADR-037): ids without the branch prefix, "start-end" line ranges, no nulls,
@@ -231,7 +242,7 @@ class CognoiaToolService:
             refresh = self._refresh(db, git_ctx.branch)
             nodes = self._resolve_target_nodes(db, git_ctx.branch, target)
             if not nodes:
-                return {"found": False, "target": target, "branch": git_ctx.branch}
+                return {"found": False, "target": target, "branch": git_ctx.branch, **_pending(refresh.stale, set())}
 
             graph = build_nx_graph(db, git_ctx.branch)
             primary = nodes[0]
@@ -465,8 +476,13 @@ class CognoiaToolService:
                 dropped += 1
             if dropped:
                 result["omitted"] = f"{dropped} hits over token_budget={budget}"
-            if any(h.get("stale") for h in result["hits"]):
-                result["note"] = STALE_NOTE
+            notes = [STALE_NOTE] if any(h.get("stale") for h in result["hits"]) else []
+            shown = {h.file_path for h in res.hits if h.file_path}
+            if pending := _pending(refresh.stale, shown):
+                result["pending"] = pending["pending"]
+                notes.append(PENDING_NOTE)
+            if notes:
+                result["note"] = " ".join(notes)
             payload_tokens = _tokens(result)
             hit_files = [h.file_path for h in res.hits if h.file_path]
             baseline = db.estimate_files_tokens(hit_files) if hit_files else payload_tokens

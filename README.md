@@ -392,9 +392,10 @@ Se o agente não mudar nada, a missão fica `blocked` com uma nota. Nada é mesc
 
 ```toml
 # .cognoia/config.toml
-quest_agent_cmd = "qwen --yolo -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_agent_cmd = "qwen --yolo --safe-mode -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
 quest_test_cmd = "uv run python -m pytest -q"
 quest_timeout_min = 30
+quest_context_tokens = 32768   # janela de contexto do modelo; ajuste ao trocar de modelo
 ```
 
 `{prompt}` vira o texto da missão como um argumento, e `{prompt_file}` vira o caminho de um arquivo com ele (para o aider: `aider --yes-always --message-file {prompt_file}`). Sem nenhum dos dois, o texto vai pela entrada padrão (`opencode run`).
@@ -408,6 +409,19 @@ cognoia quest show Q-001          # o resultado: diffstat, testes, resumo do age
 git diff main..quest/Q-001        # revisar; depois approve ou reject --note "..."
 git merge quest/Q-001 && cognoia quest clean Q-001 --delete-branch
 ```
+
+**Modelos com janela pequena.** Um agente CLI gasta boa parte de uma janela de 32k só com o prompt de sistema e as definições das ferramentas. Além disso, cada arquivo lido e cada saída de comando ficam na janela. Com `quest_context_tokens` (ou `--context 32768`), o texto da missão ganha uma seção "Context budget":
+
+- o tamanho da janela;
+- o tamanho, em linhas e tokens aproximados, de cada arquivo de onde a missão parte;
+- a orientação de ler em fatias (grep pelo símbolo, depois umas 40 linhas com offset/limit) os arquivos acima de 1/8 da janela;
+- cortar saídas longas e não rodar a suíte inteira, que o executor roda depois.
+
+Com janela de até 32k, o contexto do grafo também cai de 6 para 3 itens. Sem o valor, ou com `0`, a missão sai como antes. Ao escrever missões para um modelo pequeno, aponte o arquivo e a linha (`-t arquivo.py`, "na linha ~300") e peça uma mudança só.
+
+**Modelo local lento.** Com qwen-code, use `--safe-mode`, como no exemplo acima (ele desliga extensões, skills, MCP, hooks e QWEN.md; `--core-tools` é ignorado nesse modo). Sem ele, o qwen-code abre cada pedido com cerca de 14,7k tokens de instruções, extensões e memória. Num modelo de 4B, isso dá quase 2 min até a primeira resposta. Além disso, o cache de prefixo do Ollama não era reaproveitado entre turnos. Depois de ler um arquivo inteiro, cada pedido estourava o tempo limite do próprio qwen-code (483 s), e a missão acabava sem mudança após 30 min. Com `--safe-mode`, o pedido cai pouco, para 13,1k tokens, mas o cache passa a ser reaproveitado, e a mesma missão terminou em 4,2 min, com respostas a partir do segundo turno em 1 a 2 s.
+
+A saída do agente fica em `.cognoia/worktrees/Q-NNN.log`, gravada à medida que sai. Assim, ela continua lá mesmo se o executor encerrar o agente por tempo. Nesse caso, o executor encerra também os processos filhos do agente, para que não continuem ocupando o modelo.
 
 Uma missão rejeitada volta para o mesmo executor. Ele a refaz no mesmo branch, por cima da tentativa anterior, com a nota de quem revisou no texto da missão. Cada missão tem a sua worktree, por isso o executor não precisa de `git stash`.
 
@@ -490,6 +504,29 @@ review_memories_from = ["local"]   # o executor local de missões, por exemplo
 ```
 
 Uma memória desses agentes nasce não verificada, como uma que veio de fora da máquina: não é injetada, o MCP a retém, e ela espera o `cognoia memory review` / `cognoia memory verify <id>`.
+
+### Vários agentes ao mesmo tempo
+
+Vários agentes podem trabalhar no mesmo repositório ao mesmo tempo, cada um com o seu servidor MCP, na mesma checkout ou em worktrees. O que cada um grava (memórias, missões, o grafo das edições) fica visível para os outros, sem perda.
+
+- **Editei, logo enxergo.** Antes de responder, `query_brain` e `inspect_context` põem no grafo os arquivos editados e ainda não commitados. As atualizações de agentes diferentes passam uma de cada vez pela trava de escrita do banco. Um agente nunca grava por cima uma versão mais velha do que a que está no disco.
+- **`pending` quando o grafo ainda não alcançou.** Enquanto o indexador disparado por um commit ou checkout está rodando, a consulta não reindexa nada. Se a resposta não cobre arquivos que você editou, ela traz `pending` com esses arquivos e uma nota. Um MISS com `pending` quer dizer "ainda não indexado", não "não existe": leia o arquivo direto.
+
+Para medir na sua máquina, rode o teste de estresse. Ele cria um projeto temporário e solta agentes, cada um um processo, gravando memórias, editando e buscando, rodando os hooks e mexendo no questboard:
+
+```bash
+uv run python benchmarks/concurrency/stress.py --agents 10 --worktrees 0 --seconds 30
+uv run python benchmarks/concurrency/stress.py --agents 5 --worktrees 2 --seconds 30
+```
+
+A saída mostra, em JSON:
+
+- operações e latência (p50/p95/máx) por tipo;
+- falhas;
+- memórias perdidas ou não encontráveis em cada checkout;
+- missões inconsistentes ou com dois donos.
+
+Com 10 agentes por 30 s foram cerca de 10 mil operações, sem nenhuma falha (ADR-076).
 
 ### Curadoria
 

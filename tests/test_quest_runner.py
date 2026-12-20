@@ -5,6 +5,7 @@ from __future__ import annotations
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pygit2
@@ -13,7 +14,7 @@ from typer.testing import CliRunner
 
 from cognoia.cli import app
 from cognoia.config import CognoiaConfig, save_config
-from cognoia.quest_runner import RunnerError, agent_argv, run_quest
+from cognoia.quest_runner import RunnerError, _run, agent_argv, run_quest
 from cognoia.quests import QuestBoard
 
 runner = CliRunner()
@@ -135,3 +136,63 @@ def test_cli_run_and_clean(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     assert not (root / ".cognoia" / "worktrees" / "Q-001").exists()
     assert "quest/Q-001" not in _git(root, "branch")
+
+
+def test_prompt_respects_the_models_context_window(tmp_path: Path) -> None:
+    """A small model (quest_context_tokens) gets file sizes and slice-reading rules; others do not."""
+    root = _repo(tmp_path / "proj")
+    (root / "big.py").write_text("".join(f"def f{i}():\n    return {i}\n\n" for i in range(2000)), encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "-c", "user.name=T", "-c", "user.email=t@x", "commit", "-qm", "big")
+    agent = _script(tmp_path, "agent.py", AGENT) + " {prompt_file}"
+    prompt_file = root / ".cognoia" / "worktrees" / "Q-001.prompt.md"
+    with QuestBoard(root) as b:
+        b.post("Fix f7", actor="claude", to="local", targets=["big.py", "billing.py"])
+
+    run_quest(root, agent_cmd=agent, context_tokens=32768)
+    text = prompt_file.read_text(encoding="utf-8")
+    assert "## Context budget" in text and "32768 tokens" in text
+    assert "- big.py: 6000 lines" in text and "read it in slices" in text
+    assert "- billing.py: 2 lines" in text and "billing.py: 2 lines, ~" in text
+    assert "Do not run the whole test suite" in text
+
+    with QuestBoard(root) as b:
+        b.post("Fix f8", actor="claude", to="local", targets=["big.py"])
+    run_quest(root, agent_cmd=agent)  # no window configured: no budget section
+    assert "Context budget" not in (root / ".cognoia" / "worktrees" / "Q-002.prompt.md").read_text()
+
+
+def test_agent_output_survives_a_timeout_and_its_children_are_killed(tmp_path: Path) -> None:
+    """An agent killed on timeout used to leave no output; qwen-code also leaves node children."""
+    pid_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "print('read benchmarks/agentic/run.py', flush=True)\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    log = tmp_path / "Q-009.log"
+    code, out = _run([sys.executable, "-c", script], tmp_path, timeout_s=2, stdin=None, env={}, log=log)
+
+    assert code is None
+    assert "read benchmarks/agentic/run.py" in out and "stopped after" in out
+    assert log.read_text() == out
+    child = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while Path(f"/proc/{child}").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]
+
+
+def test_tests_do_not_run_as_the_agent(tmp_path: Path) -> None:
+    """COGNOIA_AGENT=local leaked into the test command, so 'as human' steps in tests acted as local."""
+    root = _repo(tmp_path / "proj")
+    agent = _script(tmp_path, "agent.py", AGENT) + " {prompt_file}"
+    with QuestBoard(root) as b:
+        b.post("Write the notes", actor="claude-code", to="local")
+    probe = "import os; print('AGENT=' + os.environ.get('COGNOIA_AGENT', '-'), 'QUEST=' + os.environ.get('COGNOIA_QUEST', '-'))"
+
+    run_quest(root, agent_cmd=agent, test_cmd=f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}")
+    with QuestBoard(root) as b:
+        assert "AGENT=- QUEST=-" in (b.get("Q-001").result or "")

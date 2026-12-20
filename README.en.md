@@ -392,9 +392,10 @@ If the agent changed nothing, the quest is blocked with a note. Nothing is merge
 
 ```toml
 # .cognoia/config.toml
-quest_agent_cmd = "qwen --yolo -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_agent_cmd = "qwen --yolo --safe-mode -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
 quest_test_cmd = "uv run python -m pytest -q"
 quest_timeout_min = 30
+quest_context_tokens = 32768   # the model's context window; change it when you switch models
 ```
 
 `{prompt}` becomes the mission text as one argument, and `{prompt_file}` becomes the path of a file holding it (for aider: `aider --yes-always --message-file {prompt_file}`). With neither, the text goes to stdin (`opencode run`).
@@ -408,6 +409,19 @@ cognoia quest show Q-001          # the result: diffstat, tests, agent summary
 git diff main..quest/Q-001        # review; then approve, or reject --note "..."
 git merge quest/Q-001 && cognoia quest clean Q-001 --delete-branch
 ```
+
+**Models with a small window.** An agent CLI spends a good part of a 32k window on its own system prompt and tool definitions. On top of that, every file it reads and every command output stays in the window. With `quest_context_tokens` (or `--context 32768`), the mission text gets a "Context budget" section:
+
+- the window size;
+- the size, in lines and approximate tokens, of each file the mission starts from;
+- advice to read files over 1/8 of the window in slices (grep for the symbol, then about 40 lines with offset/limit);
+- keeping long output short, and not running the whole test suite, which the runner runs afterwards.
+
+With a window of 32k or less, the graph context also drops from 6 to 3 items. Without the value, or with `0`, the mission is written as before. When writing missions for a small model, point at the file and line (`-t file.py`, "around line 300") and ask for one change.
+
+**A slow local model.** With qwen-code, use `--safe-mode`, as in the example above (it turns off extensions, skills, MCP, hooks and QWEN.md; `--core-tools` is ignored in that mode). Without it, qwen-code opens every request with about 14.7k tokens of instructions, extensions and memory. On a 4B model, that is almost 2 min before the first reply. On top of that, Ollama's prefix cache was not reused between turns. Once the model had read a whole file, every request hit qwen-code's own timeout (483 s), and the quest ended with no change after 30 min. With `--safe-mode` the request only shrinks to 13.1k tokens, but the cache is reused, and the same quest finished in 4.2 min, with the first reply in 1 to 2 s from the second turn on.
+
+The agent's output goes to `.cognoia/worktrees/Q-NNN.log` as it is produced, so it is still there if the runner stops the agent on a timeout. In that case the runner also stops the agent's child processes, so they do not keep the model busy.
 
 A rejected quest goes back to the same runner. It redoes the quest on the same branch, on top of the previous attempt, with the reviewer's note in the mission text. Each quest has its own worktree, so the runner never needs `git stash`.
 
@@ -490,6 +504,29 @@ review_memories_from = ["local"]   # the local quest runner, for example
 ```
 
 A memory from those agents starts unverified, like one from outside this machine: it is not injected, the MCP withholds it, and it waits for `cognoia memory review` / `cognoia memory verify <id>`.
+
+### Several agents at once
+
+Several agents can work on the same repository at once, each with its own MCP server, in the same checkout or in worktrees. What each one saves (memories, quests, the graph of its edits) is visible to the others, and nothing is lost.
+
+- **Edit, then see it.** Before answering, `query_brain` and `inspect_context` bring edited, uncommitted files into the graph. Refreshes from different agents go through the database write lock one at a time. An agent never writes over the graph a version older than what is on disk.
+- **`pending` when the graph has not caught up.** While the indexer started by a commit or checkout is running, the query reindexes nothing. If the answer does not cover files you edited, it carries `pending` with those files and a note. A MISS with `pending` means "not indexed yet", not "does not exist": read the file directly.
+
+To measure it on your machine, run the stress test. It builds a temporary project and lets agents loose, each one a process, saving memories, editing and searching, running the hooks and working the questboard:
+
+```bash
+uv run python benchmarks/concurrency/stress.py --agents 10 --worktrees 0 --seconds 30
+uv run python benchmarks/concurrency/stress.py --agents 5 --worktrees 2 --seconds 30
+```
+
+The output is JSON with:
+
+- operations and latency (p50/p95/max) per kind;
+- failures;
+- memories lost or not findable from each checkout;
+- quests that are inconsistent or held by two agents.
+
+With 10 agents for 30 s that was about 10 thousand operations, with no failures (ADR-076).
 
 ### Curation
 

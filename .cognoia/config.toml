@@ -1,8 +1,8 @@
-mode = "standard"
+mode = "light"
 embedding_model = "BAAI/bge-m3"
 embedding_backend = "auto"
 embedding_dim = 1024
-use_vec = true
+use_vec = false
 max_file_bytes = 1048576
 max_doc_bytes = 67108864
 token_budget_session = 200
@@ -32,6 +32,14 @@ ignore_patterns = [
     "*.db-shm",
 ]
 layers = []
-quest_agent_cmd = "qwen --yolo -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
-quest_test_cmd = "uv run python -m pytest -q"
-review_memories_from = ["local"]
+worktree_shared_memory = true
+questboard = true
+quest_agent_cmd = "qwen --yolo --safe-mode -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_test_cmd = "env -u VIRTUAL_ENV PYTHONPATH=src \"$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/bin/python\" -m pytest -q"
+quest_timeout_min = 30
+quest_context_tokens = 32768
+review_memories_from = [
+    "local",
+]
+
+[quest_roles]

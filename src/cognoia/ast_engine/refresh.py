@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cognoia.ast_engine.detect import discover_single_file
+from cognoia.ast_engine.detect import compute_sha256_bytes, discover_single_file
 from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
@@ -93,11 +93,27 @@ def changed_paths(repo_root: Path, db: CognoiaDB, branch: str, cfg: CognoiaConfi
     return items, sorted(p for p in deleted if p in stored)
 
 
+def _unchanged_on_disk(item) -> bool:  # type: ignore[no-untyped-def]
+    try:
+        return compute_sha256_bytes(item.abs_path.read_bytes()) == item.file_hash
+    except OSError:
+        return False
+
+
 def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], list[str]]:
     """Extract and store files without embeddings (`lite:` hash, see module doc), resolve
     their edges and commit. Returns `(stored_paths, failed_paths)`; used by the refresh and
-    by `cognoia digest`. Raises sqlite3.OperationalError when the database is busy."""
+    by `cognoia digest`. Raises sqlite3.OperationalError when the database is busy.
 
+    Several agents refresh the same checkout, and each one indexes every dirty file, not only
+    its own. Agent B can read a file, agent A rewrites it and stores the new version, and then B
+    commits the old one over it: A's next search misses what A just wrote. So the write lock is
+    taken first (BEGIN IMMEDIATE), and a file whose content on disk no longer matches what was
+    read is not stored (it goes to `failed`, which the refresh reports as stale). Whoever wrote
+    it refreshes after writing, waits for this lock, and stores the current version."""
+
+    if not db.struct_conn.in_transaction:
+        db.struct_conn.execute("BEGIN IMMEDIATE")
     stored = db.get_files_map(branch)
     raw_edges: list[RawEdgeRef] = []
     direct_edges: list[CodeEdgeInput] = []
@@ -107,6 +123,9 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
         try:
             extraction = extract_file(branch, item)
         except Exception:  # noqa: BLE001 - a half-written file must not block the others
+            failed.append(item.rel_path)
+            continue
+        if not _unchanged_on_disk(item):
             failed.append(item.rel_path)
             continue
         prev = stored.get(item.rel_path)

@@ -78,6 +78,10 @@ class CognoiaConfig:
     # Run in the quest's worktree after the agent; its exit code and tail go into the result.
     quest_test_cmd: str = ""
     quest_timeout_min: int = 30
+    # Context window of the runner's model, in tokens (0 = not set). The prompt then gives
+    # the size of each target file, tells the agent to read big files in slices and keeps
+    # the graph context short: agent CLIs fill a 32k window fast (system prompt, tools, files).
+    quest_context_tokens: int = 0
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
@@ -223,6 +227,7 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         quest_agent_cmd=str(raw.get("quest_agent_cmd", defaults.quest_agent_cmd)),
         quest_test_cmd=str(raw.get("quest_test_cmd", defaults.quest_test_cmd)),
         quest_timeout_min=int(raw.get("quest_timeout_min", defaults.quest_timeout_min)),
+        quest_context_tokens=int(raw.get("quest_context_tokens", defaults.quest_context_tokens)),
         review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
         if isinstance(raw.get("review_memories_from"), list)
         else [],

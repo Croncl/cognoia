@@ -180,6 +180,7 @@ def run(
     agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
     test: Annotated[str | None, typer.Option("--test", help="Test command run in the worktree (default: quest_test_cmd).")] = None,
     timeout: Annotated[float | None, typer.Option("--timeout", help="Minutes for the agent and for the tests (default: quest_timeout_min).")] = None,
+    context: Annotated[int | None, typer.Option("--context", help="Model context window in tokens (default: quest_context_tokens; 0 = not set).")] = None,
     once: Annotated[bool, typer.Option("--once", help="Do at most one quest.")] = False,
     watch: Annotated[bool, typer.Option("--watch", help="Keep waiting for new quests.")] = False,
     interval: Annotated[int, typer.Option("--interval", help="Seconds between checks with --watch.")] = 60,
@@ -198,7 +199,7 @@ def run(
     while True:
         try:
             outcome = run_quest(root, actor=actor, target=to, agent_cmd=agent, test_cmd=test,
-                                timeout_min=timeout, qid=qid, echo=console.print)
+                                timeout_min=timeout, context_tokens=context, qid=qid, echo=console.print)
         except (RunnerError, QuestError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

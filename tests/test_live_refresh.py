@@ -78,6 +78,38 @@ def test_unrefreshable_changes_are_flagged_stale(tmp_path: Path, monkeypatch) ->
     assert any(h.get("stale") for h in hits if h["id"].startswith("svc.py::"))
 
 
+def test_refresh_never_stores_content_older_than_the_disk(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Agent B read a file, agent A rewrote it: B must not commit the old version over A's."""
+    _repo(tmp_path)
+    target = tmp_path / "corrida.py"
+    target.write_text("def versao_um():\n    return 1\n", encoding="utf-8")
+    with CognoiaDB(tmp_path, config=CFG, enable_vec=False) as db:
+        items, _ = refresh.changed_paths(tmp_path, db, "main", CFG)  # B reads version 1
+        target.write_text("def versao_dois():\n    return 2\n", encoding="utf-8")  # A writes version 2
+        done, failed = refresh.store_items(db, "main", items)
+        assert "corrida.py" not in done and "corrida.py" in failed
+        assert not db.find_nodes_by_name("versao_um", branch="main")
+
+    res = _service(tmp_path).inspect_context("versao_dois")  # A's own query stores version 2
+    assert res["found"]
+
+
+def test_new_symbol_in_a_deferred_file_is_not_a_silent_miss(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """While an indexer runs the refresh defers; a MISS must say which edits it did not see."""
+    _repo(tmp_path)
+    (tmp_path / "novo.py").write_text("def recem_escrito():\n    return 2\n", encoding="utf-8")
+    monkeypatch.setattr(refresh, "_indexer_running", lambda root: True)
+
+    svc = _service(tmp_path)
+    res = svc.query_brain("recem_escrito")
+    assert not any("recem_escrito" in str(h) for h in res["hits"])
+    assert res["pending"] == ["novo.py"]
+    assert "not in the graph yet" in res["note"]
+    missing = svc.inspect_context("recem_escrito")
+    assert missing["found"] is False
+    assert missing["pending"] == ["novo.py"]
+
+
 def test_memory_nudge_after_several_edits_without_remember(tmp_path: Path) -> None:
     _repo(tmp_path)
     handle_session_start(tmp_path, "startup")
