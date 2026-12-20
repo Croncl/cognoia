@@ -37,6 +37,7 @@ class DataRef:
 
 
 def store_category(engine: str) -> str:
+    """Store family of a data engine: vector, text_index or relational."""
     if engine in VECTOR_ENGINES:
         return "vector"
     if engine in TEXT_ENGINES:
