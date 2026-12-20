@@ -30,6 +30,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def truncate_to_token_budget(text: str, max_tokens: int) -> str:
+    """Cut text to about max_tokens (4 chars per token), keeping it whole when it fits."""
     max_chars = max_tokens * 4
     if len(text) <= max_chars:
         return text
