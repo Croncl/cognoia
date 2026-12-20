@@ -23,6 +23,7 @@ def test_qwen_setup_registers_mcp_hooks_skill_and_is_removed(tmp_path: Path) -> 
     setup_agent(root, "qwen")  # idempotent
     data = json.loads(settings.read_text())
     assert data["mcpServers"]["cognoia"]["args"] == ["mcp", "--path", str(root)]
+    assert data["mcpServers"]["cognoia"]["env"] == {"COGNOIA_AGENT": "qwen"}  # [quest_roles] qwen = "local"
     assert set(data["hooks"]) == {"SessionStart", "UserPromptSubmit", "PreToolUse"}
     assert all(len(v) == 1 for v in data["hooks"].values())
     assert "run_shell_command" in data["hooks"]["PreToolUse"][0]["matcher"]
@@ -45,7 +46,8 @@ def test_codex_setup_writes_project_mcp_config_keeping_user_tables(tmp_path: Pat
     setup_agent(root, "codex")
     data = tomllib.loads(cfg.read_text())
     assert data["model"] == "gpt-5" and data["mcp_servers"]["docs"]["command"] == "docs-mcp"
-    assert data["mcp_servers"]["cognoia"] == {"command": "cognoia", "args": ["mcp", "--path", str(root)]}
+    assert data["mcp_servers"]["cognoia"] == {"command": "cognoia", "args": ["mcp", "--path", str(root)],
+                                              "env": {"COGNOIA_AGENT": "codex"}}  # takes --to codex quests
     assert configured_agents(root) == ["codex"]  # not mistaken for Antigravity
 
     remove_agent_config(root)

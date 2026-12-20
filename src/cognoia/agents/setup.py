@@ -303,7 +303,10 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         written.append(skill_path)
         written.append(_upsert_agents_md(root / "AGENTS.md"))
         # Project-scoped config, read by Codex once the project is trusted.
-        written.append(_set_codex_mcp(root / ".codex" / "config.toml", mcp_entry))
+        # Named "codex" on the questboard (the MCP client would say codex-mcp-client), so the chat
+        # takes the quests posted --to codex, like the headless runner of the same name.
+        codex_entry = {**mcp_entry, "env": {"COGNOIA_AGENT": "codex"}}
+        written.append(_set_codex_mcp(root / ".codex" / "config.toml", codex_entry))
 
     elif norm == "cursor":
         rule_path = root / ".cursor" / "rules" / "cognoia.mdc"
@@ -372,7 +375,7 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         written.append(_upsert_agents_md(root / "AGENTS.md"))
 
         def _update_qwen(data: dict[str, Any]) -> None:
-            data.setdefault("mcpServers", {})["cognoia"] = mcp_entry
+            data.setdefault("mcpServers", {})["cognoia"] = {**mcp_entry, "env": {"COGNOIA_AGENT": "qwen"}}
             hooks = data.setdefault("hooks", {})
             for event, sub in (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt-submit")):
                 _set_cognoia_hook(

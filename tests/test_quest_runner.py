@@ -225,3 +225,28 @@ def test_model_of_reads_the_model_flag() -> None:
     assert model_of("codex exec -") == ""
     assert agent_of_note("runner: agent started in quest/Q-1 (agent qwen)") == ("qwen", "")
     assert agent_of_note("review note (agent x)") is None
+
+
+def test_quest_posted_to_several_models_goes_to_whichever_runs(tmp_path: Path) -> None:
+    """`--to local-27b,local-9b`: either runner may take it; `--as local-9b --to local` runs
+    local-9b's own command on the quests posted to the shared local role."""
+    root = _repo(tmp_path / "proj")
+    agent = _script(tmp_path, "agent.py", AGENT)
+    save_config(root, CognoiaConfig(mode="light", use_vec=False, quest_agent_cmd="false-local-agent",
+                                    quest_roles={"local-9b": "local"},
+                                    quest_agents={"local-9b": QuestAgent(cmd=agent, model="qwen-9b")}))
+    with QuestBoard(root) as b:
+        q1 = b.post("Either model", actor="claude-code", to=" local-27b , local-9b ")
+        b.post("Shared local role", actor="claude-code", to="local")
+        b.post("Only the big one", actor="claude-code", to="local-27b")
+        assert q1.to == "local-27b,local-9b"
+        assert [q.id for q in b.ready_for("local-9b")] == ["Q-001", "Q-002"]
+
+    first = run_quest(root, actor="local-9b", target="local-9b", test_cmd="")
+    second = run_quest(root, actor="local-9b", target="local", test_cmd="")
+    assert first is not None and second is not None
+    assert (first.quest, second.quest) == ("Q-001", "Q-002")
+    with QuestBoard(root) as b:
+        assert b.get("Q-003").status == "open"
+        models = [agent_of_note(e["note"]) for e in b.events("Q-002") if agent_of_note(e["note"])]
+    assert models == [(Path(sys.executable).name, "qwen-9b")]

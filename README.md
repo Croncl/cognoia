@@ -49,8 +49,8 @@ O `cognoia init` já configura o Claude Code. Para os outros, rode um `setup` po
 | Agente | Comando | O que é gravado | Depois |
 |---|---|---|---|
 | Claude Code | `cognoia setup claudecode` | `.mcp.json`, skill, hooks, bloco no `CLAUDE.md`, `/cg` | sessão nova; aprove o MCP e confira com `/mcp` |
-| Codex | `cognoia setup codex` | `.codex/config.toml`, skill, bloco no `AGENTS.md` | confie no projeto no Codex |
-| Qwen Code | `cognoia setup qwen` | `.qwen/settings.json` (MCP + hooks), skill, `AGENTS.md` | aprove os hooks na primeira sessão interativa |
+| Codex | `cognoia setup codex` | `.codex/config.toml` (com `COGNOIA_AGENT=codex`), skill, bloco no `AGENTS.md` | confie no projeto no Codex |
+| Qwen Code | `cognoia setup qwen` | `.qwen/settings.json` (MCP com `COGNOIA_AGENT=qwen` + hooks), skill, `AGENTS.md` | aprove os hooks na primeira sessão interativa |
 | Roo Code | `cognoia setup roo` | `.roo/mcp.json` (com `COGNOIA_AGENT=roo`), `.roo/rules/cognoia.md` | recarregue a janela do editor |
 | Cline | `cognoia setup cline` | `.clinerules/cognoia.md` e uma entrada `cognoia-<pasta>` no arquivo global de MCP do Cline (`~/.cline/data/settings/cline_mcp_settings.json`), com `COGNOIA_AGENT=cline` | abra o Cline uma vez antes do setup (o arquivo global só é escrito se a pasta dele existir) |
 | Cursor, Gemini CLI, Antigravity | `cognoia setup cursor` / `gemini` / `antigravity` | ver [Outros agentes](#outros-agentes) | sessão nova |
@@ -530,6 +530,8 @@ Cuidados:
 - **A worktree isola o Git, não a máquina.** Com `--yolo` o agente roda comandos com as suas permissões. Use a sandbox do agente (`qwen --sandbox`, Docker) se a missão vier de alguém em quem você não confia.
 - **O que nunca entra no commit:** `__pycache__`, `.venv`, `node_modules` e outros caches, além de `.env`, `*.pem` e `*.key`, mesmo sem `.gitignore`.
 - **Mais de um executor:** dê um nome a cada um (`--as local-2`) e ligue-o ao papel em `[quest_roles]` (`local-2 = "local"`).
+- **Mais de um modelo local:** crie uma entrada por modelo em `[quest_agents]` (por exemplo `local-9b`, com `-m` apontando para o modelo do Ollama) e poste para quem servir, separando por vírgula: `quest post ... --to local-27b,local-9b`. Qualquer um dos dois pode pegar. Com `local-9b = "local"` em `[quest_roles]`, `quest run --as local-9b --to local` também pega as missões `--to local`, rodando o comando do `local-9b`. Numa GPU pequena, um modelo médio por vez: o ganho é ter opções, não rodar vários juntos.
+- **Chat do editor x executor:** o chat do Codex e o do Qwen agem como `codex` e `qwen` (o `cognoia setup` grava `COGNOIA_AGENT`; refaça o setup e reinicie o chat em instalações antigas). Se um executor `quest run --to codex` estiver rodando, ele e o chat disputam as mesmas missões: o `claim` é atômico, quem chegar primeiro fica com ela.
 
 ## Linguagens
 

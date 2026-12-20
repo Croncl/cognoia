@@ -31,7 +31,7 @@ from pathlib import Path
 
 from cognoia.config import cognoia_dir, load_config, main_worktree_root
 from cognoia.memory_engine.safety import find_secrets, redact_secrets
-from cognoia.quests import Quest, QuestBoard, QuestError
+from cognoia.quests import Quest, QuestBoard, QuestError, recipients
 
 LOCAL = "local"
 TAIL_LINES = 25
@@ -288,7 +288,7 @@ def next_quest(board: QuestBoard, actor: str, target: str) -> Quest | None:
         if events and events[-1]["event"] == "reject":
             return q
     for q in board.ready_for(actor):
-        if q.to == target:
+        if target in recipients(q.to):
             return q
     return None
 
@@ -312,7 +312,9 @@ def run_quest(
     """Do one quest end to end. None when nothing is waiting for this runner."""
     main = project_root(repo_root.resolve())
     cfg = load_config(main)
-    named = cfg.quest_agents.get(target)
+    # The runner's own entry first: `--as local-9b --to local` runs local-9b's model on the
+    # quests posted to the shared local role.
+    named = cfg.quest_agents.get(actor) or cfg.quest_agents.get(target)
     agent_cmd = agent_cmd if agent_cmd is not None else (named.cmd if named else cfg.quest_agent_cmd)
     test_cmd = test_cmd if test_cmd is not None else cfg.quest_test_cmd
     timeout_s = 60 * (timeout_min if timeout_min is not None else cfg.quest_timeout_min)

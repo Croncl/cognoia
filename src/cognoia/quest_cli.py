@@ -52,7 +52,7 @@ def post(
     title: Annotated[str, typer.Argument(help="What has to be done, in one line.")],
     body: Annotated[str, typer.Option("--body", "-b", help="Details, context, constraints.")] = "",
     accept: Annotated[str, typer.Option("--accept", "-a", help="Acceptance criteria: how to tell it is done.")] = "",
-    to: Annotated[str, typer.Option("--to", help="Agent, role (executor, verificador...) or 'local'; empty = anyone.")] = "",
+    to: Annotated[str, typer.Option("--to", help="Agent, role (executor, verificador...) or 'local', or several separated by commas (local-27b,local-9b: any of them); empty = anyone.")] = "",
     priority: Annotated[int, typer.Option("--priority", "-P", help="0 (highest) to 4.")] = 2,
     parent: Annotated[str | None, typer.Option("--parent", help="Parent quest id (sub-mission).")] = None,
     target: Annotated[list[str] | None, typer.Option("--target", "-t", help="Graph node id or file (repeatable).")] = None,
@@ -177,7 +177,7 @@ for _name, _verb, _method in (
 def run(
     qid: Annotated[str | None, typer.Argument(help="Quest id; omit to take the next one posted to --to.")] = None,
     to: Annotated[str, typer.Option("--to", help="Take quests posted to this name or role.")] = "local",
-    agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: [quest_agents.<--to>] cmd, else quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
+    agent: Annotated[str | None, typer.Option("--agent", help="Agent command (default: [quest_agents.<--as>] or [quest_agents.<--to>] cmd, else quest_agent_cmd); {prompt} / {prompt_file} placeholders.")] = None,
     test: Annotated[str | None, typer.Option("--test", help="Test command run in the worktree (default: quest_test_cmd).")] = None,
     timeout: Annotated[float | None, typer.Option("--timeout", help="Minutes for the agent and for the tests (default: quest_timeout_min).")] = None,
     context: Annotated[int | None, typer.Option("--context", help="Model context window in tokens (default: the agent's context_tokens or quest_context_tokens; 0 = not set).")] = None,

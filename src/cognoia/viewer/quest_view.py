@@ -15,7 +15,7 @@ from cognoia.agents.onboarding import configured_agents
 from cognoia.ast_engine.roles import ROLE_LABEL, ROLE_ORDER, path_role
 from cognoia.config import CognoiaConfig, load_config, shared_data_dir
 from cognoia.quest_runner import agent_of_note, model_of
-from cognoia.quests import QUESTS_FILE, STATUSES, Quest, QuestBoard
+from cognoia.quests import QUESTS_FILE, STATUSES, Quest, QuestBoard, recipients
 
 AREA_ORDER = (*ROLE_ORDER[:-1], "docs", "integration", "test", "general")
 AREA_LABEL = {**ROLE_LABEL, "docs": "documentação", "integration": "integração", "general": "geral"}
@@ -30,11 +30,12 @@ STATUS_LABEL = {
 DOC_SUFFIXES = frozenset({".md", ".rst", ".txt", ".adoc"})
 HISTORY_LIMIT = 60
 # `cognoia setup <agent>` name -> (product, name it acts under on the board). Chat agents are
-# named by COGNOIA_AGENT (roo, cline) or by their MCP client name (claude-code, qwen-code).
+# named by the COGNOIA_AGENT their setup writes (codex, qwen, roo, cline) or by their MCP
+# client name (claude-code).
 CHAT_AGENTS = {
     "claudecode": ("Claude Code", "claude-code"),
     "codex": ("Codex", "codex"),
-    "qwen": ("Qwen Code", "qwen-code"),
+    "qwen": ("Qwen Code", "qwen"),
     "roo": ("Roo Code", "roo"),
     "cline": ("Cline", "cline"),
     "cursor": ("Cursor", "cursor"),
@@ -175,7 +176,7 @@ def _agent_list(
                 holder[c["status"]] += 1
         if c["status"] == "open":
             for a in agents.values():
-                if c.get("to") and c["to"] in (a["name"], a.get("role")):
+                if {a["name"], a.get("role")} & set(recipients(c.get("to"))):
                     a["queue"] += 1
     for r in rows:
         if r["actor"] in agents:

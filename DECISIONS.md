@@ -886,6 +886,13 @@
 - **Viewer:** a barra lateral da aba Questboard lista os agentes disponíveis (`available_agents`): os executores da config, os agentes de chat dos setups (pelo nome com que agem no quadro, `CHAT_AGENTS`) e quem já pegou missão. Cada um vem com o tipo, o modelo, a fila (missões abertas `--to` o nome ou o papel) e a última ação; os detalhes aparecem num balão ao passar o mouse.
 - **Fluxo:** claim → worktree própria `.cognoia/worktrees/Q-NNN` na branch `quest/Q-NNN` → testes → commit → submit com a branch. Revisão e merge ficam com outro agente ou com a pessoa.
 
+### ADR-080 — Missão para Vários Destinatários e Chats com Nome Fixo no Quadro
+
+- **Data:** 2026-12-19
+- **Decisão:** o `to` de uma missão aceita vários nomes separados por vírgula (`--to local-27b,local-9b`), guardados normalizados. `may_take` aceita o agente se o nome dele ou o papel dele (`[quest_roles]`) estiver na lista; o executor procura o seu `--to` na lista. `quest run` escolhe o comando por `[quest_agents.<--as>]` antes de `[quest_agents.<--to>]`, então `--as local-9b --to local` roda o modelo do `local-9b` nas missões do papel `local`.
+- **Por quê:** o usuário tem vários modelos no Ollama e quer oferecer uma missão a mais de um. A lista é a forma mais simples. Escolher o modelo pela VRAM livre ou pelo que o Ollama tem carregado foi descartado: complexo, e numa GPU de 6 GB só cabe um modelo médio por vez, então rodar vários juntos não ganha nada.
+- **Chats:** o chat do Qwen agia como `qwen-code` e o do Codex como `codex-mcp-client` (nome do cliente MCP), por isso não viam as missões `--to local` / `--to codex`. Agora `cognoia setup codex` e `cognoia setup qwen` gravam `COGNOIA_AGENT=codex` / `qwen` no MCP, e o `config.toml` deste repositório liga `qwen` → `local` e `codex-mcp-client` → `codex` em `[quest_roles]` para instalações antigas.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

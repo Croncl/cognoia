@@ -180,6 +180,12 @@ def _row_to_quest(r: sqlite3.Row) -> Quest:
     )
 
 
+def recipients(to: str | None) -> list[str]:
+    """The names in a quest's `to`: one agent or role, or several separated by commas
+    (`local-27b,local-9b`: any of them may take it, say, two local models)."""
+    return [n for n in (part.strip() for part in (to or "").split(",")) if n]
+
+
 class QuestBoard:
     """The board of one repository (shared by all its worktrees)."""
 
@@ -240,8 +246,9 @@ class QuestBoard:
         return self.roles.get(actor)
 
     def may_take(self, quest: Quest, actor: str) -> bool:
-        """`to` empty, the actor's name, or the actor's role."""
-        return not quest.to or quest.to == actor or quest.to == self.role_of(actor)
+        """`to` empty, or it names the actor or the actor's role (`to` may list several)."""
+        names = recipients(quest.to)
+        return not names or actor in names or self.role_of(actor) in names
 
     def ready_for(self, actor: str) -> list[Quest]:
         """Quests this actor could claim now, best first."""
@@ -286,11 +293,11 @@ class QuestBoard:
                 """INSERT INTO quests(title, body, accept, to_who, priority, parent_seq, targets,
                                       created_by, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (title.strip(), body, accept, to.strip(), priority, parent_seq,
+                (title.strip(), body, accept, ",".join(recipients(to)), priority, parent_seq,
                  json.dumps(list(targets or [])), actor, now, now),
             )
             seq = int(cur.lastrowid or 0)
-            self._log(seq, actor, "post", to)
+            self._log(seq, actor, "post", ",".join(recipients(to)))
             self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
