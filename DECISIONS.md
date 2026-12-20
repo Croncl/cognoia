@@ -866,6 +866,14 @@
 
 ---
 
+### ADR-078 — Embedder ONNX Compatível com `tokenizers` 0.x e 1.x
+
+- **Data:** 2026-12-19
+- **Problema:** o `tokenizers` 1.0 mudou a API. `Tokenizer` deixou de codificar: `encode_batch`, `token_to_id`, `no_padding` e `enable_truncation` saíram dele. A codificação passou para o `CompiledTokenizer` devolvido por `Tokenizer.compile()`, com padding e truncamento por chamada (`encode_batch(textos, padding=None, truncation=Truncation(max_length=n))`). Com 1.x instalado, o `OnnxBGEM3Embedder` quebrava.
+- **Decisão:** `_TokenizerAdapter` em `memory_engine/embeddings.py` detecta a API (`hasattr(tok, "encode_batch")`) e expõe só `token_to_id` e `encode_ids(textos, max_length)`. A dependência fica `tokenizers>=0.19.0`, sem teto.
+- **Rejeitado:** fixar `tokenizers<1`. Numa biblioteca, um teto obriga o ambiente inteiro a ficar em 0.x e gera conflito de resolução nos apps que já precisam de 1.x (transformers novos etc.).
+- **Verificação:** com o `tokenizer.json` real do `gpahal/bge-m3-onnx-int8`, 0.23.3 e 1.0.0 deram ids idênticos, inclusive truncados. `tests/test_tokenizer_adapter.py` cobre as duas APIs com módulos falsos.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

@@ -269,6 +269,37 @@ def _embed_threads() -> int:
     return max(1, _usable_cpus() // 2)
 
 
+class _TokenizerAdapter:
+    """One interface over both `tokenizers` APIs: 0.x encodes on `Tokenizer`, 1.x moved encoding to
+    `Tokenizer.compile()` and takes padding/truncation per call. Without padding either way: the
+    embedder pads each batch by hand to its own longest text (ADR-078)."""
+
+    def __init__(self, path: str) -> None:
+        import tokenizers  # type: ignore[import-not-found]
+
+        tok = tokenizers.Tokenizer.from_file(path)
+        self._truncation = getattr(tokenizers, "Truncation", None)
+        self._legacy = hasattr(tok, "encode_batch")
+        if self._legacy:
+            tok.no_padding()
+        else:
+            tok = tok.compile()
+        self._tok = tok
+
+    def token_to_id(self, token: str) -> int | None:
+        return self._tok.token_to_id(token)
+
+    def encode_ids(self, texts: list[str], max_length: int) -> list[list[int]]:
+        if self._legacy:
+            self._tok.enable_truncation(max_length=max_length)
+            encodings = self._tok.encode_batch(texts)
+        else:
+            encodings = self._tok.encode_batch(
+                texts, padding=None, truncation=self._truncation(max_length=max_length)
+            )
+        return [list(e.ids) for e in encodings]
+
+
 class OnnxBGEM3Embedder:
     """BGE-M3 quantized to int8, run by ONNX Runtime on CPU: no torch, about 0.6 GB on disk.
 
@@ -302,18 +333,18 @@ class OnnxBGEM3Embedder:
             return self._session
         try:
             import onnxruntime as ort  # type: ignore[import-not-found]
+            import tokenizers  # type: ignore[import-not-found]  # noqa: F401
             from huggingface_hub import hf_hub_download  # type: ignore[import-not-found]
-            from tokenizers import Tokenizer  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
                 "The ONNX backend needs `onnxruntime`, `tokenizers` and `huggingface_hub`. "
                 "Install with `uv sync --extra onnx` or run Cognoia in light mode (`--no-vec`)."
             ) from exc
         paths = {name: hf_hub_download(self.model_name, name) for name in ONNX_FILES}
-        tok = Tokenizer.from_file(paths["tokenizer.json"])
-        self._pad_id = tok.token_to_id("<pad>") if tok.token_to_id("<pad>") is not None else 1
+        tok = _TokenizerAdapter(paths["tokenizer.json"])
+        pad = tok.token_to_id("<pad>")
+        self._pad_id = pad if pad is not None else 1
         self._skip_ids = {i for t in ("<s>", "</s>", "<pad>", "<unk>") if (i := tok.token_to_id(t)) is not None}
-        tok.no_padding()  # batches are padded by hand below, each to its own longest text
         self._tokenizer = tok
         if self.batch_size is None:
             env_batch = os.environ.get("COGNOIA_EMBED_BATCH", "").strip()
@@ -334,18 +365,17 @@ class OnnxBGEM3Embedder:
         session = self._ensure_model()
         tok = self._tokenizer
         assert tok is not None and self.batch_size is not None
-        tok.enable_truncation(max_length=max_length)
-        encodings = tok.encode_batch(texts)
-        order = sorted(range(len(texts)), key=lambda i: -len(encodings[i].ids))
+        encodings = tok.encode_ids(texts, max_length)
+        order = sorted(range(len(texts)), key=lambda i: -len(encodings[i]))
         out: list[tuple[list[float], dict[str, float], object] | None] = [None] * len(texts)
         for start in range(0, len(order), self.batch_size):
             idx = order[start : start + self.batch_size]
-            width = max(len(encodings[i].ids) for i in idx)
+            width = max(len(encodings[i]) for i in idx)
             ids = np.full((len(idx), width), self._pad_id, dtype=np.int64)
             mask = np.zeros((len(idx), width), dtype=np.int64)
             for row, i in enumerate(idx):
-                n = len(encodings[i].ids)
-                ids[row, :n] = encodings[i].ids
+                n = len(encodings[i])
+                ids[row, :n] = encodings[i]
                 mask[row, :n] = 1
             dense, sparse, colbert = session.run(None, {"input_ids": ids, "attention_mask": mask})
             for row, i in enumerate(idx):

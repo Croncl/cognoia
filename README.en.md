@@ -171,6 +171,8 @@ use_vec = true
 
 `mode = "standard"` (the `cognoia init` default) only turns vector search on in the config: neither `init` nor `index` installs packages. Without the `[onnx]` or `[vec]` extra installed, search is text-only (FTS5), and `init` and `index` say so with the install command. Once the extra is installed, a plain `cognoia index` encodes the vectors that were left out.
 
+The `[onnx]` extra works with `tokenizers` 0.x and 1.x (1.0 changed the API) and sets no upper version bound, so it does not clash with other apps in the same environment that already use 1.x.
+
 Then run `cognoia index --full`. The first time, the model is downloaded from HuggingFace into the cache (`$HF_HOME`). There are two backends for the same BGE-M3:
 
 | Extra | Backend | Install size | Quality (hit@6, 265 questions over 4 repos) | CPU speed |

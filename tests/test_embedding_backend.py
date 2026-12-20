@@ -14,20 +14,12 @@ from cognoia.memory_engine.embeddings import OnnxBGEM3Embedder
 from cognoia.storage.db import CognoiaDB
 
 
-class _Enc:
-    def __init__(self, ids: list[int]) -> None:
-        self.ids = ids
-
-
 class _Tok:
     def __init__(self, table: dict[str, list[int]]) -> None:
         self.table = table
 
-    def enable_truncation(self, max_length: int) -> None:
-        pass
-
-    def encode_batch(self, texts: list[str]) -> list[_Enc]:
-        return [_Enc(self.table[t]) for t in texts]
+    def encode_ids(self, texts: list[str], max_length: int) -> list[list[int]]:
+        return [list(self.table[t]) for t in texts]
 
 
 class _Session:
