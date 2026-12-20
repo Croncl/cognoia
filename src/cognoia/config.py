@@ -313,6 +313,8 @@ GITIGNORE_ENTRIES = (
     ".cognoia/structure.db-shm",
     ".cognoia/trust.json",
     ".cognoia/session_state.json",  # per-session hook state, never shared
+    ".cognoia/memory.db-wal",  # memory.db is committed; its WAL/SHM frames are local
+    ".cognoia/memory.db-shm",
     ".cognoia/quests.db",  # questboard: local coordination, changes every minute (ADR-073)
     ".cognoia/quests.db-wal",
     ".cognoia/quests.db-shm",

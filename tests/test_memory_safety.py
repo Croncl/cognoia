@@ -148,3 +148,11 @@ def test_trust_store_is_gitignored_also_in_older_projects(tmp_path: Path) -> Non
     ensure_gitignore_entries(tmp_path)
     lines = (tmp_path / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert ".cognoia/trust.json" in lines and lines.count(".cognoia/structure.db") == 1
+
+
+def test_memory_db_wal_and_shm_are_gitignored(tmp_path: Path) -> None:
+    # memory.db is committed, but its WAL/SHM frames are machine-local.
+    ensure_gitignore_entries(tmp_path)
+    lines = (tmp_path / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".cognoia/memory.db-wal" in lines and ".cognoia/memory.db-shm" in lines
+    assert ".cognoia/memory.db" not in lines
