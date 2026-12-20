@@ -49,6 +49,7 @@ def _dedupe(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def build_data_view(
     db: CognoiaDB, branch: str, repo_root: Path | None = None, *, include_tests: bool = False
 ) -> dict[str, Any]:
+    """Data and AI view of the branch: stores, models and the code that touches them."""
     rows = [r for r in db.get_data_refs(branch) if include_tests or not is_test_path(r["file_path"])]
 
     # ---- stores ----
