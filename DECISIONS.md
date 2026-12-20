@@ -873,6 +873,17 @@
 - **Decisão:** `_TokenizerAdapter` em `memory_engine/embeddings.py` detecta a API (`hasattr(tok, "encode_batch")`) e expõe só `token_to_id` e `encode_ids(textos, max_length)`. A dependência fica `tokenizers>=0.19.0`, sem teto.
 - **Rejeitado:** fixar `tokenizers<1`. Numa biblioteca, um teto obriga o ambiente inteiro a ficar em 0.x e gera conflito de resolução nos apps que já precisam de 1.x (transformers novos etc.).
 - **Verificação:** com o `tokenizer.json` real do `gpahal/bge-m3-onnx-int8`, 0.23.3 e 1.0.0 deram ids idênticos, inclusive truncados. `tests/test_tokenizer_adapter.py` cobre as duas APIs com módulos falsos.
+`tests/test_tokenizer_adapter.py` cobre as duas APIs com módulos falsos.
+- **Prevenção:** `.github/workflows/deps-upgrade.yml` roda toda semana `uv lock --upgrade` e os testes em Python 3.11 e 3.13, sem o extra `[vec]` (torch). Não faz commit de nada: só avisa quando uma versão nova de alguma dependência quebra o Cognoia. Não atualizamos dependências sozinhos no ambiente do usuário, porque isso quebraria outros apps.
+
+### ADR-079 — Roo Code e Cline Recebem Missões pelo MCP
+
+- **Data:** 2026-12-19
+- **Decisão:** `cognoia setup roo` escreve `.roo/rules/cognoia.md` (regras do Cognoia + fluxo das missões) e `.roo/mcp.json` (servidor `cognoia` com `env.COGNOIA_AGENT=roo` e `alwaysAllow` para `query_brain`, `inspect_context` e `quest`).
+- **Por quê:** o Roo Code é uma extensão sem modo sem interface, então o `cognoia quest run` não consegue chamá-lo como faz com o Codex. Ele pega as missões no chat pela ferramenta MCP `quest`. O `COGNOIA_AGENT=roo` dá a ele um nome fixo no quadro, e assim `quest post --to roo` chega nele.
+- **Cline:** `cognoia setup cline` escreve `.clinerules/cognoia.md`. O MCP do Cline só existe no arquivo global `~/.cline/data/settings/cline_mcp_settings.json`, então cada projeto ganha nele uma chave `cognoia-<pasta>` (com `env.COGNOIA_AGENT=cline` e `autoApprove`), e as entradas `cognoia*` que servem o mesmo projeto são substituídas. Se o Cline nunca rodou (a pasta de settings não existe) ou se o JSON estiver inválido, o arquivo global não é tocado. O `uninstall` remove só as entradas deste projeto. Nos testes, `COGNOIA_CLINE_MCP_CONFIG` aponta para um arquivo temporário.
+- **Guia:** os READMEs ganharam um "Guia de comandos" com instalação, ativação, setup por agente, atualização e delegação.
+- **Fluxo:** claim → worktree própria `.cognoia/worktrees/Q-NNN` na branch `quest/Q-NNN` → testes → commit → submit com a branch. Revisão e merge ficam com outro agente ou com a pessoa.
 
 ## Checklist para Verificação Posterior em Campo
 

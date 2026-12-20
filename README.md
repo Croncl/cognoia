@@ -20,6 +20,82 @@ O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem d
 
 ---
 
+## Guia de comandos
+
+O resumo de cada passo. Os detalhes estão nas seções seguintes.
+
+**1. Instalar o Cognoia na máquina (uma vez)**
+
+```bash
+uv tool install "cognoia[mcp,viewer,onnx] @ git+https://github.com/Croncl/cognoia"   # CPU; [vec] para GPU, sem extra de busca = só texto
+cognoia --help                                                                      # confirma que está no PATH
+```
+
+**2. Ativar num projeto (uma vez por projeto)**
+
+```bash
+cd /caminho/do/projeto
+cognoia init                # indexa, configura o Claude Code (MCP + skill + hooks) e instala os git hooks
+cognoia init --no-vec       # o mesmo, em modo leve (sem busca vetorial)
+cognoia doctor              # confere se está tudo certo
+```
+
+Depois do `init`, abra uma **sessão nova** do agente na pasta do projeto e aprove o servidor MCP `cognoia` quando ele perguntar.
+
+**3. Ligar os agentes**
+
+O `cognoia init` já configura o Claude Code. Para os outros, rode um `setup` por agente, na pasta do projeto:
+
+| Agente | Comando | O que é gravado | Depois |
+|---|---|---|---|
+| Claude Code | `cognoia setup claudecode` | `.mcp.json`, skill, hooks, bloco no `CLAUDE.md`, `/cg` | sessão nova; aprove o MCP e confira com `/mcp` |
+| Codex | `cognoia setup codex` | `.codex/config.toml`, skill, bloco no `AGENTS.md` | confie no projeto no Codex |
+| Qwen Code | `cognoia setup qwen` | `.qwen/settings.json` (MCP + hooks), skill, `AGENTS.md` | aprove os hooks na primeira sessão interativa |
+| Roo Code | `cognoia setup roo` | `.roo/mcp.json` (com `COGNOIA_AGENT=roo`), `.roo/rules/cognoia.md` | recarregue a janela do editor |
+| Cline | `cognoia setup cline` | `.clinerules/cognoia.md` e uma entrada `cognoia-<pasta>` no arquivo global de MCP do Cline (`~/.cline/data/settings/cline_mcp_settings.json`), com `COGNOIA_AGENT=cline` | abra o Cline uma vez antes do setup (o arquivo global só é escrito se a pasta dele existir) |
+| Cursor, Gemini CLI, Antigravity | `cognoia setup cursor` / `gemini` / `antigravity` | ver [Outros agentes](#outros-agentes) | sessão nova |
+
+Os arquivos de MCP guardam o caminho absoluto do projeto: mantenha-os fora do Git e rode o `setup` de novo se a pasta mudar de lugar. `cognoia uninstall` desfaz tudo (com backup das memórias).
+
+**4. Atualizar o Cognoia e refazer as análises**
+
+```bash
+uv tool upgrade cognoia      # nova versão do comando (instalação editável: uv tool install --force -e ".[mcp,viewer,onnx]")
+cd /caminho/do/projeto
+cognoia init                 # mantém config e memórias; atualiza índice, skills, hooks e MCP dos agentes já configurados
+cognoia doctor --fix         # confere e conserta o banco, se precisar
+cognoia index --full         # só se quiser reconstruir o grafo do zero
+cognoia stale                # memórias que a mudança de código pode ter deixado velhas
+```
+
+Se a forma de indexar mudou na versão nova, o índice é reconstruído sozinho no primeiro `init` ou `index`. Num computador novo, faça os passos 1 e 2: as memórias versionadas (`.cognoia/memory.db`) vêm junto com o `git clone`/`git pull`.
+
+**5. Incluir agentes no quadro de missões e delegar**
+
+O questboard é o quadro de missões que um agente (ou você) posta e outros fazem. O destino de cada missão é o nome do agente: `local`, `codex`, `roo`, `cline`...
+
+```bash
+# postar
+cognoia quest post "Tipar X em foo.py" --to local -t src/foo.py -a "linha ~40: anotar o retorno; ruff limpo"
+cognoia quest board                         # ver o quadro
+
+# executores sem interface (rodam sozinhos numa worktree por missão)
+cognoia quest run --to local --watch        # modelo local (quest_agent_cmd no .cognoia/config.toml)
+cognoia quest run --to codex --watch        # Codex ([quest_agents.codex] no config.toml)
+
+# agentes de chat (Roo Code, Cline, Claude Code...): pelo MCP
+#   peça no chat: "pegue a próxima missão" → claim → worktree quest/Q-NNN → commit → submit
+
+# revisar (nunca a própria missão) e integrar
+cognoia quest show Q-007
+cognoia quest approve Q-007 --note "ok"     # ou: cognoia quest reject Q-007 --note "o que falta"
+git merge quest/Q-007 && cognoia quest clean Q-007 --delete-branch
+```
+
+Para incluir um executor sem interface novo, adicione `[quest_agents.<nome>]` com o `cmd` no `.cognoia/config.toml` e rode `cognoia quest run --to <nome>`. Para um agente de chat, o `cognoia setup <agente>` já basta. Detalhes em [Questboard](#questboard-missões-entre-agentes).
+
+---
+
 ## Instalação (Desenvolvimento)
 
 ```bash
@@ -93,7 +169,7 @@ Status
 
 Em modo leve, o Status analisa o projeto e **recomenda ou não** a busca vetorial: recomenda a partir de 500 símbolos, com muita documentação ou notebooks, ou com nomes em português (a busca semântica liga português e inglês); senão diz que o modo leve basta.
 
-Opções: `--agent codex|cursor|gemini|antigravity|qwen` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
+Opções: `--agent codex|cursor|gemini|antigravity|qwen|roo|cline` (outro agente) ou `--agent none` (nenhum), e `--no-git-hooks`.
 
 **Para atualizar, rode `cognoia init` de novo.** Num projeto já ativado ele mantém o `config.toml` e as memórias, muda só as opções que você passar, atualiza o índice, renova a skill e os hooks dos agentes já configurados e os git hooks. Se a forma de indexar mudou na versão nova do Cognoia, o índice é reconstruído sozinho, inclusive pelo `cognoia index` e pelos git hooks.
 
@@ -171,7 +247,7 @@ use_vec = true
 
 O `mode = "standard"` (o padrão do `cognoia init`) só liga a busca vetorial na configuração: nem o `init` nem o `index` instalam pacotes. Sem o extra `[onnx]` ou `[vec]` instalado, a busca roda só por texto (FTS5), e o `init` e o `index` avisam isso com o comando de instalação. Instalado o extra depois, um `cognoia index` comum calcula os vetores que faltaram.
 
-O extra `[onnx]` funciona com o `tokenizers` 0.x e 1.x (a 1.0 mudou a API) e não põe teto de versão, para não brigar com outros apps no mesmo ambiente que já usem o 1.x.
+O extra `[onnx]` funciona com o `tokenizers` 0.x e 1.x (a 1.0 mudou a API) e não põe teto de versão, para não brigar com outros apps no mesmo ambiente que já usem o 1.x. Para pegar a próxima quebra desse tipo antes dos usuários, o workflow `.github/workflows/deps-upgrade.yml` roda toda segunda-feira (ou na hora, pela aba Actions): atualiza tudo com `uv lock --upgrade` e roda os testes. Ele não faz commit de nada; se falhar, o GitHub avisa por e-mail.
 
 Depois rode `cognoia index --full`. Na primeira vez, o modelo é baixado do HuggingFace para o cache (`$HF_HOME`). Há dois backends para o mesmo BGE-M3:
 
@@ -186,17 +262,19 @@ Medido no próprio Cognoia (Python), leveldb (C++), tokio (Rust) e vue (TypeScri
 
 ### Outros agentes
 
-`cognoia setup <agente>` aceita `claudecode`, `codex`, `cursor`, `gemini`, `antigravity` e `qwen`. O que cada um recebe:
+`cognoia setup <agente>` aceita `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo` e `cline`. O que cada um recebe:
 
-| Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code |
-|---|---|---|---|---|---|---|
-| Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill |
-| Servidor MCP (8 tools) registrado | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` |
-| Hook de início de sessão (status + handoff) | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ |
-| Recall automático a cada prompt | ✓ | — | — | — | — | ✓ |
-| Guarda antes de Grep/Read | ✓ | — | — | ✓ | — | ✓ |
-| Bloco de instruções em `AGENTS.md` | — | ✓ | — | — | ✓ | ✓ |
-| Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Recurso | Claude Code | Codex | Cursor | Gemini CLI | Antigravity | Qwen Code | Roo Code | Cline |
+|---|---|---|---|---|---|---|---|---|
+| Skill / regras do Memory Protocol | ✓ skill | ✓ skill | ✓ `.cursor/rules` | ✓ skill | ✓ skill | ✓ skill | ✓ `.roo/rules` | ✓ `.clinerules` |
+| Servidor MCP (8 tools) registrado | ✓ `.mcp.json` | ✓ `.codex/config.toml` | ✓ `.cursor/mcp.json` | ✓ `.gemini/settings.json` | ✓ `.agents/mcp_config.json` | ✓ `.qwen/settings.json` | ✓ `.roo/mcp.json` | ✓ global ² |
+| Hook de início de sessão (status + handoff) | ✓ | — ¹ | — ¹ | ✓ | — ¹ | ✓ | — | — |
+| Recall automático a cada prompt | ✓ | — | — | — | — | ✓ | — | — |
+| Guarda antes de Grep/Read | ✓ | — | — | ✓ | — | ✓ | — | — |
+| Bloco de instruções em `AGENTS.md` | — | ✓ | — | — | ✓ | ✓ | — | — |
+| Reindexação pelos git hooks | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+² O Cline só lê servidores MCP do arquivo global `~/.cline/data/settings/cline_mcp_settings.json`. Cada projeto ganha nele uma entrada `cognoia-<pasta>`, e o `uninstall` remove só a do projeto.
 
 ¹ Sem hooks, o próprio servidor MCP entrega as regras no `initialize` e o último handoff na primeira chamada de tool (ADR-041).
 
@@ -426,6 +504,8 @@ Com janela de até 32k, o contexto do grafo também cai de 6 para 3 itens. Sem o
 A saída do agente fica em `.cognoia/worktrees/Q-NNN.log`, gravada à medida que sai. Assim, ela continua lá mesmo se o executor encerrar o agente por tempo. Nesse caso, o executor encerra também os processos filhos do agente, para que não continuem ocupando o modelo.
 
 **Mais de um executor: Codex, Claude Code...** Cada nome em `[quest_agents]` é um executor à parte. `cognoia quest run --to codex` pega as missões postadas `--to codex` e usa o comando dessa entrada no lugar de `quest_agent_cmd`, sem herdar `quest_context_tokens` (o Codex tem janela grande). O modelo sai de `-m`/`--model` no comando, ou de `model = "..."`, e fica registrado na missão, assim o quadro e a aba Questboard do viewer mostram quem fez o quê e com qual modelo.
+
+**Roo Code e Cline também recebem missões**, mas pelo chat, porque não têm modo sem interface. `cognoia setup roo` registra o MCP em `.roo/mcp.json` com `COGNOIA_AGENT=roo` e escreve em `.roo/rules/cognoia.md` o fluxo das missões. `cognoia setup cline` faz o mesmo com `COGNOIA_AGENT=cline`, em `.clinerules/cognoia.md` e no arquivo global de MCP do Cline. Poste com `--to roo` (ou `--to cline`) e peça no chat: "pegue a próxima missão". Ele faz `claim`, trabalha numa worktree própria (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), faz commit e `submit` para revisão.
 
 ```toml
 [quest_agents.codex]
@@ -684,7 +764,7 @@ cognoia sync import                  # importa JSONL e chunks, se existirem
 # Instala git hooks incrementais
 cognoia hooks git install
 
-# Configura agentes (claudecode | codex | cursor | gemini | antigravity | qwen)
+# Configura agentes (claudecode | codex | cursor | gemini | antigravity | qwen | roo | cline)
 cognoia setup claudecode
 
 # Leva um documento grande (PDF, Markdown, texto) para o grafo, em trechos
@@ -882,7 +962,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia impact` | símbolos alterados desde um commit e quem depende deles, com os testes a rodar | `--base/-b <commit>` (padrão `HEAD`), `--depth/-d N` (1 a 6, padrão 3), `--json` |
 | `cognoia tour` | roteiro de leitura: pontos de entrada, centros de grupo e mais usados, com o motivo | `--limit/-n N` (3 a 30, padrão 12), `--json`, `--source/-s <fonte>` |
 | `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA e Questboard | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
-| `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen` |
+| `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo`, `cline` |
 | `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
 | `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | curadoria de tópicos e versões | `suggest-topic`: `--kind`, `--target`; `judge`: `--verdict`, `--topic` |

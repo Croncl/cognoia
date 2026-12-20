@@ -6,6 +6,8 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from cognoia.agents.claude_hooks import handle_pre_tool_use
 from cognoia.agents.onboarding import configured_agents
 from cognoia.agents.setup import remove_agent_config, setup_agent
@@ -73,3 +75,53 @@ def test_claudecode_cg_command_runs_on_sonnet_at_low_effort(tmp_path: Path) -> N
     front = text.split("---")[1]
     assert "model: sonnet" in front
     assert "effort: low" in front
+
+
+def test_roo_setup_registers_mcp_as_quest_runner_and_is_removed(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    mcp = root / ".roo" / "mcp.json"
+    mcp.parent.mkdir()
+    mcp.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}))
+
+    setup_agent(root, "roo")
+    setup_agent(root, "roo")  # idempotent
+    entry = json.loads(mcp.read_text())["mcpServers"]["cognoia"]
+    assert entry["args"] == ["mcp", "--path", str(root)]
+    assert entry["env"] == {"COGNOIA_AGENT": "roo"}  # posts with --to roo reach it
+    assert "quest" in entry["alwaysAllow"]
+    rules = (root / ".roo" / "rules" / "cognoia.md").read_text()
+    assert "query_brain" in rules and 'quest(action="submit"' in rules
+    assert configured_agents(root) == ["roo"]
+
+    remove_agent_config(root)
+    assert json.loads(mcp.read_text()) == {"mcpServers": {"other": {"command": "x"}}}
+    assert not (root / ".roo" / "rules").exists()
+
+
+def test_cline_setup_writes_rules_and_one_global_mcp_entry_per_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "My Repo").resolve()
+    root.mkdir()
+    glob = tmp_path / "cline" / "cline_mcp_settings.json"
+    monkeypatch.setenv("COGNOIA_CLINE_MCP_CONFIG", str(glob))
+
+    setup_agent(root, "cline")  # Cline never ran: no settings folder, so the global file is left alone
+    assert not glob.exists() and (root / ".clinerules" / "cognoia.md").is_file()
+
+    glob.parent.mkdir()
+    other = {"command": "cognoia", "args": ["mcp", "--path", "/elsewhere"]}
+    manual = {"command": "cognoia", "args": ["mcp", "--path", str(root)]}
+    glob.write_text(json.dumps({"mcpServers": {"cognoia": manual, "cognoia-elsewhere": other, "x": {"command": "x"}}}))
+    setup_agent(root, "cline")
+    setup_agent(root, "cline")  # idempotent
+    servers = json.loads(glob.read_text())["mcpServers"]
+    assert set(servers) == {"cognoia-my-repo", "cognoia-elsewhere", "x"}  # the hand-made entry is replaced
+    assert servers["cognoia-my-repo"]["env"] == {"COGNOIA_AGENT": "cline"}
+    assert "quest" in servers["cognoia-my-repo"]["autoApprove"]
+    assert 'quest(action="submit"' in (root / ".clinerules" / "cognoia.md").read_text()
+    assert configured_agents(root) == ["cline"]
+
+    remove_agent_config(root)
+    assert set(json.loads(glob.read_text())["mcpServers"]) == {"cognoia-elsewhere", "x"}
+    assert not (root / ".clinerules").exists()

@@ -31,6 +31,8 @@ AGENT_MARKERS = {
     # Codex writes the same skill path; only Antigravity writes this file.
     "antigravity": ".agents/mcp_config.json",
     "qwen": ".qwen/skills/cognoia/SKILL.md",
+    "roo": ".roo/rules/cognoia.md",
+    "cline": ".clinerules/cognoia.md",
 }
 # Files written with this machine's absolute path: they must not be committed.
 LOCAL_AGENT_FILES = {
@@ -40,6 +42,7 @@ LOCAL_AGENT_FILES = {
     "gemini": (".gemini/settings.json",),
     "antigravity": (".agents/mcp_config.json",),
     "qwen": (".qwen/settings.json",),
+    "roo": (".roo/mcp.json",),
 }
 
 

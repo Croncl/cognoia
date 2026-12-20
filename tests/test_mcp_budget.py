@@ -139,6 +139,7 @@ def test_setup_all_five_agents(tmp_path: Path) -> None:
         agent_dir = tmp_path / agent
         agent_dir.mkdir()
         written = setup_agent(agent_dir, agent)
-        assert len(written) >= 2
+        # Cline's MCP entry goes to its global file, written only once Cline has run
+        assert len(written) >= (1 if agent == "cline" else 2)
         for path in written:
             assert path.exists()

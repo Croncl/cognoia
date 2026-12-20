@@ -36,3 +36,10 @@ def _no_real_antigravity_config(
     """`setup antigravity` writes a global file under ~/.gemini; keep tests away from it."""
     path = tmp_path_factory.mktemp("antigravity") / "mcp_config.json"
     monkeypatch.setenv("COGNOIA_ANTIGRAVITY_MCP_CONFIG", str(path))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_cline_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """`setup cline` writes Cline's global MCP file under ~/.cline; keep tests away from it."""
+    path = tmp_path_factory.mktemp("cline") / "settings" / "cline_mcp_settings.json"
+    monkeypatch.setenv("COGNOIA_CLINE_MCP_CONFIG", str(path))

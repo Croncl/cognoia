@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import tomli_w
 
-SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity", "qwen")
+SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity", "qwen", "roo", "cline")
 # Claude Code names and the Gemini CLI / Qwen Code names of the same tools (see claude_hooks).
 GUARD_MATCHER = "Bash|Grep|Glob|Read|run_shell_command|grep_search|search_file_content|glob|read_file"
 HOOK_COMMAND_PREFIX = "cognoia hook "
@@ -130,6 +131,50 @@ def _unregister_antigravity_mcp(root: Path) -> bool:
     return True
 
 
+def cline_mcp_config() -> Path:
+    """Cline keeps MCP servers in one global file, shared by every project."""
+    override = os.environ.get("COGNOIA_CLINE_MCP_CONFIG")
+    if override:
+        return Path(override)
+    return Path.home() / ".cline" / "data" / "settings" / "cline_mcp_settings.json"
+
+
+def _drop_cline_mcp(root: Path) -> bool:
+    """Remove this project's `cognoia*` servers from Cline's global file; others stay."""
+    path = cline_mcp_config()
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        return False
+    keys = [k for k, v in servers.items() if k.startswith("cognoia") and _serves_root(v, root)]
+    for k in keys:
+        del servers[k]
+    if keys:
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return bool(keys)
+
+
+def _set_cline_mcp(root: Path, entry: dict[str, Any]) -> Path | None:
+    """One `cognoia-<folder>` server per project in Cline's global file. Skipped while Cline has
+    never run (no settings folder) or the file is not valid JSON, which is never overwritten."""
+    path = cline_mcp_config()
+    if not path.parent.is_dir():
+        return None
+    if path.is_file():
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return None
+    _drop_cline_mcp(root)
+    key = "cognoia-" + re.sub(r"[^A-Za-z0-9_-]+", "-", root.name).strip("-").lower()
+    return _merge_json_file(path, lambda d: d.setdefault("mcpServers", {}).__setitem__(key, entry))
+
+
 def _upsert_block(path: Path, block: str) -> Path:
     """Insert Cognoia's marked block, or refresh it in place; the rest of the file is untouched."""
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -176,6 +221,23 @@ def _write_cg_command(root: Path) -> Path | None:
     if not path.exists() or path.read_text(encoding="utf-8") != _CG_COMMAND:
         path.write_text(_CG_COMMAND, encoding="utf-8")
     return path
+
+
+# Roo Code and Cline have no headless mode: they take quests in their chat through the MCP
+# `quest` tool, under the name COGNOIA_AGENT gives them (ADR-079).
+_CHAT_QUEST_RULES = """
+
+## Quests (Cognoia questboard)
+
+When asked to take a quest (e.g. "pegue a próxima missão"):
+
+1. `quest(action="board")`, then `quest(action="claim")` (or `claim` with the id).
+2. Work in a worktree of your own, never in the main checkout:
+   `git worktree add .cognoia/worktrees/Q-NNN -b quest/Q-NNN` and edit the files there.
+3. Change only what the quest's accept criteria ask; run its tests; commit in that branch.
+4. `quest(action="submit", id="Q-NNN", branch="quest/Q-NNN", note="<what changed, tests run>")`.
+5. Blocked? `quest(action="block", id=..., note=<why>)`. Never approve or merge your own quest.
+"""
 
 
 def setup_agent(repo_root: Path, agent: str) -> list[Path]:
@@ -327,6 +389,41 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
 
         written.append(_merge_json_file(root / ".qwen" / "settings.json", _update_qwen))
 
+    elif norm == "roo":
+        # Roo Code reads every file in .roo/rules/ as rules and project MCP servers from
+        # .roo/mcp.json. COGNOIA_AGENT=roo names it on the questboard, so `--to roo` reaches it.
+        rule_path = root / ".roo" / "rules" / "cognoia.md"
+        rule_path.parent.mkdir(parents=True, exist_ok=True)
+        rule_path.write_text(skill_text.rstrip("\n") + "\n" + _CHAT_QUEST_RULES, encoding="utf-8")
+        written.append(rule_path)
+        roo_entry = {
+            **mcp_entry,
+            "env": {"COGNOIA_AGENT": "roo"},
+            "alwaysAllow": ["query_brain", "inspect_context", "quest"],
+        }
+        written.append(
+            _merge_json_file(
+                root / ".roo" / "mcp.json",
+                lambda d: d.setdefault("mcpServers", {}).__setitem__("cognoia", roo_entry),
+            )
+        )
+
+    elif norm == "cline":
+        # Cline reads rules from .clinerules/ in the project, but MCP servers only from its
+        # global settings file, where each project gets its own `cognoia-<folder>` entry.
+        rule_path = root / ".clinerules" / "cognoia.md"
+        rule_path.parent.mkdir(parents=True, exist_ok=True)
+        rule_path.write_text(skill_text.rstrip("\n") + "\n" + _CHAT_QUEST_RULES, encoding="utf-8")
+        written.append(rule_path)
+        cline_entry = {
+            **mcp_entry,
+            "env": {"COGNOIA_AGENT": "cline"},
+            "autoApprove": ["query_brain", "inspect_context", "quest"],
+        }
+        mcp_path = _set_cline_mcp(root, cline_entry)
+        if mcp_path is not None:
+            written.append(mcp_path)
+
     return written
 
 
@@ -376,6 +473,8 @@ _SKILL_PATHS = (
     (".agent", "skills", "cognoia"),
     (".qwen", "skills", "cognoia"),
     (".cursor", "rules", "cognoia.mdc"),
+    (".roo", "rules", "cognoia.md"),
+    (".clinerules", "cognoia.md"),
 )
 _MCP_FILES = (
     ".mcp.json",
@@ -383,6 +482,7 @@ _MCP_FILES = (
     ".gemini/settings.json",
     ".agents/mcp_config.json",
     ".qwen/settings.json",
+    ".roo/mcp.json",
 )
 _HOOK_FILES = (".claude/settings.json", ".gemini/settings.json", ".qwen/settings.json")
 
@@ -488,6 +588,8 @@ def remove_agent_config(repo_root: Path) -> list[str]:
         done.append("removed MCP server from .codex/config.toml")
         if not codex.exists():
             _prune_empty_dirs(codex.parent, root)
+    if _drop_cline_mcp(root):
+        done.append(f"removed MCP server from {cline_mcp_config()}")
     if _unregister_antigravity_mcp(root):
         done.append(f"removed MCP server from {legacy_antigravity_mcp_config()}")
     for rel in _HOOK_FILES:
