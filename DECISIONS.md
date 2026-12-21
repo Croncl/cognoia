@@ -984,6 +984,23 @@
 - **Rejeitado:** copiar os executores para cada projeto (duplicação e Git com comandos locais); `include` de arquivos no TOML (mais um formato para manter, e tudo ainda passaria pelo projeto).
 - **Verificação:** `tests/test_user_config.py` cobre a precedência e a junção por nome, que o save não copia nada do usuário, os valores padrão gravados por versões antigas, o `init` com `setup_agents` e o `.gitignore`, e os comentários preservados. Suíte: 344 testes. Nesta máquina, a configuração da máquina saiu do `config.toml` deste repositório para `~/.config/cognoia/config.toml`, e os 4 projetos carregam os mesmos 4 executores e 5 agentes.
 
+### ADR-088 — `submit` Confere a Entrega no Git, e Placar por Agente
+
+- **Data:** 2026-12-21
+- **Problema:**
+  - **Entrega sem commit:** na Q-007, o chat do Codex fez submit primeiro com a branch `master` e depois com `quest/Q-007` sem nenhum commit. As duas vezes afirmou que as docstrings estavam lá. O trabalho só chegou ao master porque um `git commit -a` do revisor levou junto as mudanças que o Codex deixou no checkout principal. O quadro aceitava qualquer texto como entrega.
+  - **Delegar no escuro:** para decidir quem pega a próxima missão, o revisor contava de cabeça quem acertava de primeira.
+  - **Nome de ferramenta lido como código:** o executor sem interface roda o agente com `--safe-mode`, que desliga o MCP. O ms-qwen4 leu "(inspect_context)" no pedido como se fosse um chamador a procurar no código.
+- **Decisão:**
+  - **Conferência no submit:** o `submit` da tool MCP e da CLI passa por `quests/checks.py::checked_submit`, que pergunta ao Git antes de mandar a missão para revisão. **Recusa** quando a branch é a do checkout principal, não existe ou não tem commits além da base, e diz se o worktree dela tem mudanças sem commit. **Avisa**, sem bloquear, quando há mudanças fora dos `targets` da missão: o aviso volta na resposta e entra no resultado como `[submit check] ...`. Sem branch, ou fora de um repositório Git, nada é bloqueado, porque o quadro também serve missões sem código. O executor (`quest run`) não muda: ele já calcula o diff e bloqueia a missão quando nada mudou.
+  - **Placar:** `cognoia quest stats` mostra por agente as missões concluídas, quantas de primeira (sem nenhum `reject`), as rejeições, as que estão em andamento ou bloqueadas e o tempo médio do primeiro `claim` ao último `submit`. Tudo sai dos eventos que o quadro já guarda; nada novo é gravado.
+  - **Aviso no prompt do executor:** o prompt agora diz que as ferramentas do grafo podem não estar disponíveis e que o código relacionado vem listado abaixo. O README ganhou três regras para escrever missões.
+- **Rejeitado:**
+  - **Exigir branch em todo submit:** missões de revisão ou de pesquisa não têm código.
+  - **Bloquear mudanças fora dos alvos:** às vezes um teste ou um `__init__` precisa mudar junto, e quem decide é o revisor.
+  - **Guardar o placar numa tabela:** os eventos já bastam, e uma tabela teria que ficar em dia com eles.
+- **Verificação:** `tests/test_quest_checks.py` cobre a branch principal e a inexistente, a branch sem commits com mudanças pendentes (pela função e pela tool MCP), o aviso de arquivos fora dos alvos, a CLI e o placar. `test_prompt_respects_the_models_context_window` confere o aviso no prompt. Suíte: 348 testes. Neste repositório, `quest stats` mostra ms-deepseek 3/3, ms-qwen4 3/3, local 1/3 e codex 0/1.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

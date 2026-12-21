@@ -151,6 +151,7 @@ def test_prompt_respects_the_models_context_window(tmp_path: Path) -> None:
 
     run_quest(root, agent_cmd=agent, context_tokens=32768)
     text = prompt_file.read_text(encoding="utf-8")
+    assert "may not be available here" in text  # tool names are not code to look for (ADR-088)
     assert "## Context budget" in text and "32768 tokens" in text
     assert "- big.py: 6000 lines" in text and "read it in slices" in text
     assert "- billing.py: 2 lines" in text and "billing.py: 2 lines, ~" in text

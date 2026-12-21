@@ -464,6 +464,7 @@ cognoia quest post "Arredondar faturas para cima" --to executor --accept "test_r
 cognoia quest board                      # o que está aberto, com quem, o que espera revisão
 cognoia quest show Q-001                 # detalhes e histórico
 cognoia quest approve Q-001              # você aprova (ou reject --note "falta X")
+cognoia quest stats                      # placar por agente: feitas, de primeira, rejeições, tempo
 ```
 
 Os agentes usam a tool MCP `quest` (`board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel`). A tool só aparece depois que o quadro existe, ou seja, depois do primeiro `cognoia quest post`, ou com `questboard = true` no `config.toml`. Antes disso não custa nada no contexto. Para pedir a um agente, por exemplo: "veja o quadro do cognoia e pegue a próxima missão".
@@ -484,6 +485,20 @@ antigravity = "verificador"
 ```
 
 No início de cada sessão, o Claude Code recebe uma linha com o que espera no quadro, quando há algo: missões dele, missões que ele pode pegar, quantas esperam revisão e quantas estão bloqueadas. Por exemplo: `QUESTS: 1 ready for qwen-1 (Q-001); 2 to review`.
+
+**O `submit` confere a entrega no Git (ADR-088).** Um agente de chat descreve o que fez com as próprias palavras, e isso nem sempre bate com o disco. O `submit` (tool MCP e CLI) recusa a entrega quando:
+- a branch informada é a do checkout principal (ex.: `master`);
+- a branch não existe;
+- a branch não tem nenhum commit além da base (e avisa se o worktree dela tem mudanças sem commit).
+
+Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entrega, mas aparecem no resultado como `[submit check] ...` para quem revisa. O executor sem interface (`quest run`) já confere isso sozinho.
+
+**Para escrever uma missão que os agentes acertam:**
+- **Diga o símbolo e o arquivo:** nomeie o que mudar e passe os arquivos em `--target`.
+- **Critério verificável:** "cada símbolo listado tem docstring correta; nenhuma outra linha muda; testes passam".
+- **Ferramenta não é código:** escreva "use a ferramenta inspect_context", nunca só "(inspect_context)". O executor costuma rodar o agente sem MCP (`--safe-mode`), e o prompt dele já avisa isso e lista o código relacionado.
+
+`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e o tempo médio entre pegar e entregar. Use para decidir para quem delegar a próxima.
 
 Missões passam pela mesma checagem de segredos das memórias. Lições que valem depois da missão vão para `remember`; o quadro é para coordenar, não para guardar conhecimento.
 
@@ -1014,7 +1029,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia memory review` / `verify` / `usage` | memórias não verificadas, aprovação e uso | `verify`: `<ids>` ou `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | mede a qualidade da busca | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | gera perguntas de avaliação com um LLM local (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
-| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` | questboard: missões entre agentes | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; os demais: `--note/-n`; todos: `--as <agente>` |
+| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `stats` | questboard: missões entre agentes (`submit` confere a branch no Git; `stats`: placar por agente) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; os demais: `--note/-n`; todos: `--as <agente>` |
 | `cognoia quest run` / `clean` | executor: um agente CLI faz as missões `--to local` (ou `--to codex` etc., com `[quest_agents]`), cada uma na sua worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | remove o Cognoia do projeto | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <evento>` | servidor MCP e hooks, chamados pelos agentes (não precisa rodar à mão) | |

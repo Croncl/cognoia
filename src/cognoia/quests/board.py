@@ -547,7 +547,11 @@ def quest_action(
             elif action == "note":
                 q = board.note(id, actor=actor, note=note)
             elif action == "submit":
-                q = board.submit(id, actor=actor, result=note, branch=branch or None)
+                from cognoia.quests.checks import checked_submit  # git checks (ADR-088)
+
+                q, warnings = checked_submit(board, id, actor=actor, result=note, branch=branch or None)
+                if warnings:
+                    return {**q.full(), "warnings": warnings}
             elif action == "approve":
                 q = board.approve(id, actor=actor, note=note)
             elif action == "reject":

@@ -183,7 +183,7 @@ O código em `src/cognoia/` é dividido por domínio, não por tipo técnico (na
 | `storage/` | os dois SQLites (`structure.db`, `memory.db`), vetores, telemetria, sync JSONL |
 | `git_bridge/` | diff e Git hooks |
 | `agents/` | integração com agentes: servidor MCP, hooks do Claude Code, setup por agente, onboarding |
-| `quests/` | questboard: `board` (regras e banco), `cli` (`cognoia quest`), `runner` (`cognoia quest run`) |
+| `quests/` | questboard: `board` (regras e banco), `cli` (`cognoia quest`), `runner` (`cognoia quest run`), `locks` (trava da GPU), `checks` (conferência do `submit` no Git e placar por agente, ADR-088) |
 | `viewer/` | servidor web do `cognoia view` |
 | `cli/` | entrada `cognoia` (Typer), um módulo por área: `project`, `sources`, `explore`, `memory`, `agents`, `evaluation`; `_common` tem o `app`, o console e as opções |
 | `config.py`, `health.py`, `sources.py`, `fault.py` | configuração, `doctor`, fontes externas (`ingest`), injeção de falhas para testes |

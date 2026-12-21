@@ -180,6 +180,10 @@ def build_prompt(
     parts = [
         f"You are working on quest {quest.id} of this repository's questboard.",
         f"You are inside a git worktree on branch `{branch}`; change only files in it.",
+        # Runners often start the agent without MCP (qwen --safe-mode): a quest that says
+        # "use inspect_context" must not send it looking for a function of that name (ADR-088).
+        ("The Cognoia graph tools (query_brain, inspect_context) may not be available here: the "
+         "related code is listed below; open those files with your own tools."),
         "",
         f"# {quest.title}",
     ]

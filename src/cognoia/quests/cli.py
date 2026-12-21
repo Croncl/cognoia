@@ -134,9 +134,40 @@ def submit(
     as_: AsOpt = None,
     path: PathOpt = Path("."),
 ) -> None:
-    """Hand a claimed quest in for review."""
+    """Hand a claimed quest in for review (the branch must hold commits of its own, ADR-088)."""
+    from cognoia.quests.checks import checked_submit
+
     actor = as_ or resolve_actor()
-    _done(_run(path, lambda b: b.submit(qid, actor=actor, result=result, branch=branch)), "submitted")
+    warnings: list[str] = []
+
+    def hand_in(b: QuestBoard) -> Quest:
+        q, found = checked_submit(b, qid, actor=actor, result=result, branch=branch)
+        warnings.extend(found)
+        return q
+
+    _done(_run(path, hand_in), "submitted")
+    for w in warnings:
+        console.print(f"[yellow]warning:[/yellow] {w}")
+
+
+@quest_app.command("stats")
+def stats(path: PathOpt = Path(".")) -> None:
+    """How each agent did: quests finished, first-try rate, rejections, time to hand in."""
+    from cognoia.quests.checks import agent_stats
+
+    with _board(path) as b:
+        rows = agent_stats(b)
+    if not rows:
+        console.print("No quest has been taken yet.")
+        return
+    table = Table(title="Agents on the questboard")
+    for col in ("agent", "done", "first try", "rejected", "now", "blocked", "avg min"):
+        table.add_column(col, justify="left" if col == "agent" else "right")
+    for s in rows:
+        rate = f"{s.first_try}/{s.done}" if s.done else "-"
+        avg = f"{s.avg_minutes:.0f}" if s.avg_minutes is not None else "-"
+        table.add_row(s.agent, str(s.done), rate, str(s.rejects), str(s.in_progress), str(s.blocked), avg)
+    console.print(table)
 
 
 def _simple(name: str, verb: str, method: str, note_required: bool = False) -> None:
