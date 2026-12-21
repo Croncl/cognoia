@@ -13,6 +13,9 @@ from cognoia.storage.records import MemoryRecord
 
 
 class VectorStore(StoreBase):
+    """Sparse and dense vectors of code nodes (`structure.db`) and of memories
+    (the memory database)."""
+
     @staticmethod
     def _serialize_f32(vec: list[float]) -> bytes:
         return struct.pack(f"{len(vec)}f", *vec)
@@ -20,6 +23,7 @@ class VectorStore(StoreBase):
     def upsert_sparse_vector(
         self, entity_id: str, entity_type: str, tokens: dict[str, float]
     ) -> None:
+        """Store or replace the sparse token weights of an entity, keyed by type and id."""
         self.struct_conn.execute(
             """
             INSERT INTO vec_sparse(entity_id, entity_type, tokens)
@@ -59,6 +63,7 @@ class VectorStore(StoreBase):
         return scored[:limit]
 
     def upsert_code_dense(self, entity_id: str, embedding: list[float]) -> None:
+        """Store or replace a code node's dense embedding; nothing happens without sqlite-vec."""
         if not self.vec_loaded:
             return
         self.dense_delete("code", [entity_id])
@@ -76,6 +81,7 @@ class VectorStore(StoreBase):
         return dense is not None and len(dense) == dim * 4
 
     def get_vec_keys(self, entity_ids: list[str]) -> dict[str, str]:
+        """Stored text keys of `entity_ids`, in chunks of 500 to stay under SQLite's variable limit."""
         out: dict[str, str] = {}
         for i in range(0, len(entity_ids), 500):
             chunk = entity_ids[i : i + 500]
@@ -87,6 +93,7 @@ class VectorStore(StoreBase):
         return out
 
     def set_vec_key(self, entity_id: str, text_key: str) -> None:
+        """Record the text a node's vectors were made of, so the same text can reuse them (ADR-052)."""
         self.struct_conn.execute(
             "INSERT INTO vec_keys(entity_id, text_key) VALUES (?, ?) "
             "ON CONFLICT(entity_id) DO UPDATE SET text_key = excluded.text_key",
@@ -214,6 +221,7 @@ class VectorStore(StoreBase):
         limit: int = 20,
         min_similarity: float = 0.48,
     ) -> list[tuple[str, float]]:
+        """Closest code nodes to `query_embedding` as (id, similarity), past `min_similarity`."""
         if not self.vec_loaded or not query_embedding:
             return []
         rows = self.struct_conn.execute(
@@ -233,6 +241,7 @@ class VectorStore(StoreBase):
         return results
 
     def upsert_memory_dense(self, memory_id: str, embedding: list[float]) -> None:
+        """Store or replace a memory's dense embedding; nothing happens without sqlite-vec."""
         if not self.vec_loaded:
             return
         self.mem_conn.execute(
@@ -251,6 +260,7 @@ class VectorStore(StoreBase):
         limit: int = 20,
         min_similarity: float = 0.48,
     ) -> list[tuple[str, float]]:
+        """Closest memories to `query_embedding` as (memory_id, similarity), past `min_similarity`."""
         if not self.vec_loaded or not query_embedding:
             return []
         rows = self.mem_conn.execute(
