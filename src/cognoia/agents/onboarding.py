@@ -127,6 +127,9 @@ def upgrade_reasons(nodes: int, profile: dict[str, int]) -> list[str]:
 
 
 def project_profile(db: Any, branch: str) -> dict[str, int]:
+    """Content profile of `branch` feeding `upgrade_reasons`: docs = doc_section nodes,
+    notebook_cells = notebook_cell nodes, names = function/method/class symbols,
+    pt_names = of those, ones ending in Portuguese-typical suffixes (PT_HINT)."""
     rows = db.struct_conn.execute(
         "SELECT kind, name FROM code_nodes WHERE branch = ?", (branch,)
     ).fetchall()
