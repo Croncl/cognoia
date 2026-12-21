@@ -109,7 +109,7 @@ app.add_typer(memory_app, name="memory")
 app.add_typer(eval_app, name="eval")
 app.add_typer(hooks_app, name="hooks")
 
-from cognoia.quest_cli import quest_app
+from cognoia.quests.cli import quest_app
 
 app.add_typer(quest_app, name="quest")
 

@@ -16,7 +16,7 @@ from cognoia.agents.mcp_server import create_mcp_server
 from cognoia.cli import app
 from cognoia.config import CognoiaConfig, save_config
 from cognoia.memory_engine.safety import SecretDetectedError
-from cognoia.quests import MAX_ATTEMPTS, QuestBoard, QuestError, quest_action
+from cognoia.quests.board import MAX_ATTEMPTS, QuestBoard, QuestError, quest_action
 
 runner = CliRunner()
 
@@ -137,7 +137,7 @@ def test_mcp_tool_appears_with_the_board_and_uses_agent_name(tmp_path: Path, mon
     assert "quest" in names
 
     monkeypatch.setenv("COGNOIA_AGENT", "qwen-1")
-    from cognoia.quests import resolve_actor
+    from cognoia.quests.board import resolve_actor
 
     actor = resolve_actor("qwen-code")
     assert actor == "qwen-1"
@@ -180,7 +180,7 @@ def test_mcp_client_name_is_the_actor(tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_session_start_shows_what_waits_on_the_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cognoia.agents.claude_hooks import handle_session_start
-    from cognoia.quests import QUESTS_FILE, quest_digest
+    from cognoia.quests.board import QUESTS_FILE, quest_digest
 
     root = _repo(tmp_path)
     monkeypatch.setenv("COGNOIA_AGENT", "qwen-1")

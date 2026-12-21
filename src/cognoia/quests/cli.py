@@ -1,7 +1,7 @@
 """`cognoia quest ...`: the questboard from the terminal (ADR-073).
 
 A person acts as `human`; an agent driving the CLI from its shell passes `--as <name>` or sets
-`COGNOIA_AGENT`. Same rules as the MCP tool: they live in `cognoia.quests`.
+`COGNOIA_AGENT`. Same rules as the MCP tool: they live in `cognoia.quests.board`.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from cognoia.quests import LIVE, STATUSES, Quest, QuestBoard, QuestError, resolve_actor
+from cognoia.quests.board import LIVE, STATUSES, Quest, QuestBoard, QuestError, resolve_actor
 
 quest_app = typer.Typer(
     help="Questboard: missions posted by a lead agent or a person and taken by the others.",
@@ -191,7 +191,7 @@ def run(
     import time
 
     from cognoia.cli import _resolve_root
-    from cognoia.quest_runner import RunnerError, run_quest
+    from cognoia.quests.runner import RunnerError, run_quest
 
     root = _resolve_root(path)
     actor = as_ or (resolve_actor() if resolve_actor() != "human" else to)
@@ -225,7 +225,7 @@ def clean(
 ) -> None:
     """Remove the runner's worktree of a quest (after merging, or to discard the attempt)."""
     from cognoia.cli import _resolve_root
-    from cognoia.quest_runner import RunnerError, remove_worktree
+    from cognoia.quests.runner import RunnerError, remove_worktree
 
     try:
         remove_worktree(_resolve_root(path), qid, delete_branch=delete_branch)

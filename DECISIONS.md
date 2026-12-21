@@ -900,6 +900,18 @@
 - **Por quê:** o Continue lê cada arquivo de `.continue/mcpServers/` como um servidor MCP, então um arquivo próprio evita mesclar YAML do usuário. O YAML é escrito à mão com strings JSON (válidas em YAML), sem nova dependência; caminhos com espaço ou `:` passam. O caminho absoluto da máquina vai para `LOCAL_AGENT_FILES`, como o `.roo/mcp.json`.
 - **Limite:** as tools MCP do Continue só aparecem no modo Agent. O CLI do Continue (`cn -p`) roda sem interface e poderia virar um executor de `[quest_agents]`; não foi ligado agora.
 
+### ADR-082 — Pacotes por Domínio: `quests/`
+
+- **Data:** 2026-12-21
+- **Contexto:** um modelo de pastas para projetos de IA generativa que circula em redes sociais (`config/`, `src/llm/`, `src/prompt_engineering/`, `src/utils/`, `src/handlers/`, `data/`, `notebooks/`) foi avaliado e **rejeitado**. Ele serve a um app que chama APIs de LLM, e o Cognoia é uma ferramenta local (grafo + memória + MCP) que não chama nenhuma. Ele separa por tipo técnico, e o Cognoia já separa por domínio (`ast_engine/`, `memory_engine/`, `storage/`, `git_bridge/`, `agents/`, `viewer/`). O empacotamento atual (src-layout, `pyproject.toml`, `uv.lock`) também é mais moderno que o `requirements.txt` + `setup.py` do modelo.
+- **Decisão:** a avaliação encontrou um ponto em que o código não seguia o próprio padrão. Os três módulos do questboard estavam soltos na raiz do pacote e viraram o pacote `quests/`:
+  - `quests.py` → `quests/board.py` (regras, banco, `quest_action` da tool MCP);
+  - `quest_cli.py` → `quests/cli.py` (`cognoia quest ...`);
+  - `quest_runner.py` → `quests/runner.py` (`cognoia quest run`).
+- **Sem reexportação:** `quests/__init__.py` só documenta o pacote. Os imports apontam para o módulo que define o nome (`from cognoia.quests.board import QuestBoard`), então importar o quadro não carrega o runner nem o Typer. Quem importava `cognoia.quests`, `cognoia.quest_cli` ou `cognoia.quest_runner` foi atualizado (agentes, viewer, testes, benchmark de concorrência).
+- **Histórico:** os arquivos foram movidos com `git mv`; `git log --follow src/cognoia/quests/board.py` mostra o histórico de antes. Memórias ancoradas nos caminhos antigos ficam `stale`/`needs_review` na próxima indexação e são revalidadas como de costume.
+- **Verificação:** suíte completa (319 testes) e `ruff check` sem erros, antes e depois.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

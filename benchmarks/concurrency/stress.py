@@ -97,7 +97,7 @@ def agent(name: str, root: str, seconds: float, seed: int, out: Any) -> None:
     root_p = Path(root)
     from cognoia.agents.claude_hooks import handle_prompt_submit, handle_session_start
     from cognoia.agents.tool_service import CognoiaToolService
-    from cognoia.quests import QuestBoard, QuestError
+    from cognoia.quests.board import QuestBoard, QuestError
 
     svc = CognoiaToolService(root_p)
     own = root_p / "pkg" / f"agent_{name}.py"
@@ -168,7 +168,7 @@ def agent(name: str, root: str, seconds: float, seed: int, out: Any) -> None:
 
 def verify(root: Path, trees: list[Path], saved: list[str]) -> dict[str, Any]:
     """After the run: nothing lost, everything findable everywhere, board consistent."""
-    from cognoia.quests import QuestBoard
+    from cognoia.quests.board import QuestBoard
     from cognoia.storage.db import CognoiaDB
 
     out: dict[str, Any] = {}

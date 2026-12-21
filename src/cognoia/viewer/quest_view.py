@@ -14,8 +14,8 @@ from typing import Any
 from cognoia.agents.onboarding import configured_agents
 from cognoia.ast_engine.roles import ROLE_LABEL, ROLE_ORDER, path_role
 from cognoia.config import CognoiaConfig, load_config, shared_data_dir
-from cognoia.quest_runner import agent_of_note, model_of
-from cognoia.quests import QUESTS_FILE, STATUSES, Quest, QuestBoard, recipients
+from cognoia.quests.board import QUESTS_FILE, STATUSES, Quest, QuestBoard, recipients
+from cognoia.quests.runner import agent_of_note, model_of
 
 AREA_ORDER = (*ROLE_ORDER[:-1], "docs", "integration", "test", "general")
 AREA_LABEL = {**ROLE_LABEL, "docs": "documentação", "integration": "integração", "general": "geral"}
