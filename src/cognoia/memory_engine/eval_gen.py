@@ -235,6 +235,12 @@ def generate_cases(
 
 
 def write_cases(path: Path, cases: list[EvalCase], *, source: str, append: bool, header: str) -> None:
+    """Write one JSON case per line (query, expect, scope, source).
+
+    With `append` and an existing file the rows are appended; otherwise the file is
+    rewritten from scratch. The `// header` comment line is only written when the file
+    starts fresh, so appending never duplicates it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = "a" if append and path.exists() else "w"
     with path.open(mode, encoding="utf-8") as f:
