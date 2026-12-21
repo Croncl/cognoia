@@ -25,9 +25,9 @@ kind = "locate"
 repo = "../.."
 prompt = "In which file and function is the JSON payload that agent hooks receive on stdin parsed? Answer with the file path and the function name only."
 expect = ['claude_hooks\.py', '_dispatch_hook']
-reject = ['cli\.py']
+reject = ['cli/agents\.py', 'cli\.py']
 right = "src/cognoia/agents/claude_hooks.py, _dispatch_hook"
-wrong = "src/cognoia/cli.py, hook (reads sys.stdin)"
+wrong = "src/cognoia/cli/agents.py, hook (reads sys.stdin)"
 
 [[task]]
 id = "smoke-flow-callers"
@@ -36,5 +36,5 @@ repo = "../.."
 prompt = "Which functions call `build_protocol_body`? List each caller with its file."
 expect = ['mcp_server|CognoiaToolService', 'cli']
 reject = ['session_summary']
-right = "CognoiaToolService.remember (mcp_server.py) and remember in cli.py"
+right = "CognoiaToolService.remember (mcp_server.py) and remember in cli/memory.py"
 wrong = "CognoiaToolService.remember and session_summary"

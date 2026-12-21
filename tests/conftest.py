@@ -12,7 +12,9 @@ _GET_EMBEDDER_SITES = (
     "cognoia.memory_engine.embeddings",
     "cognoia.ast_engine.indexer",
     "cognoia.agents.tool_service",
-    "cognoia.cli",
+    "cognoia.cli.explore",
+    "cognoia.cli.memory",
+    "cognoia.cli.evaluation",
 )
 
 
@@ -26,7 +28,7 @@ def _no_real_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _no_git_hooks_from_init(monkeypatch: pytest.MonkeyPatch) -> None:
     """`cognoia init` installs Git hooks that would spawn the real `cognoia` in temp repos."""
-    monkeypatch.setattr("cognoia.cli._install_git_hooks_quietly", lambda _root: None)
+    monkeypatch.setattr("cognoia.cli.project._install_git_hooks_quietly", lambda _root: None)
 
 
 @pytest.fixture(autouse=True)

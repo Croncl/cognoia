@@ -184,7 +184,7 @@ O código em `src/cognoia/` é dividido por domínio, não por tipo técnico (na
 | `agents/` | integração com agentes: servidor MCP, hooks do Claude Code, setup por agente, onboarding |
 | `quests/` | questboard: `board` (regras e banco), `cli` (`cognoia quest`), `runner` (`cognoia quest run`) |
 | `viewer/` | servidor web do `cognoia view` |
-| `cli.py` | entrada `cognoia` (Typer) |
+| `cli/` | entrada `cognoia` (Typer), um módulo por área: `project`, `sources`, `explore`, `memory`, `agents`, `evaluation`; `_common` tem o `app`, o console e as opções |
 | `config.py`, `health.py`, `sources.py`, `fault.py` | configuração, `doctor`, fontes externas (`ingest`), injeção de falhas para testes |
 
-Os `__init__.py` dos pacotes não reexportam nada: importa-se do módulo que define o nome (`from cognoia.quests.board import QuestBoard`). Assim, importar uma parte não carrega as outras, e o grafo mostra a dependência real.
+Os `__init__.py` dos pacotes não reexportam nada (a exceção é `cli/__init__.py`, que exporta só o `app` do entry point): importa-se do módulo que define o nome (`from cognoia.quests.board import QuestBoard`). Assim, importar uma parte não carrega as outras, e o grafo mostra a dependência real.

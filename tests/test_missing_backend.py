@@ -8,11 +8,10 @@ import pygit2
 from test_hybrid_retrieval import FakeMultiRepEmbedder
 from typer.testing import CliRunner
 
-from cognoia import cli
 from cognoia.agents.onboarding import checklist
 from cognoia.ast_engine import indexer
 from cognoia.ast_engine.indexer import index_repository
-from cognoia.cli import app
+from cognoia.cli import app, project
 from cognoia.config import CognoiaConfig, save_config
 from cognoia.memory_engine import embeddings
 from cognoia.storage.db import CognoiaDB
@@ -60,7 +59,7 @@ def test_index_warns_when_no_backend_is_installed(tmp_path: Path, monkeypatch) -
     _repo(tmp_path)
     save_config(tmp_path, CognoiaConfig(embedding_dim=8))
     monkeypatch.setattr(embeddings, "resolve_backend", lambda cfg: None)
-    monkeypatch.setattr(cli, "resolve_backend", lambda cfg: None)
+    monkeypatch.setattr(project, "resolve_backend", lambda cfg: None)
 
     res = runner.invoke(app, ["index", "--path", str(tmp_path)])
     assert res.exit_code == 0, res.output
@@ -94,7 +93,7 @@ def test_init_output_shows_the_install_command(tmp_path: Path, monkeypatch) -> N
     """Rich must not swallow `[mcp,viewer,onnx]` as markup in the printed checklist."""
     _repo(tmp_path)
     monkeypatch.setattr(embeddings, "resolve_backend", lambda cfg: None)
-    monkeypatch.setattr(cli, "resolve_backend", lambda cfg: None)
+    monkeypatch.setattr(project, "resolve_backend", lambda cfg: None)
     res = runner.invoke(
         app, ["init", "--agent", "none", "--no-git-hooks", "--dim", "8", "--path", str(tmp_path)]
     )

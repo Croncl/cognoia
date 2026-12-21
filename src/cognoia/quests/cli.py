@@ -28,9 +28,9 @@ _STATUS_STYLE = {"open": "green", "claimed": "cyan", "review": "yellow", "blocke
 
 
 def _board(path: Path) -> QuestBoard:
-    from cognoia.cli import _resolve_root
+    from cognoia.cli._common import resolve_root
 
-    return QuestBoard(_resolve_root(path))
+    return QuestBoard(resolve_root(path))
 
 
 def _run(path: Path, fn: Callable[[QuestBoard], Quest]) -> Quest:
@@ -190,10 +190,10 @@ def run(
     """Headless runner: an agent CLI does the quests posted to --to (`local`, `codex`...), each in its own worktree."""
     import time
 
-    from cognoia.cli import _resolve_root
+    from cognoia.cli._common import resolve_root
     from cognoia.quests.runner import RunnerError, run_quest
 
-    root = _resolve_root(path)
+    root = resolve_root(path)
     actor = as_ or (resolve_actor() if resolve_actor() != "human" else to)
     done = 0
     while True:
@@ -224,11 +224,11 @@ def clean(
     path: PathOpt = Path("."),
 ) -> None:
     """Remove the runner's worktree of a quest (after merging, or to discard the attempt)."""
-    from cognoia.cli import _resolve_root
+    from cognoia.cli._common import resolve_root
     from cognoia.quests.runner import RunnerError, remove_worktree
 
     try:
-        remove_worktree(_resolve_root(path), qid, delete_branch=delete_branch)
+        remove_worktree(resolve_root(path), qid, delete_branch=delete_branch)
     except (RunnerError, QuestError) as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1) from exc
