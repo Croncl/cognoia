@@ -37,6 +37,8 @@ class SourceError(ValueError):
 
 @dataclass
 class Source:
+    """One ingested external source: what the user gave, the tree indexed and the folders with vectors."""
+
     name: str
     origin: str  # what the user gave: a path, a git URL or a file
     kind: str  # "path" | "git" | "gitingest" | "file"
@@ -45,14 +47,17 @@ class Source:
 
     @property
     def home(self) -> Path:
+        """The source's folder under the shared sources home (metadata, tree, data, jobs)."""
         return sources_home() / self.name
 
     @property
     def data_dir(self) -> Path:
+        """Where the source's graph, config and database live, kept out of the indexed tree."""
         return self.home / "data"
 
     @property
     def root_path(self) -> Path:
+        """The tree that is indexed: the source's own tree, or the user's folder read in place."""
         return Path(self.root)
 
 
@@ -81,6 +86,7 @@ def default_name(origin: str) -> str:
 
 
 def load_source(name: str) -> Source:
+    """The source's saved metadata; `SourceError` lists the known sources when the name is unknown."""
     path = sources_home() / _check_name(name) / SOURCE_FILE
     if not path.is_file():
         known = ", ".join(s.name for s in list_sources()) or "none"
@@ -89,6 +95,7 @@ def load_source(name: str) -> Source:
 
 
 def list_sources() -> list[Source]:
+    """Every ingested source's metadata, sorted by name; unreadable entries are skipped."""
     home = sources_home()
     if not home.is_dir():
         return []
@@ -217,12 +224,14 @@ def prepare_source(origin: str, name: str | None = None) -> Source:
 
 
 def remove_source(name: str) -> Source:
+    """Delete the source's whole home (tree, data, metadata); return the removed `Source`."""
     src = load_source(name)
     shutil.rmtree(src.home)
     return src
 
 
 def source_config(src: Source) -> CognoiaConfig:
+    """Point Cognoia's data paths at the source's data dir and load its own config."""
     register_data_dir(src.root_path, src.data_dir)
     return load_config(src.root_path)
 
