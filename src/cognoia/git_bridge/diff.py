@@ -10,6 +10,7 @@ import pygit2
 
 @dataclass
 class GitContext:
+    """Current git repository state (path, branch, HEAD SHA, and git directory)."""
     repo_root: Path
     branch: str
     head_sha: str
@@ -19,6 +20,7 @@ class GitContext:
 
 @dataclass
 class GitDiff:
+    """File-level delta between two commits (added, modified, deleted)."""
     added: set[str] = field(default_factory=set)
     modified: set[str] = field(default_factory=set)
     deleted: set[str] = field(default_factory=set)
