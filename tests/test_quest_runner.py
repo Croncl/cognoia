@@ -14,8 +14,8 @@ from typer.testing import CliRunner
 
 from cognoia.cli import app
 from cognoia.config import CognoiaConfig, QuestAgent, save_config
-from cognoia.quest_runner import RunnerError, _run, agent_argv, agent_of_note, model_of, run_quest
-from cognoia.quests import QuestBoard
+from cognoia.quests.board import QuestBoard
+from cognoia.quests.runner import RunnerError, _run, agent_argv, agent_of_note, model_of, run_quest
 
 runner = CliRunner()
 

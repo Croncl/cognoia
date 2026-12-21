@@ -118,7 +118,7 @@
 - **Recuperação e Legibilidade pelos Agentes (Claude Code, Antigravity, Codex, Cursor, Gemini CLI):**
   - **Zero inflação de schema MCP:** em vez de adicionar uma 7ª tool MCP, o diagnóstico foi exposto no `mode="diagnostics"` da tool existente `graph_overview` ([src/cognoia/agents/mcp_server.py](src/cognoia/agents/mcp_server.py)), preservando o orçamento de definição de schemas no prompt.
   - **Perfil automático em `inspect_context`:** cada chamada de inspeção já inclui `centrality` (`in_degree`, `out_degree`, `betweenness`) do símbolo alvo para orientar decisões de refatoração sem chamada extra.
-  - **CLI e Viewer:** comando `cognoia doctor [--json]` ([src/cognoia/cli.py](src/cognoia/cli.py)), endpoint `/api/diagnostics` no [src/cognoia/viewer/server.py](src/cognoia/viewer/server.py) e instrução explícita em [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md) e [src/cognoia/agents/setup.py](src/cognoia/agents/setup.py).
+  - **CLI e Viewer:** comando `cognoia doctor [--json]` ([src/cognoia/cli/project.py](src/cognoia/cli/project.py)), endpoint `/api/diagnostics` no [src/cognoia/viewer/server.py](src/cognoia/viewer/server.py) e instrução explícita em [src/cognoia/agents/SKILL.md](src/cognoia/agents/SKILL.md) e [src/cognoia/agents/setup.py](src/cognoia/agents/setup.py).
   - **Impacto esperado:** acelera o debug de ciclos de importação/acoplamento, torna refatorações mais seguras ao expor *blast radius* e gargalos antes da edição, e entrega aos agentes JSON compacto pré-interpretado (evitando despejar matrizes ou listas extensas de centenas de nós no contexto).
 - **Verificação:** validado por [tests/test_graph_diagnostics.py](tests/test_graph_diagnostics.py) cobrindo ciclos `IMPORTS`, chokepoint `betweenness`, `in_degree`/`out_degree`, `risk_hotspots` via `ATTACH`, `graph_overview("diagnostics")`, `cognoia doctor --json` e `/api/diagnostics`.
 
@@ -142,7 +142,7 @@
   - **Metodologia explícita (exato vs. estimado):**
     - *Exato:* `tokens_delivered` (payload + fatia `[start_line, end_line]` em `inspect_context`, ou texto injetado em `SessionStart`/`UserPromptSubmit`), `gated_skips` (prompts `MISS`/`WEAK` suprimidos a `0` tokens) e `guard_redirects` (`PreToolUse` redirecionando `Glob`/`Grep` ou `Read` repetido).
     - *Estimado:* `baseline_tokens` compara contra o tamanho integral (`bytes / 4`) dos arquivos tocados em `inspect_context`/`query_brain`/`prompt_recall` (e `token_budget_prompt` para gating `MISS`/`WEAK`). Em `trace_path`, `graph_overview` e `session_start`, `tokens_saved_est = 0` para não inflar economia artificialmente.
-  - **Zero overhead nos agentes:** nenhuma informação de telemetria é retornada nos payloads MCP; a visualização é exclusivamente local para humanos via `cognoia stats [--json]` ([src/cognoia/cli.py](src/cognoia/cli.py)) e `/api/graph` no viewer ([src/cognoia/viewer/server.py](src/cognoia/viewer/server.py)).
+  - **Zero overhead nos agentes:** nenhuma informação de telemetria é retornada nos payloads MCP; a visualização é exclusivamente local para humanos via `cognoia stats [--json]` ([src/cognoia/cli/project.py](src/cognoia/cli/project.py)) e `/api/graph` no viewer ([src/cognoia/viewer/server.py](src/cognoia/viewer/server.py)).
 - **Verificação:** coberto por [tests/test_telemetry.py](tests/test_telemetry.py).
 
 ### ADR-013 — Memory Protocol, Tópicos, Handoff de Sessão, Curadoria e Doctor Operacional (conceitos do Engram)
@@ -899,6 +899,30 @@
 - **Decisão:** `cognoia setup continue` grava `.continue/rules/cognoia.md` (regra com `alwaysApply: true`, a skill e o fluxo das missões, como no Roo) e `.continue/mcpServers/cognoia.yaml`, um bloco MCP só nosso com `COGNOIA_AGENT=continue`. O `uninstall` apaga os dois arquivos e deixa os outros blocos do usuário.
 - **Por quê:** o Continue lê cada arquivo de `.continue/mcpServers/` como um servidor MCP, então um arquivo próprio evita mesclar YAML do usuário. O YAML é escrito à mão com strings JSON (válidas em YAML), sem nova dependência; caminhos com espaço ou `:` passam. O caminho absoluto da máquina vai para `LOCAL_AGENT_FILES`, como o `.roo/mcp.json`.
 - **Limite:** as tools MCP do Continue só aparecem no modo Agent. O CLI do Continue (`cn -p`) roda sem interface e poderia virar um executor de `[quest_agents]`; não foi ligado agora.
+
+### ADR-082 — Pacotes por Domínio: `quests/` e `cli/`
+
+- **Data:** 2026-12-21
+- **Contexto:** um modelo de pastas para projetos de IA generativa que circula em redes sociais (`config/`, `src/llm/`, `src/prompt_engineering/`, `src/utils/`, `src/handlers/`, `data/`, `notebooks/`) foi avaliado e **rejeitado**. Ele serve a um app que chama APIs de LLM, e o Cognoia é uma ferramenta local (grafo + memória + MCP) que não chama nenhuma. Ele separa por tipo técnico, e o Cognoia já separa por domínio (`ast_engine/`, `memory_engine/`, `storage/`, `git_bridge/`, `agents/`, `viewer/`). O empacotamento atual (src-layout, `pyproject.toml`, `uv.lock`) também é mais moderno que o `requirements.txt` + `setup.py` do modelo.
+- **Decisão 1 — `quests/`:** a avaliação encontrou dois pontos em que o código não seguia o próprio padrão. O primeiro: os três módulos do questboard estavam soltos na raiz do pacote e viraram o pacote `quests/`:
+  - `quests.py` → `quests/board.py` (regras, banco, `quest_action` da tool MCP);
+  - `quest_cli.py` → `quests/cli.py` (`cognoia quest ...`);
+  - `quest_runner.py` → `quests/runner.py` (`cognoia quest run`).
+- **Sem reexportação:** `quests/__init__.py` só documenta o pacote. Os imports apontam para o módulo que define o nome (`from cognoia.quests.board import QuestBoard`), então importar o quadro não carrega o runner nem o Typer. Quem importava `cognoia.quests`, `cognoia.quest_cli` ou `cognoia.quest_runner` foi atualizado (agentes, viewer, testes, benchmark de concorrência).
+- **Decisão 2 — `cli/`:** o segundo ponto era o `cli.py`, com 1516 linhas, de longe o maior arquivo, misturando todas as áreas da linha de comando. Virou o pacote `cli/`, um módulo por área:
+  - `_common.py`: o `app` raiz, o `console`, as opções `RepoPathOption`/`SourceOption` e `resolve_root` (antes `_resolve_root`; o nome perdeu o `_` porque agora é usado por outros módulos, inclusive `quests/cli.py`). Não importa nenhum módulo de comando, então não há ciclo;
+  - `project.py`: `init`, `index`, `stats`, `doctor`, `hooks git ...`, `uninstall` (e `BACKUP_FILE`);
+  - `sources.py`: `ingest`, `sources ...`;
+  - `explore.py`: `query`, `digest`, `view`, `diagram`, `impact`, `tour`;
+  - `memory.py`: `remember`, `stale`, `memory ...`, `sync ...`;
+  - `agents.py`: `setup`, `mcp`, `hook`;
+  - `evaluation.py`: `eval ...` (não `eval.py`, para não esconder a função embutida).
+- **Entrada:** `cognoia = "cognoia.cli:app"` no `pyproject.toml` continua valendo: `cli/__init__.py` importa os módulos (o que registra os comandos), pendura os subgrupos e exporta só `app`. `python -m cognoia.cli` funciona por `cli/__main__.py`. O corpo de cada comando foi recortado do arquivo original sem mudança; só o nome `_resolve_root` mudou.
+- **Ordem do `--help`:** a ordem de importação em `cli/__init__.py` é a ordem dos comandos na ajuda, por isso o isort fica desligado naquela linha. Os comandos aparecem agrupados por área (projeto, fontes, exploração, memórias, agentes) em vez da ordem histórica de criação; o conjunto de comandos e subgrupos é idêntico ao de antes (comparado com o master).
+- **Testes que trocam funções por caminho:** como cada função agora é importada pelo módulo que a usa, o `conftest.py` troca `get_embedder` em `cognoia.cli.explore`, `cognoia.cli.memory` e `cognoia.cli.evaluation` (antes `cognoia.cli`) e `_install_git_hooks_quietly` em `cognoia.cli.project`; `test_missing_backend.py` troca `resolve_backend` em `cognoia.cli.project`. Um módulo novo que importe `get_embedder` precisa entrar nessa lista, senão os testes carregam o modelo de verdade (aviso que já estava no `conftest.py`).
+- **Rejeitado:** reexportar tudo em `cli/__init__.py` para manter `from cognoia.cli import BACKUP_FILE`. Isso esconderia de onde vem cada nome e faria qualquer patch de teste em `cognoia.cli.X` não ter efeito (o comando usa a referência do próprio módulo).
+- **Histórico:** os arquivos foram movidos com `git mv`; `git log --follow src/cognoia/quests/board.py` mostra o histórico de antes. O `cli.py` foi dividido, e nenhuma parte guarda metade do original, então o Git não liga o histórico sozinho: use `git log -- src/cognoia/cli.py` (o caminho antigo). Memórias ancoradas nos caminhos antigos ficam `stale`/`needs_review` na próxima indexação e são revalidadas como de costume.
+- **Verificação:** suíte completa (319 testes) e `ruff check` sem erros, antes e depois de cada passo; `cognoia --help` lista os mesmos 23 comandos e grupos do master; `python -m cognoia.cli quest --help` e `cognoia doctor --health` rodam. O `benchmarks/agentic/tasks.example.toml` passou a citar `cli/agents.py` e `cli/memory.py`.
 
 ## Checklist para Verificação Posterior em Campo
 

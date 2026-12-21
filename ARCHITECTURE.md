@@ -168,3 +168,23 @@ O `memory.db` é versionado e pode ser público; as memórias entram direto no c
 | `.cognoia/session_state.json` | estado da sessão atual dos hooks | não | recriado |
 
 Medição e uso: `cognoia eval run` compara `fts`, `hybrid` e `rerank` sobre `eval.jsonl` (ADR-021); `cognoia memory usage` lê o registro local de uso (ADR-022), base de um futuro passo de importância e arquivamento, adiado com critérios (ADR-023).
+
+---
+
+## 10. Organização do Código
+
+O código em `src/cognoia/` é dividido por domínio, não por tipo técnico (nada de `utils/` ou `handlers/` genéricos): o nome da pasta diz de que parte do sistema o arquivo é, e isso também deixa o grafo e os papéis (ADR-060) mais legíveis. Decisão em ADR-082.
+
+| Pacote | Responsabilidade |
+|---|---|
+| `ast_engine/` | parsing Tree-sitter, indexação, grafo, arquitetura, impacto, papéis, tour, staleness |
+| `memory_engine/` | memórias: ciclo de vida, âncoras, busca híbrida, embeddings, protocolo, segurança, avaliação |
+| `storage/` | os dois SQLites (`structure.db`, `memory.db`), vetores, telemetria, sync JSONL |
+| `git_bridge/` | diff e Git hooks |
+| `agents/` | integração com agentes: servidor MCP, hooks do Claude Code, setup por agente, onboarding |
+| `quests/` | questboard: `board` (regras e banco), `cli` (`cognoia quest`), `runner` (`cognoia quest run`) |
+| `viewer/` | servidor web do `cognoia view` |
+| `cli/` | entrada `cognoia` (Typer), um módulo por área: `project`, `sources`, `explore`, `memory`, `agents`, `evaluation`; `_common` tem o `app`, o console e as opções |
+| `config.py`, `health.py`, `sources.py`, `fault.py` | configuração, `doctor`, fontes externas (`ingest`), injeção de falhas para testes |
+
+Os `__init__.py` dos pacotes não reexportam nada (a exceção é `cli/__init__.py`, que exporta só o `app` do entry point): importa-se do módulo que define o nome (`from cognoia.quests.board import QuestBoard`). Assim, importar uma parte não carrega as outras, e o grafo mostra a dependência real.

@@ -31,7 +31,7 @@ from pathlib import Path
 
 from cognoia.config import cognoia_dir, load_config, main_worktree_root
 from cognoia.memory_engine.safety import find_secrets, redact_secrets
-from cognoia.quests import Quest, QuestBoard, QuestError, recipients
+from cognoia.quests.board import Quest, QuestBoard, QuestError, recipients
 
 LOCAL = "local"
 TAIL_LINES = 25
@@ -418,7 +418,7 @@ def run_quest(
 
 def remove_worktree(repo_root: Path, qid: str, *, delete_branch: bool = False) -> None:
     """Drop a quest's worktree (after the merge, or to throw the attempt away)."""
-    from cognoia.quests import parse_id, quest_id
+    from cognoia.quests.board import parse_id, quest_id
 
     main = project_root(repo_root.resolve())
     q = quest_id(parse_id(qid))

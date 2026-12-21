@@ -9,8 +9,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from cognoia.config import CognoiaConfig, save_config
-from cognoia.quest_runner import started_label
-from cognoia.quests import QuestBoard
+from cognoia.quests.board import QuestBoard
+from cognoia.quests.runner import started_label
 from cognoia.viewer.quest_view import build_questboard_view, quest_area
 from cognoia.viewer.server import make_viewer_handler
 

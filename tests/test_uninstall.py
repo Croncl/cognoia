@@ -9,7 +9,8 @@ import pygit2
 from typer.testing import CliRunner
 
 from cognoia.agents.setup import SUPPORTED_AGENTS
-from cognoia.cli import BACKUP_FILE, app
+from cognoia.cli import app
+from cognoia.cli.project import BACKUP_FILE
 
 runner = CliRunner()
 

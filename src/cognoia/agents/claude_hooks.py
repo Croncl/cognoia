@@ -18,7 +18,7 @@ from cognoia.memory_engine.lifecycle import latest_session_summary
 from cognoia.memory_engine.protocol import SESSION_KIND, memory_summary
 from cognoia.memory_engine.retriever import HybridRetriever, extract_identifiers
 from cognoia.memory_engine.safety import frame_as_data, load_trust, split_by_trust
-from cognoia.quests import quest_digest
+from cognoia.quests.board import quest_digest
 from cognoia.storage.db import CognoiaDB
 
 

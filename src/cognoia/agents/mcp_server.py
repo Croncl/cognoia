@@ -14,7 +14,7 @@ from cognoia.config import load_config
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.memory_engine.lifecycle import memory_author
-from cognoia.quests import quest_action, questboard_enabled, resolve_actor
+from cognoia.quests.board import quest_action, questboard_enabled, resolve_actor
 from cognoia.sources import open_source, sources_action
 from cognoia.storage.db import CognoiaDB
 
