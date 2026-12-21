@@ -24,7 +24,7 @@ def _sanitize_fts_query(query: str) -> str:
 
 @dataclass
 class CodeNodeInput:
-    """Inputs describing a code node (AST leaf)."""
+    """Inputs describing a code node (function, class, method, file, table or document section)."""
 
     id: str
     branch: str
