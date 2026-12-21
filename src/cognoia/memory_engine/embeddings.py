@@ -23,6 +23,8 @@ ACCELERATOR_BATCH_SIZE = 64
 
 @dataclass
 class EncodedBatch:
+    """Per text: a normalized dense vector (truncated to `dim`) and sparse lexical weights."""
+
     dense: list[list[float]]
     sparse: list[dict[str, float]]
 
@@ -182,6 +184,7 @@ class BGEM3Embedder:
         return self._model
 
     def encode_code(self, texts: list[str]) -> EncodedBatch:
+        """Encode code snippets into normalized dense vectors and sparse lexical weights."""
         if not texts:
             return EncodedBatch(dense=[], sparse=[])
         model = self._ensure_model()
@@ -201,6 +204,7 @@ class BGEM3Embedder:
         return EncodedBatch(dense=dense, sparse=sparse)
 
     def encode_memories(self, texts: list[str]) -> list[list[float]]:
+        """Encode narrative memories into normalized dense vectors only."""
         if not texts:
             return []
         model = self._ensure_model()
@@ -221,6 +225,7 @@ class BGEM3Embedder:
         include_dense: bool = True,
         include_sparse: bool = True,
     ) -> tuple[list[float] | None, dict[str, float]]:
+        """Encode one query; dense is None and sparse empty when the matching flag is off."""
         model = self._ensure_model()
         out = model.encode(
             [query],
@@ -242,6 +247,7 @@ class BGEM3Embedder:
         return (dense_vec, sparse_vec)
 
     def rerank_colbert(self, query: str, documents: list[str]) -> list[float]:
+        """ColBERT late-interaction score per document, in input order."""
         if not documents:
             return []
         model = self._ensure_model()
@@ -287,9 +293,11 @@ class _TokenizerAdapter:
         self._tok = tok
 
     def token_to_id(self, token: str) -> int | None:
+        """Vocabulary id of `token`, or None when the tokenizer does not know it."""
         return self._tok.token_to_id(token)
 
     def encode_ids(self, texts: list[str], max_length: int) -> list[list[int]]:
+        """Token ids per text, truncated to `max_length`; no padding (the caller pads per batch)."""
         if self._legacy:
             self._tok.enable_truncation(max_length=max_length)
             encodings = self._tok.encode_batch(texts)
@@ -392,12 +400,14 @@ class OnnxBGEM3Embedder:
         return [o for o in out if o is not None]
 
     def encode_code(self, texts: list[str]) -> EncodedBatch:
+        """Encode code snippets into normalized dense vectors and sparse lexical weights."""
         if not texts:
             return EncodedBatch(dense=[], sparse=[])
         rows = self._run(texts, self.code_max_length)
         return EncodedBatch(dense=[r[0] for r in rows], sparse=[r[1] for r in rows])
 
     def encode_memories(self, texts: list[str]) -> list[list[float]]:
+        """Encode narrative memories into normalized dense vectors only."""
         if not texts:
             return []
         return [r[0] for r in self._run(texts, self.max_length)]
@@ -409,10 +419,12 @@ class OnnxBGEM3Embedder:
         include_dense: bool = True,
         include_sparse: bool = True,
     ) -> tuple[list[float] | None, dict[str, float]]:
+        """Encode one query; dense is None and sparse empty when the matching flag is off."""
         dense, sparse, _ = self._run([query], self.max_length)[0]
         return (dense if include_dense else None, sparse if include_sparse else {})
 
     def rerank_colbert(self, query: str, documents: list[str]) -> list[float]:
+        """ColBERT late-interaction score per document, in input order."""
         if not documents:
             return []
         rows = self._run([query, *documents], self.max_length)
