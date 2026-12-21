@@ -391,8 +391,8 @@ class TabPresence:
                 self._empty_since = self._clock()
 
     def should_stop(self) -> bool:
-        """True when the server can stop: last tab closed past the grace period, or no tab
-        ever connected. Prunes tabs that stopped pinging."""
+        """True when the server can stop: the last tab left more than `grace` ago, or no tab
+        connected within `never_opened_after`. Prunes tabs that stopped pinging."""
         now = self._clock()
         with self._lock:
             for tab, seen in list(self._tabs.items()):

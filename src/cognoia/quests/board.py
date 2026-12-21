@@ -86,10 +86,12 @@ def _iso(t: datetime) -> str:
 
 
 def quest_id(seq: int) -> str:
+    """Format a quest sequence number as its public `Q-###` ID."""
     return f"Q-{seq:03d}"
 
 
 def parse_id(qid: str | int) -> int:
+    """Parse a numeric or `Q-###` quest ID into its sequence number."""
     text = str(qid).strip().upper().removeprefix("Q-").removeprefix("Q")
     if not text.isdigit():
         raise QuestError(f"not a quest id: {qid!r} (expected Q-007 or 7)")
@@ -109,6 +111,7 @@ def resolve_actor(client_name: str | None = None) -> str:
 
 @dataclass
 class Quest:
+    """A quest record loaded from the shared board."""
     seq: int
     title: str
     body: str
@@ -129,13 +132,16 @@ class Quest:
 
     @property
     def id(self) -> str:
+        """Return this quest's formatted public ID."""
         return quest_id(self.seq)
 
     @property
     def lease_expired(self) -> bool:
+        """Whether this claimed quest's lease has expired."""
         return self.status == "claimed" and bool(self.lease_until) and self.lease_until < _iso(_now())
 
     def brief(self) -> dict[str, Any]:
+        """Return the compact fields used to summarize this quest."""
         out: dict[str, Any] = {"id": self.id, "status": self.status, "p": self.priority, "title": self.title}
         if self.to:
             out["to"] = self.to
@@ -146,6 +152,7 @@ class Quest:
         return out
 
     def full(self) -> dict[str, Any]:
+        """Return the brief summary plus populated quest details."""
         out = self.brief()
         for key in ("body", "accept", "parent", "branch", "result", "lease_until"):
             if getattr(self, key):
@@ -203,6 +210,7 @@ class QuestBoard:
         self.conn.executescript(_SCHEMA)
 
     def close(self) -> None:
+        """Close the board's SQLite connection."""
         self.conn.close()
 
     def __enter__(self) -> Self:
@@ -214,12 +222,14 @@ class QuestBoard:
     # -- reading -----------------------------------------------------------------------------
 
     def get(self, qid: str | int) -> Quest:
+        """Return a quest by ID, raising `QuestError` if it does not exist."""
         row = self.conn.execute("SELECT * FROM quests WHERE seq = ?", (parse_id(qid),)).fetchone()
         if row is None:
             raise QuestError(f"no quest {quest_id(parse_id(qid))}")
         return _row_to_quest(row)
 
     def list(self, statuses: tuple[str, ...] | None = LIVE, holder: str | None = None) -> list[Quest]:
+        """List quests matching the optional statuses and holder, ordered by priority."""
         sql, params = "SELECT * FROM quests", []
         clauses = []
         if statuses:
@@ -234,6 +244,7 @@ class QuestBoard:
         return [_row_to_quest(r) for r in self.conn.execute(sql, params)]
 
     def events(self, qid: str | int) -> list[dict[str, str]]:
+        """Return the recorded events for a quest in chronological order."""
         return [
             dict(r)
             for r in self.conn.execute(
@@ -243,6 +254,7 @@ class QuestBoard:
         ]
 
     def role_of(self, actor: str) -> str | None:
+        """Return the configured role for an actor, if any."""
         return self.roles.get(actor)
 
     def may_take(self, quest: Quest, actor: str) -> bool:
@@ -278,6 +290,7 @@ class QuestBoard:
         parent: str | None = None,
         targets: list[str] | None = None,
     ) -> Quest:
+        """Validate and store a new quest, then return its record."""
         if not title.strip():
             raise QuestError("a quest needs a title")
         ensure_no_secrets(title, body, accept)
@@ -384,6 +397,7 @@ class QuestBoard:
         return q
 
     def submit(self, qid: str | int, *, actor: str, result: str, branch: str | None = None) -> Quest:
+        """Submit the holder's result for review and return the updated quest."""
         if not result.strip():
             raise QuestError("submit needs a result: what was done and how to check it")
         ensure_no_secrets(result)
@@ -401,6 +415,7 @@ class QuestBoard:
         return check
 
     def approve(self, qid: str | int, *, actor: str, note: str = "") -> Quest:
+        """Approve a submitted quest and return it in the done state."""
         return self._move(
             qid, actor, "approve", sets={"status": "done"},
             where="status = 'review'", note=note, check=self._not_own(actor),
@@ -421,6 +436,7 @@ class QuestBoard:
         )
 
     def release(self, qid: str | int, *, actor: str, note: str = "") -> Quest:
+        """Return the holder's claimed quest to the open queue."""
         return self._move(
             qid, actor, "release", sets={"status": "open", "holder": None, "lease_until": None},
             where="status = 'claimed' AND holder = ?", where_params=(actor,),
@@ -428,6 +444,7 @@ class QuestBoard:
         )
 
     def block(self, qid: str | int, *, actor: str, note: str) -> Quest:
+        """Block an open, claimed, or review quest with a required note."""
         if not note.strip():
             raise QuestError("block needs a note: what it waits for")
         return self._move(
@@ -436,6 +453,7 @@ class QuestBoard:
         )
 
     def reopen(self, qid: str | int, *, actor: str, note: str = "") -> Quest:
+        """Reopen a blocked or cancelled quest and reset its claim fields."""
         return self._move(
             qid, actor, "reopen",
             sets={"status": "open", "holder": None, "lease_until": None, "attempts": 0},
@@ -443,6 +461,7 @@ class QuestBoard:
         )
 
     def cancel(self, qid: str | int, *, actor: str, note: str = "") -> Quest:
+        """Cancel an active quest when called by its author or a person."""
         def check(q: Quest) -> None:
             if actor not in (q.created_by, HUMAN):
                 raise QuestError(f"only {q.created_by} (who posted it) or a person can cancel {q.id}")
