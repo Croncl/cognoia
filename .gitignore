@@ -38,3 +38,4 @@ benchmarks/agentic/runs/*/diffs/
 .cognoia/worktrees/
 .env
 .env.*
+!.env.example
