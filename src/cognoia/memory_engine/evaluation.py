@@ -32,6 +32,8 @@ MODES = ("fts", "hybrid", "rerank")
 
 @dataclass
 class EvalCase:
+    """A single evaluation case: a query and its expected answer patterns."""
+
     query: str
     expect: list[str]
     scope: str = "all"
@@ -39,6 +41,8 @@ class EvalCase:
 
 @dataclass
 class ModeResult:
+    """Evaluation results for a retrieval mode: hit@1/3/k, MRR, avg latency and failed queries."""
+
     mode: str
     cases: int = 0
     hit1: float = 0.0
@@ -50,12 +54,24 @@ class ModeResult:
 
 
 def eval_path(repo_root: Path) -> Path:
+    """Return the path to the evaluation JSONL file in .cognoia/eval.jsonl."""
     from cognoia.config import cognoia_dir
 
     return cognoia_dir(repo_root) / "eval.jsonl"
 
 
 def load_cases(path: Path) -> list[EvalCase]:
+    """Load evaluation cases from a JSONL file, skipping blank lines and comments.
+    
+    Args:
+        path: The JSONL file to read
+        
+    Returns:
+        List of EvalCase objects
+        
+    Raises:
+        ValueError: When a case lacks 'query' or 'expect' fields
+    """
     cases: list[EvalCase] = []
     if not path.exists():
         return cases
@@ -73,6 +89,7 @@ def load_cases(path: Path) -> list[EvalCase]:
 
 
 def add_case(path: Path, case: EvalCase) -> None:
+    """Append a new evaluation case to the JSONL file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"query": case.query, "expect": case.expect, "scope": case.scope}, ensure_ascii=False) + "\n")
