@@ -77,13 +77,15 @@ def available_agents(repo_root: Path, cfg: CognoiaConfig) -> dict[str, dict[str,
 
     def entry(name: str) -> dict[str, Any]:
         return roster.setdefault(name, {"name": name, "kinds": [], "product": "", "cmd": "", "program": "",
-                                        "model": "", "context_tokens": 0, "setup": ""})
+                                        "model": "", "context_tokens": 0, "setup": "", "exclusive": ""})
 
-    runners = {"local": (cfg.quest_agent_cmd, cfg.quest_context_tokens, "")} if cfg.quest_agent_cmd else {}
-    runners |= {n: (a.cmd, a.context_tokens, a.model) for n, a in cfg.quest_agents.items() if a.cmd}
-    for name, (cmd, window, model) in runners.items():
+    runners = ({"local": (cfg.quest_agent_cmd, cfg.quest_context_tokens, "", cfg.quest_exclusive)}
+               if cfg.quest_agent_cmd else {})
+    runners |= {n: (a.cmd, a.context_tokens, a.model, a.exclusive) for n, a in cfg.quest_agents.items() if a.cmd}
+    for name, (cmd, window, model, exclusive) in runners.items():
         e = entry(name)
         e["kinds"].append("runner")
+        e["exclusive"] = exclusive  # machine-wide slot shared with other runners (ADR-084)
         e["cmd"], e["context_tokens"] = cmd, window
         e["program"] = PurePosixPath(cmd.split()[0]).name if cmd.split() else ""
         e["model"] = model or model_of(cmd)

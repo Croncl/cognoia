@@ -29,9 +29,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cognoia.config import cognoia_dir, load_config, main_worktree_root
+from cognoia.config import CognoiaConfig, cognoia_dir, load_config, main_worktree_root
 from cognoia.memory_engine.safety import find_secrets, redact_secrets
 from cognoia.quests.board import Quest, QuestBoard, QuestError, recipients
+from cognoia.quests.locks import machine_slot
 
 LOCAL = "local"
 TAIL_LINES = 25
@@ -297,7 +298,44 @@ def _safe(text: str) -> str:
     return redact_secrets(text) if find_secrets(text) else text
 
 
+def exclusive_group(cfg: CognoiaConfig, actor: str, target: str, agent_cmd: str | None) -> str:
+    """Slot group of the runner `run_quest` would start: the named entry's `exclusive`, or
+    `quest_exclusive` for the default command. A command given with --agent gets no group unless
+    it is the configured one, because nothing says where its model runs (ADR-084)."""
+    named = cfg.quest_agents.get(actor) or cfg.quest_agents.get(target)
+    configured = named.cmd if named else cfg.quest_agent_cmd
+    if agent_cmd is not None and agent_cmd != configured:
+        return ""
+    return named.exclusive if named else cfg.quest_exclusive
+
+
 def run_quest(
+    repo_root: Path,
+    *,
+    actor: str = LOCAL,
+    target: str = LOCAL,
+    agent_cmd: str | None = None,
+    test_cmd: str | None = None,
+    timeout_min: float | None = None,
+    context_tokens: int | None = None,
+    qid: str | None = None,
+    echo: Callable[[str], None] = lambda _m: None,
+) -> RunOutcome | None:
+    """Do one quest end to end. None when nothing is waiting for this runner.
+
+    A runner with an `exclusive` group first waits for that group's machine-wide slot, before
+    claiming anything, so two local models never load at once (ADR-084).
+    """
+    main = project_root(repo_root.resolve())
+    group = exclusive_group(load_config(main), actor, target, agent_cmd)
+    with machine_slot(group, holder=f"{actor} in {main.name}", echo=echo):
+        return _run_quest_unlocked(
+            repo_root, actor=actor, target=target, agent_cmd=agent_cmd, test_cmd=test_cmd,
+            timeout_min=timeout_min, context_tokens=context_tokens, qid=qid, echo=echo,
+        )
+
+
+def _run_quest_unlocked(
     repo_root: Path,
     *,
     actor: str = LOCAL,

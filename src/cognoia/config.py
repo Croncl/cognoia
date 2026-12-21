@@ -41,6 +41,9 @@ class QuestAgent:
     context_tokens: int = 0
     # Shown on the board and in the viewer; taken from `-m`/`--model` in cmd when empty.
     model: str = ""
+    # Runners with the same group never run at once on this machine, in any project (ADR-084),
+    # e.g. "gpu" for every runner whose model runs locally. Empty: no limit.
+    exclusive: str = ""
 
 
 @dataclass
@@ -96,6 +99,8 @@ class CognoiaConfig:
     # More runners by name (ADR-077): [quest_agents.codex] cmd = "codex exec ... -". `quest run
     # --to codex` uses this entry instead of quest_agent_cmd / quest_context_tokens.
     quest_agents: dict[str, QuestAgent] = field(default_factory=dict)
+    # Machine-wide slot group of the default runner (quest_agent_cmd), as `exclusive` above.
+    quest_exclusive: str = ""
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
@@ -242,6 +247,7 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         quest_test_cmd=str(raw.get("quest_test_cmd", defaults.quest_test_cmd)),
         quest_timeout_min=int(raw.get("quest_timeout_min", defaults.quest_timeout_min)),
         quest_context_tokens=int(raw.get("quest_context_tokens", defaults.quest_context_tokens)),
+        quest_exclusive=str(raw.get("quest_exclusive", defaults.quest_exclusive)),
         review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
         if isinstance(raw.get("review_memories_from"), list)
         else [],
@@ -263,7 +269,8 @@ def _parse_quest_agents(raw: object) -> dict[str, QuestAgent]:
         if isinstance(entry, dict) and str(entry.get("cmd", "")).strip():
             agents[str(name)] = QuestAgent(cmd=str(entry["cmd"]),
                                            context_tokens=int(entry.get("context_tokens", 0)),
-                                           model=str(entry.get("model", "")))
+                                           model=str(entry.get("model", "")),
+                                           exclusive=str(entry.get("exclusive", "")))
     return agents
 
 

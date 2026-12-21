@@ -45,3 +45,9 @@ def _no_real_cline_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
     """`setup cline` writes Cline's global MCP file under ~/.cline; keep tests away from it."""
     path = tmp_path_factory.mktemp("cline") / "settings" / "cline_mcp_settings.json"
     monkeypatch.setenv("COGNOIA_CLINE_MCP_CONFIG", str(path))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_quest_locks(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Runner slots (ADR-084) are machine-wide files; keep tests off the real ones."""
+    monkeypatch.setenv("COGNOIA_LOCKS_DIR", str(tmp_path_factory.mktemp("locks")))

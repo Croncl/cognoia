@@ -33,6 +33,7 @@ function agentTip(a) {
   row('Modelo', esc(a.model || a.models.join(', ')));
   row('Janela', a.context_tokens ? `${a.context_tokens.toLocaleString('pt-BR')} tokens` : '');
   row('Papel', esc(a.role));
+  row('Exclusivo', a.exclusive ? `grupo <code>${esc(a.exclusive)}</code>: espera os outros executores do grupo nesta máquina` : '');
   row('Delegar', `<code>cognoia quest post "..." --to ${esc(a.name)}</code>`);
   row('Missões', `${a.working.length} em execução · ${a.review} em revisão · ${a.done} feitas · ${a.queue} na fila`);
   row('Última ação', a.last_at ? `${esc(ago(a.last_at, D.now))} (${esc(when(a.last_at))})` : 'nenhuma ainda');

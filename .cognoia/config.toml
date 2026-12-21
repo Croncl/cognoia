@@ -38,6 +38,8 @@ quest_agent_cmd = "qwen --yolo --safe-mode -m qwen3.5-4b-32k:latest --openai-bas
 quest_test_cmd = '''py="$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/bin/python"; [ -x "$py" ] || py="$HOME/.venvs/cognoia/bin/python"; env -u VIRTUAL_ENV PYTHONPATH=src "$py" -m pytest -q'''
 quest_timeout_min = 30
 quest_context_tokens = 32768
+# local models share the GPU: runners of the "gpu" group never run at once on this machine (ADR-084)
+quest_exclusive = "gpu"
 review_memories_from = [
     "local",
 ]
@@ -63,6 +65,7 @@ context_tokens = 0
 [quest_agents.local-qwen4]
 cmd = "qwen --yolo --safe-mode --auth-type openai -m local/qwen4-35b-a3b --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
 context_tokens = 65536
+exclusive = "gpu"
 
 [quest_agents.ms-qwen4]
 cmd = "qwen --yolo --safe-mode --auth-type openai -m modelscope/Qwen/Qwen4-35B-A3B --openai-base-url http://127.0.0.1:4000/v1 {prompt}"

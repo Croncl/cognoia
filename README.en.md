@@ -506,6 +506,16 @@ The agent's output goes to `.cognoia/worktrees/Q-NNN.log` as it is produced, so 
 
 **More than one runner: Codex, Claude Code...** Each name under `[quest_agents]` is a runner of its own. `cognoia quest run --to codex` takes the quests posted `--to codex` and uses that entry's command instead of `quest_agent_cmd`, without inheriting `quest_context_tokens` (Codex has a large window). The model comes from `-m`/`--model` in the command, or from `model = "..."`, and is recorded on the quest, so the board and the viewer's Questboard tab show who did what with which model.
 
+**One local model at a time (ADR-084).** Runners whose model runs on this machine compete for GPU and RAM. Put them in one group with `exclusive = "gpu"` (or `quest_exclusive = "gpu"` for the default runner): runners of the same group never run at the same time on this machine, in any project. The one that comes later waits, before claiming a quest, and says who holds the slot. The slot is an OS lock (`flock`), so a runner that dies frees it at once. Runners of remote models stay without a group and run in parallel. Chat agents (Roo, Qwen in the editor) do not go through the slot: they run when you ask.
+
+```toml
+quest_exclusive = "gpu"            # the default runner (quest_agent_cmd, Ollama)
+
+[quest_agents.local-qwen4]
+cmd = "qwen --yolo --safe-mode --auth-type openai -m local/qwen4-35b-a3b --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
+exclusive = "gpu"                  # waits for the default runner to finish, and the other way round
+```
+
 **Roo Code and Cline take quests too**, through their chat, since they have no headless mode. `cognoia setup roo` registers the MCP server in `.roo/mcp.json` with `COGNOIA_AGENT=roo` and writes the quest workflow to `.roo/rules/cognoia.md`. `cognoia setup cline` does the same with `COGNOIA_AGENT=cline`, in `.clinerules/cognoia.md` and Cline's global MCP file. Post with `--to roo` (or `--to cline`) and ask in the chat: "take the next quest". It claims, works in its own worktree (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), commits and submits for review. Continue works the same way: `cognoia setup continue` writes `.continue/mcpServers/cognoia.yaml` (with `COGNOIA_AGENT=continue`) and `.continue/rules/cognoia.md`; post with `--to continue` and ask in Agent mode.
 
 ```toml
