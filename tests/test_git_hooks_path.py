@@ -93,3 +93,38 @@ def test_checklist_reports_hooks_git_will_skip(tmp_path: Path) -> None:
     texts = [s.text for s in steps if not s.done]
     assert any(t.startswith("Git hooks installed but not executable.") for t in texts)
     assert not any("index updates by itself" in s.text for s in steps)
+
+
+def test_doctor_check_reports_each_hook_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cognoia.git_bridge.hooks import git_hooks_status
+    from cognoia.health import _git_hooks_check
+
+    assert _git_hooks_check(tmp_path / "nowhere")["detail"] == "not a Git repository"
+    repo = _make_repo(tmp_path / "proj")
+    proj = tmp_path / "proj"
+    assert _git_hooks_check(proj)["status"] == "ok"  # not installed is fine: hooks are optional
+
+    install_git_hooks(proj)
+    assert _git_hooks_check(proj)["detail"].startswith("3 hooks active")
+
+    (proj / ".git" / "hooks" / "post-merge").unlink()
+    check = _git_hooks_check(proj)
+    assert check["status"] == "warn" and "post-merge" in check["detail"]
+
+    # hooksPath moved away: the old blocks in .git/hooks are never run by Git
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo.config["core.hooksPath"] = "~/hooks"
+    check = _git_hooks_check(proj)
+    assert check["status"] == "warn" and "ignored" in check["detail"]
+    st = git_hooks_status(proj)
+    assert st is not None and len(st["ignored"]) == 2 and st["installed"] == []
+
+    uninstall_git_hooks(proj)  # works on the hooksPath folder, which is empty
+    del repo.config["core.hooksPath"]
+    uninstall_git_hooks(proj)
+    repo.config["core.hooksPath"] = "~/hooks"
+    install_git_hooks(proj)
+    assert _git_hooks_check(proj)["status"] == "ok"
+    monkeypatch.setattr("cognoia.git_bridge.hooks.not_executable", lambda paths: list(paths))
+    check = _git_hooks_check(proj)
+    assert check["status"] == "warn" and "not executable" in check["detail"]

@@ -136,3 +136,35 @@ def uninstall_git_hooks(repo_root: Path) -> list[Path]:
         touched.append(hook_path)
 
     return touched
+
+
+def git_hooks_status(repo_root: Path) -> dict | None:
+    """Where Git runs hooks and what state Cognoia's are in; None when not a Git repository.
+
+    `installed`: hooks with the Cognoia block in the folder Git uses. `not_executable`: those
+    Git will skip. `ignored`: Cognoia blocks left in `.git/hooks` while `core.hooksPath` points
+    elsewhere, which Git never runs (ADR-083).
+    """
+    try:
+        hooks_dir = _resolve_hooks_dir(repo_root)
+    except RuntimeError:
+        return None
+
+    def with_block(folder: Path) -> list[Path]:
+        out = []
+        for name in HOOK_NAMES:
+            p = folder / name
+            if p.is_file() and START_MARKER in p.read_text(encoding="utf-8", errors="replace"):
+                out.append(p)
+        return out
+
+    installed = with_block(hooks_dir)
+    default_dir = Path(open_repository(repo_root).path) / "hooks"
+    ignored = with_block(default_dir) if default_dir.resolve() != hooks_dir.resolve() else []
+    return {
+        "dir": hooks_dir,
+        "installed": installed,
+        "missing": [n for n in HOOK_NAMES if hooks_dir / n not in installed],
+        "not_executable": not_executable(installed),
+        "ignored": ignored,
+    }

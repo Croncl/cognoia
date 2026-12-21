@@ -935,8 +935,21 @@
   - `cognoia init` não diz mais "installed" nesse caso. O checklist ganha `git_hooks_problem`, que mostra "Git hooks installed but not executable" com a dica.
 - **Nesta máquina:** `git config core.hooksPath ~/.local/share/cognoia/hooks/cognoia` (ext4) e os hooks reinstalados lá. O venv do projeto também não funciona no exFAT (o `python` do venv é um symlink), por isso fica em `~/.venvs/cognoia`. O `.vscode/settings.json` local (fora do Git) passa `UV_PROJECT_ENVIRONMENT` ao terminal e aponta o interpretador para lá.
 - **Rejeitado:** copiar o script do hook em vez de chamá-lo, ou executá-lo via `bash` por um wrapper em `.git/hooks`. Em exFAT o wrapper também não seria executável. O `core.hooksPath` é o mecanismo do próprio Git para isso.
-- **Limite:** o `core.hooksPath` vale para o repositório inteiro, então hooks de outras ferramentas que estejam em `.git/hooks` deixam de rodar. Quem tiver outros hooks precisa movê-los também. Também fica faltando uma verificação no `doctor`.
+- **Limite:** o `core.hooksPath` vale para o repositório inteiro, então hooks de outras ferramentas que estejam em `.git/hooks` deixam de rodar. Quem tiver outros hooks precisa movê-los também.
+- **`doctor` (adendo, mesmo dia):** a verificação `git:hooks` do `cognoia doctor` usa `git_hooks_status` e avisa sobre hooks faltando, hooks não executáveis e blocos do Cognoia esquecidos em `.git/hooks` quando o `core.hooksPath` aponta para outra pasta, que o Git nunca roda. Hooks não instalados contam como `ok`, porque são opcionais (o índice se atualiza a cada consulta).
 - **Verificação:** `tests/test_git_hooks_path.py` cobre o padrão `.git/hooks`, o `core.hooksPath` absoluto com `~` e o relativo, `uninstall` na mesma pasta, `not_executable`, a saída 1 do `hooks git install` e a linha do checklist. Suíte: 326 testes. No exFAT de verdade, `hooks git install` saiu com 1 e a mensagem. Com o `core.hooksPath` em ext4, instalou hooks `-rwxrwxr-x`.
+
+### ADR-084 — Um Executor Local por Vez: Grupos `exclusive` com Trava da Máquina
+
+- **Data:** 2026-12-21
+- **Problema:** as missões `--to local` podiam ser pegas ao mesmo tempo pelo executor padrão (`local`: qwen3.5 4B no Ollama) e pelo `local-qwen4` (Qwen4 35B no llama-server, papel `local`). Cada um roda num terminal próprio, e nada os impedia de carregar os dois modelos juntos numa GPU de 6 GB, sobrecarregando a GPU e a RAM.
+- **Decisão:** `QuestAgent.exclusive` e `quest_exclusive` (executor padrão) dão um nome de grupo. `quests/locks.py::machine_slot` faz executores do mesmo grupo rodarem um de cada vez **nesta máquina**, em qualquer projeto. A trava é um arquivo em `<XDG data>/cognoia/locks/<grupo>.lock` (ou `$COGNOIA_LOCKS_DIR`) com `flock` (`msvcrt.locking` no Windows). O SO solta a trava quando o processo morre, então não há trava órfã para limpar (diferente do `mkdir` dos Git hooks). O arquivo guarda quem está com a vez e desde quando, para a mensagem de espera.
+- **Onde espera:** `run_quest` pega a vez **antes** de escolher e reivindicar a missão (`_run_quest_unlocked` é o corpo antigo, sem mudança). Assim quem espera não segura missão nem lease, e outro executor livre pode pegá-la. Com `--watch`, a vez é solta entre uma missão e outra.
+- **Grupo por executor, não por modelo:** `exclusive_group` usa o grupo da entrada que o runner vai usar. Um `--agent` diferente do configurado fica sem grupo, porque nada diz onde o modelo dele roda. Detectar "local" pela URL foi rejeitado: o gateway LiteLLM em `127.0.0.1:4000` serve modelos locais e remotos.
+- **Rejeitado:** limitar por projeto (dois projetos rodando modelos locais sobrecarregam do mesmo jeito) e ler a VRAM livre (ADR-080 já descartou: complexo e frágil).
+- **Limite:** os agentes de chat (Roo, Qwen no editor) não passam pela trava. Eles rodam quando a pessoa pede, e o modelo deles está no próprio editor.
+- **Neste projeto:** `quest_exclusive = "gpu"` e `exclusive = "gpu"` no `local-qwen4`. O viewer mostra o grupo no balão do agente ("Exclusivo").
+- **Verificação:** `tests/test_quest_locks.py` cobre o segundo executor esperando o primeiro e dizendo quem está com a vez, grupos diferentes ou vazios sem espera, a vez solta ao sair e a escolha do grupo por entrada. Suíte: 330 testes.
 
 ## Checklist para Verificação Posterior em Campo
 

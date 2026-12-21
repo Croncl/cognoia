@@ -16,6 +16,7 @@ from typing import Any
 from cognoia.ast_engine.indexer import find_stale_branches, prune_stale_branches
 from cognoia.config import memory_db_path, structure_db_path
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.git_bridge.hooks import NOEXEC_HINT, git_hooks_status
 from cognoia.memory_engine.safety import find_secrets, redact_secrets, split_by_trust
 from cognoia.storage.db import MEMORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION, CognoiaDB
 
@@ -52,6 +53,28 @@ def _short_anchor_candidate(db: CognoiaDB, branch: str, target: str, node_ids: s
         return full if full in node_ids else None
     matches = db.find_nodes_by_name(target, branch=branch)
     return matches[0]["id"] if len(matches) == 1 else None
+
+
+def _git_hooks_check(repo_root: Path) -> dict[str, Any]:
+    """`git:hooks`: the index only refreshes itself after commits if Git can run the hooks."""
+    st = git_hooks_status(repo_root)
+    if st is None:
+        return _check("git:hooks", "ok", "not a Git repository")
+    if st["ignored"]:
+        return _check(
+            "git:hooks", "warn",
+            f"Cognoia hooks in .git/hooks are ignored: core.hooksPath points to {st['dir']}",
+            fix="cognoia hooks git install (then remove the old blocks from .git/hooks)",
+        )
+    if not st["installed"]:
+        return _check("git:hooks", "ok", "not installed (optional; the index refreshes on each query)",
+                      fix="cognoia hooks git install")
+    if st["not_executable"]:
+        return _check("git:hooks", "warn", f"{len(st['not_executable'])} hooks in {st['dir']} are not executable. {NOEXEC_HINT}")
+    if st["missing"]:
+        return _check("git:hooks", "warn", f"missing in {st['dir']}: {', '.join(st['missing'])}",
+                      fix="cognoia hooks git install")
+    return _check("git:hooks", "ok", f"{len(st['installed'])} hooks active in {st['dir']}")
 
 
 def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
@@ -350,6 +373,8 @@ def run_health_check(repo_root: Path, *, fix: bool = False) -> dict[str, Any]:
             )
         )
         stats = db.stats(branch=branch)
+
+    checks.append(_git_hooks_check(repo_root))
 
     overall = max((c["status"] for c in checks), key=_RANK.__getitem__, default="ok")
     return {
