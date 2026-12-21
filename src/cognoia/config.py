@@ -111,10 +111,12 @@ class CognoiaConfig:
 
     @property
     def team_mode(self) -> bool:
+        """True when the project is in team mode (shared memory, quest roles)."""
         return self.mode == "team"
 
     @property
     def vec_enabled(self) -> bool:
+        """True when vector embeddings are enabled (use_vec and not light mode)."""
         return self.use_vec and self.mode != "light"
 
 
@@ -201,22 +203,27 @@ def shared_data_dir(repo_root: Path) -> Path:
 
 
 def config_path(repo_root: Path) -> Path:
+    """Path to the project's `.cognoia/config.toml`."""
     return cognoia_dir(repo_root) / "config.toml"
 
 
 def structure_db_path(repo_root: Path) -> Path:
+    """Path to the project's `.cognoia/structure.db` (AST graph cache)."""
     return cognoia_dir(repo_root) / "structure.db"
 
 
 def memory_db_path(repo_root: Path) -> Path:
+    """Path to the shared `memory.db` (main checkout's `.cognoia/` in linked worktrees)."""
     return shared_data_dir(repo_root) / "memory.db"
 
 
 def memories_jsonl_path(repo_root: Path) -> Path:
+    """Path to the project's `.cognoia/memories.jsonl` (JSONL export of memories)."""
     return cognoia_dir(repo_root) / "memories.jsonl"
 
 
 def memory_chunks_dir(repo_root: Path) -> Path:
+    """Path to the project's `.cognoia/chunks/` directory (document chunk cache)."""
     return cognoia_dir(repo_root) / "chunks"
 
 
