@@ -893,6 +893,13 @@
 - **Por quê:** o usuário tem vários modelos no Ollama e quer oferecer uma missão a mais de um. A lista é a forma mais simples. Escolher o modelo pela VRAM livre ou pelo que o Ollama tem carregado foi descartado: complexo, e numa GPU de 6 GB só cabe um modelo médio por vez, então rodar vários juntos não ganha nada.
 - **Chats:** o chat do Qwen agia como `qwen-code` e o do Codex como `codex-mcp-client` (nome do cliente MCP), por isso não viam as missões `--to local` / `--to codex`. Agora `cognoia setup codex` e `cognoia setup qwen` gravam `COGNOIA_AGENT=codex` / `qwen` no MCP, e o `config.toml` deste repositório liga `qwen` → `local` e `codex-mcp-client` → `codex` em `[quest_roles]` para instalações antigas.
 
+### ADR-081 — Continue Recebe Missões pelo Chat (`cognoia setup continue`)
+
+- **Data:** 2026-12-20
+- **Decisão:** `cognoia setup continue` grava `.continue/rules/cognoia.md` (regra com `alwaysApply: true`, a skill e o fluxo das missões, como no Roo) e `.continue/mcpServers/cognoia.yaml`, um bloco MCP só nosso com `COGNOIA_AGENT=continue`. O `uninstall` apaga os dois arquivos e deixa os outros blocos do usuário.
+- **Por quê:** o Continue lê cada arquivo de `.continue/mcpServers/` como um servidor MCP, então um arquivo próprio evita mesclar YAML do usuário. O YAML é escrito à mão com strings JSON (válidas em YAML), sem nova dependência; caminhos com espaço ou `:` passam. O caminho absoluto da máquina vai para `LOCAL_AGENT_FILES`, como o `.roo/mcp.json`.
+- **Limite:** as tools MCP do Continue só aparecem no modo Agent. O CLI do Continue (`cn -p`) roda sem interface e poderia virar um executor de `[quest_agents]`; não foi ligado agora.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

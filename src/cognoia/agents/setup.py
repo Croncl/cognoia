@@ -11,7 +11,7 @@ from typing import Any
 
 import tomli_w
 
-SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity", "qwen", "roo", "cline")
+SUPPORTED_AGENTS = ("claudecode", "codex", "cursor", "gemini", "antigravity", "qwen", "roo", "cline", "continue")
 # Claude Code names and the Gemini CLI / Qwen Code names of the same tools (see claude_hooks).
 GUARD_MATCHER = "Bash|Grep|Glob|Read|run_shell_command|grep_search|search_file_content|glob|read_file"
 HOOK_COMMAND_PREFIX = "cognoia hook "
@@ -223,7 +223,7 @@ def _write_cg_command(root: Path) -> Path | None:
     return path
 
 
-# Roo Code and Cline have no headless mode: they take quests in their chat through the MCP
+# Roo Code, Cline and Continue (in the editor) have no headless mode: they take quests in their chat through the MCP
 # `quest` tool, under the name COGNOIA_AGENT gives them (ADR-079).
 _CHAT_QUEST_RULES = """
 
@@ -427,7 +427,42 @@ def setup_agent(repo_root: Path, agent: str) -> list[Path]:
         if mcp_path is not None:
             written.append(mcp_path)
 
+    elif norm == "continue":
+        # Continue loads every file in .continue/rules/ as a rule and every block in
+        # .continue/mcpServers/ as an MCP server (agent mode only). COGNOIA_AGENT=continue names
+        # it on the questboard, so `--to continue` reaches it.
+        rule_path = root / ".continue" / "rules" / "cognoia.md"
+        rule_path.parent.mkdir(parents=True, exist_ok=True)
+        rule_path.write_text(
+            "---\nname: Cognoia\nalwaysApply: true\n---\n\n"
+            + skill_text.rstrip("\n") + "\n" + _CHAT_QUEST_RULES,
+            encoding="utf-8",
+        )
+        written.append(rule_path)
+        mcp_path = root / ".continue" / "mcpServers" / "cognoia.yaml"
+        mcp_path.parent.mkdir(parents=True, exist_ok=True)
+        mcp_path.write_text(_continue_mcp_block(mcp_entry["command"], mcp_entry["args"]), encoding="utf-8")
+        written.append(mcp_path)
+
     return written
+
+
+def _continue_mcp_block(command: str, args: list[str]) -> str:
+    """Continue's MCP block file (YAML). JSON strings are valid YAML scalars, so paths with spaces
+    or colons need no YAML library."""
+    q = json.dumps
+    lines = [
+        "name: Cognoia",
+        "version: 0.0.1",
+        "schema: v1",
+        "mcpServers:",
+        "  - name: cognoia",
+        f"    command: {q(command)}",
+        "    args: [" + ", ".join(q(a) for a in args) + "]",
+        "    env:",
+        f"      COGNOIA_AGENT: {q('continue')}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _read_toml(path: Path) -> dict[str, Any] | None:
@@ -478,6 +513,9 @@ _SKILL_PATHS = (
     (".cursor", "rules", "cognoia.mdc"),
     (".roo", "rules", "cognoia.md"),
     (".clinerules", "cognoia.md"),
+    (".continue", "rules", "cognoia.md"),
+    # Continue's MCP block is a whole file of ours.
+    (".continue", "mcpServers", "cognoia.yaml"),
 )
 _MCP_FILES = (
     ".mcp.json",

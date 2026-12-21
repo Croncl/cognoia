@@ -30,7 +30,7 @@ STATUS_LABEL = {
 DOC_SUFFIXES = frozenset({".md", ".rst", ".txt", ".adoc"})
 HISTORY_LIMIT = 60
 # `cognoia setup <agent>` name -> (product, name it acts under on the board). Chat agents are
-# named by the COGNOIA_AGENT their setup writes (codex, qwen, roo, cline) or by their MCP
+# named by the COGNOIA_AGENT their setup writes (codex, qwen, roo, cline, continue) or by their MCP
 # client name (claude-code).
 CHAT_AGENTS = {
     "claudecode": ("Claude Code", "claude-code"),
@@ -38,6 +38,7 @@ CHAT_AGENTS = {
     "qwen": ("Qwen Code", "qwen"),
     "roo": ("Roo Code", "roo"),
     "cline": ("Cline", "cline"),
+    "continue": ("Continue", "continue"),
     "cursor": ("Cursor", "cursor"),
     "gemini": ("Gemini CLI", "gemini-cli"),
     "antigravity": ("Antigravity", "antigravity"),

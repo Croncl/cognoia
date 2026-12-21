@@ -100,6 +100,30 @@ def test_roo_setup_registers_mcp_as_quest_runner_and_is_removed(tmp_path: Path) 
     assert not (root / ".roo" / "rules").exists()
 
 
+def test_continue_setup_writes_rule_and_mcp_block_and_is_removed(tmp_path: Path) -> None:
+    root = (tmp_path / "My Repo: x").resolve()  # spaces and a colon must survive the YAML
+    root.mkdir()
+    other = root / ".continue" / "mcpServers" / "other.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_text("name: other\n")
+
+    setup_agent(root, "continue")
+    setup_agent(root, "continue")  # idempotent
+    block = (root / ".continue" / "mcpServers" / "cognoia.yaml").read_text()
+    assert "  - name: cognoia\n" in block
+    assert f"    args: [\"mcp\", \"--path\", {json.dumps(str(root))}]\n" in block
+    assert '      COGNOIA_AGENT: "continue"\n' in block  # posts with --to continue reach it
+    rules = (root / ".continue" / "rules" / "cognoia.md").read_text()
+    assert rules.startswith("---\nname: Cognoia\nalwaysApply: true\n---\n")
+    assert "query_brain" in rules and 'quest(action="submit"' in rules
+    assert configured_agents(root) == ["continue"]
+
+    remove_agent_config(root)
+    assert other.read_text() == "name: other\n"  # the user's own block stays
+    assert not (root / ".continue" / "mcpServers" / "cognoia.yaml").exists()
+    assert not (root / ".continue" / "rules").exists()
+
+
 def test_cline_setup_writes_rules_and_one_global_mcp_entry_per_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

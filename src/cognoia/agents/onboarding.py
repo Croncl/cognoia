@@ -33,6 +33,7 @@ AGENT_MARKERS = {
     "qwen": ".qwen/skills/cognoia/SKILL.md",
     "roo": ".roo/rules/cognoia.md",
     "cline": ".clinerules/cognoia.md",
+    "continue": ".continue/rules/cognoia.md",
 }
 # Files written with this machine's absolute path: they must not be committed.
 LOCAL_AGENT_FILES = {
@@ -43,6 +44,7 @@ LOCAL_AGENT_FILES = {
     "antigravity": (".agents/mcp_config.json",),
     "qwen": (".qwen/settings.json",),
     "roo": (".roo/mcp.json",),
+    "continue": (".continue/mcpServers/cognoia.yaml",),
 }
 
 

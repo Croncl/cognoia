@@ -53,6 +53,7 @@ After `init`, open a **new session** of the agent in the project folder and appr
 | Qwen Code | `cognoia setup qwen` | `.qwen/settings.json` (MCP with `COGNOIA_AGENT=qwen` + hooks), skill, `AGENTS.md` | approve the hooks in the first interactive session |
 | Roo Code | `cognoia setup roo` | `.roo/mcp.json` (with `COGNOIA_AGENT=roo`), `.roo/rules/cognoia.md` | reload the editor window |
 | Cline | `cognoia setup cline` | `.clinerules/cognoia.md` and a `cognoia-<folder>` entry in Cline's global MCP file (`~/.cline/data/settings/cline_mcp_settings.json`), with `COGNOIA_AGENT=cline` | open Cline once before the setup (the global file is written only if its folder exists) |
+| Continue | `cognoia setup continue` | `.continue/mcpServers/cognoia.yaml` (with `COGNOIA_AGENT=continue`), `.continue/rules/cognoia.md` | reload the editor window; MCP tools only show up in Agent mode |
 | Cursor, Gemini CLI, Antigravity | `cognoia setup cursor` / `gemini` / `antigravity` | see [Other agents](#other-agents) | new session |
 
 The MCP files hold the project's absolute path: keep them out of Git and run `setup` again if the folder moves. `cognoia uninstall` undoes everything (with a backup of the memories).
@@ -505,7 +506,7 @@ The agent's output goes to `.cognoia/worktrees/Q-NNN.log` as it is produced, so 
 
 **More than one runner: Codex, Claude Code...** Each name under `[quest_agents]` is a runner of its own. `cognoia quest run --to codex` takes the quests posted `--to codex` and uses that entry's command instead of `quest_agent_cmd`, without inheriting `quest_context_tokens` (Codex has a large window). The model comes from `-m`/`--model` in the command, or from `model = "..."`, and is recorded on the quest, so the board and the viewer's Questboard tab show who did what with which model.
 
-**Roo Code and Cline take quests too**, through their chat, since they have no headless mode. `cognoia setup roo` registers the MCP server in `.roo/mcp.json` with `COGNOIA_AGENT=roo` and writes the quest workflow to `.roo/rules/cognoia.md`. `cognoia setup cline` does the same with `COGNOIA_AGENT=cline`, in `.clinerules/cognoia.md` and Cline's global MCP file. Post with `--to roo` (or `--to cline`) and ask in the chat: "take the next quest". It claims, works in its own worktree (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), commits and submits for review.
+**Roo Code and Cline take quests too**, through their chat, since they have no headless mode. `cognoia setup roo` registers the MCP server in `.roo/mcp.json` with `COGNOIA_AGENT=roo` and writes the quest workflow to `.roo/rules/cognoia.md`. `cognoia setup cline` does the same with `COGNOIA_AGENT=cline`, in `.clinerules/cognoia.md` and Cline's global MCP file. Post with `--to roo` (or `--to cline`) and ask in the chat: "take the next quest". It claims, works in its own worktree (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), commits and submits for review. Continue works the same way: `cognoia setup continue` writes `.continue/mcpServers/cognoia.yaml` (with `COGNOIA_AGENT=continue`) and `.continue/rules/cognoia.md`; post with `--to continue` and ask in Agent mode.
 
 ```toml
 [quest_agents.codex]

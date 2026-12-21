@@ -36,3 +36,5 @@ benchmarks/agentic/runs/*/diffs/
 .cognoia/quests.db-wal
 .cognoia/quests.db-shm
 .cognoia/worktrees/
+.env
+.env.*

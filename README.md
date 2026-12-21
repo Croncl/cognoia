@@ -53,6 +53,7 @@ O `cognoia init` já configura o Claude Code. Para os outros, rode um `setup` po
 | Qwen Code | `cognoia setup qwen` | `.qwen/settings.json` (MCP com `COGNOIA_AGENT=qwen` + hooks), skill, `AGENTS.md` | aprove os hooks na primeira sessão interativa |
 | Roo Code | `cognoia setup roo` | `.roo/mcp.json` (com `COGNOIA_AGENT=roo`), `.roo/rules/cognoia.md` | recarregue a janela do editor |
 | Cline | `cognoia setup cline` | `.clinerules/cognoia.md` e uma entrada `cognoia-<pasta>` no arquivo global de MCP do Cline (`~/.cline/data/settings/cline_mcp_settings.json`), com `COGNOIA_AGENT=cline` | abra o Cline uma vez antes do setup (o arquivo global só é escrito se a pasta dele existir) |
+| Continue | `cognoia setup continue` | `.continue/mcpServers/cognoia.yaml` (com `COGNOIA_AGENT=continue`), `.continue/rules/cognoia.md` | recarregue a janela do editor; as tools MCP só aparecem no modo Agent |
 | Cursor, Gemini CLI, Antigravity | `cognoia setup cursor` / `gemini` / `antigravity` | ver [Outros agentes](#outros-agentes) | sessão nova |
 
 Os arquivos de MCP guardam o caminho absoluto do projeto: mantenha-os fora do Git e rode o `setup` de novo se a pasta mudar de lugar. `cognoia uninstall` desfaz tudo (com backup das memórias).
@@ -505,7 +506,7 @@ A saída do agente fica em `.cognoia/worktrees/Q-NNN.log`, gravada à medida que
 
 **Mais de um executor: Codex, Claude Code...** Cada nome em `[quest_agents]` é um executor à parte. `cognoia quest run --to codex` pega as missões postadas `--to codex` e usa o comando dessa entrada no lugar de `quest_agent_cmd`, sem herdar `quest_context_tokens` (o Codex tem janela grande). O modelo sai de `-m`/`--model` no comando, ou de `model = "..."`, e fica registrado na missão, assim o quadro e a aba Questboard do viewer mostram quem fez o quê e com qual modelo.
 
-**Roo Code e Cline também recebem missões**, mas pelo chat, porque não têm modo sem interface. `cognoia setup roo` registra o MCP em `.roo/mcp.json` com `COGNOIA_AGENT=roo` e escreve em `.roo/rules/cognoia.md` o fluxo das missões. `cognoia setup cline` faz o mesmo com `COGNOIA_AGENT=cline`, em `.clinerules/cognoia.md` e no arquivo global de MCP do Cline. Poste com `--to roo` (ou `--to cline`) e peça no chat: "pegue a próxima missão". Ele faz `claim`, trabalha numa worktree própria (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), faz commit e `submit` para revisão.
+**Roo Code e Cline também recebem missões**, mas pelo chat, porque não têm modo sem interface. `cognoia setup roo` registra o MCP em `.roo/mcp.json` com `COGNOIA_AGENT=roo` e escreve em `.roo/rules/cognoia.md` o fluxo das missões. `cognoia setup cline` faz o mesmo com `COGNOIA_AGENT=cline`, em `.clinerules/cognoia.md` e no arquivo global de MCP do Cline. Poste com `--to roo` (ou `--to cline`) e peça no chat: "pegue a próxima missão". Ele faz `claim`, trabalha numa worktree própria (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), faz commit e `submit` para revisão. O Continue funciona igual: `cognoia setup continue` grava `.continue/mcpServers/cognoia.yaml` (com `COGNOIA_AGENT=continue`) e `.continue/rules/cognoia.md`; poste com `--to continue` e peça no modo Agent.
 
 ```toml
 [quest_agents.codex]
