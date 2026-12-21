@@ -23,7 +23,6 @@ build/
 .codex/config.toml
 .qwen/settings.json
 .roo/mcp.json
-.continue/mcpServers/
 .vscode/
 .cognoia/session_state.json
 .cognoia/errors.log
@@ -45,4 +44,3 @@ benchmarks/agentic/runs/*/diffs/
 .env.*
 !.env.example
 # Cognoia: agent configs with this machine's paths (keep out of Git)
-.continue/mcpServers/cognoia.yaml
