@@ -32,7 +32,7 @@ MODES = ("fts", "hybrid", "rerank")
 
 @dataclass
 class EvalCase:
-    """A single evaluation case: a query and its expected answers."""
+    """A single evaluation case: a query and its expected answer patterns."""
 
     query: str
     expect: list[str]
@@ -41,7 +41,7 @@ class EvalCase:
 
 @dataclass
 class ModeResult:
-    """Evaluation results for a retrieval mode."""
+    """Evaluation results for a retrieval mode: hit@1/3/k, MRR, avg latency and failed queries."""
 
     mode: str
     cases: int = 0
@@ -54,13 +54,24 @@ class ModeResult:
 
 
 def eval_path(repo_root: Path) -> Path:
-    """Return the absolute path to the evaluation JSONL file."""
+    """Return the path to the evaluation JSONL file in .cognoia/eval.jsonl."""
     from cognoia.config import cognoia_dir
 
     return cognoia_dir(repo_root) / "eval.jsonl"
 
 
 def load_cases(path: Path) -> list[EvalCase]:
+    """Load evaluation cases from a JSONL file, skipping blank lines and comments.
+    
+    Args:
+        path: The JSONL file to read
+        
+    Returns:
+        List of EvalCase objects
+        
+    Raises:
+        ValueError: When a case lacks 'query' or 'expect' fields
+    """
     cases: list[EvalCase] = []
     if not path.exists():
         return cases
