@@ -4,6 +4,7 @@ One module per area of the command line, each registering its commands on the sh
 
 - `_common`: `app`, `console`, `RepoPathOption`, `SourceOption`, `resolve_root`.
 - `project`: `init`, `index`, `stats`, `doctor`, `hooks git install|uninstall`, `uninstall`.
+- `upgrade`: `upgrade` (the command and every project on this machine).
 - `sources`: `ingest`, `sources list|update|vec|remove`.
 - `explore`: `query`, `digest`, `view`, `diagram`, `impact`, `tour`.
 - `memory`: `remember`, `stale`, `memory ...`, `sync export|import`.
@@ -21,7 +22,7 @@ from cognoia.cli._common import app
 
 # Import order = order of `cognoia --help` (setup and daily use first), so isort is off here.
 # isort: off
-from cognoia.cli import project, sources, explore, memory, agents, evaluation  # noqa: F401 - registers commands
+from cognoia.cli import project, upgrade, sources, explore, memory, agents, evaluation  # noqa: F401 - registers commands
 # isort: on
 
 from cognoia.quests.cli import quest_app

@@ -45,7 +45,7 @@ uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
 cognoia --help                                  # 确认命令已在 PATH 中
 ```
 
-之后更新：`uv tool upgrade cognoia`。
+之后更新：`cognoia upgrade`（更新命令本身和本机所有项目，每一步前会询问；`--scan ~/Projetos` 查找旧项目，`--dry-run` 只显示计划，`--yes` 不询问；ADR-085）。也可以手动：`uv tool upgrade cognoia`。
 
 **参与开发**（从克隆的仓库安装）：
 

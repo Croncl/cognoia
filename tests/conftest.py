@@ -51,3 +51,9 @@ def _no_real_cline_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
 def _no_real_quest_locks(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """Runner slots (ADR-084) are machine-wide files; keep tests off the real ones."""
     monkeypatch.setenv("COGNOIA_LOCKS_DIR", str(tmp_path_factory.mktemp("locks")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_project_registry(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """`cognoia init` registers projects for `cognoia upgrade` (ADR-085) in a machine-wide file."""
+    monkeypatch.setenv("COGNOIA_PROJECTS_FILE", str(tmp_path_factory.mktemp("registry") / "projects.json"))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 from pathlib import Path
@@ -47,6 +48,7 @@ from cognoia.storage.db import CognoiaDB
 from cognoia.storage.sync_jsonl import (
     export_memories,
 )
+from cognoia.upgrade import forget_project, register_project
 
 hooks_app = typer.Typer(help="Manage Git or agent hooks.")
 git_hooks_app = typer.Typer(help="Install or remove incremental Git hooks.")
@@ -107,6 +109,8 @@ def init(
         if old != new
     ]
     save_config(root, cfg)
+    with contextlib.suppress(OSError):
+        register_project(root)  # for `cognoia upgrade` (ADR-085)
     ensure_gitignore_entries(root)
 
     # A full rebuild is only needed on first run or when the vector setup changed
@@ -456,6 +460,8 @@ def uninstall(
         done.append("removed .cognoia/ lines from .gitignore")
     if remove_data:
         shutil.rmtree(data_dir)
+        with contextlib.suppress(OSError):
+            forget_project(root)
         done.append(f"removed {data_dir.name}/")
 
     for item in done:

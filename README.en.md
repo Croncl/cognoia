@@ -60,6 +60,20 @@ The MCP files hold the project's absolute path: keep them out of Git and run `se
 
 **4. Upgrade Cognoia and redo the analyses**
 
+One command updates Cognoia itself and every project on this machine, asking before each step (ADR-085):
+
+```bash
+cognoia upgrade                              # the command + every project registered by init
+cognoia upgrade --scan ~/Projects            # also finds projects set up before the registry existed
+cognoia upgrade --dry-run                    # only shows what it would do
+cognoia upgrade --source github --yes        # reinstall from GitHub, no questions
+cognoia upgrade --no-tool -p ~/Projects/app  # refresh one project only, leave the command alone
+```
+
+Editable install: `git pull --ff-only` in the checkout and `uv tool install --force -e`. GitHub install: reinstalled from there. Installed extras are kept. Each project is refreshed with the new `cognoia init`: no agent is added, and Git hooks are reinstalled only where they were. Reopen the agent sessions afterwards.
+
+Step by step, if you prefer:
+
 ```bash
 uv tool upgrade cognoia      # new version of the command (editable install: uv tool install --force -e ".[mcp,viewer,onnx]")
 cd /path/to/project

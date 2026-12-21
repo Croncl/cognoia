@@ -60,6 +60,20 @@ Os arquivos de MCP guardam o caminho absoluto do projeto: mantenha-os fora do Gi
 
 **4. Atualizar o Cognoia e refazer as análises**
 
+Um comando atualiza o próprio Cognoia e todos os projetos desta máquina, perguntando antes de cada passo (ADR-085):
+
+```bash
+cognoia upgrade                              # comando + todos os projetos registrados pelo init
+cognoia upgrade --scan ~/Projetos            # também acha projetos ativados antes do registro existir
+cognoia upgrade --dry-run                    # só mostra o que faria
+cognoia upgrade --source github --yes        # reinstala do GitHub, sem perguntas
+cognoia upgrade --no-tool -p ~/Projetos/app  # só refaz um projeto, sem mexer no comando
+```
+
+Instalação editável: `git pull --ff-only` no checkout e `uv tool install --force -e`. Instalação pelo GitHub: reinstala de lá. Os extras instalados são mantidos. Cada projeto é refeito com o `cognoia init` novo: não adiciona agente e só reinstala Git hooks onde eles já existiam. No fim, reabra as sessões dos agentes.
+
+Passo a passo, se preferir:
+
 ```bash
 uv tool upgrade cognoia      # nova versão do comando (instalação editável: uv tool install --force -e ".[mcp,viewer,onnx]")
 cd /caminho/do/projeto

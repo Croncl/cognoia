@@ -951,6 +951,17 @@
 - **Neste projeto:** `quest_exclusive = "gpu"` e `exclusive = "gpu"` no `local-qwen4`. O viewer mostra o grupo no balão do agente ("Exclusivo").
 - **Verificação:** `tests/test_quest_locks.py` cobre o segundo executor esperando o primeiro e dizendo quem está com a vez, grupos diferentes ou vazios sem espera, a vez solta ao sair e a escolha do grupo por entrada. Suíte: 330 testes.
 
+### ADR-085 — `cognoia upgrade`: Atualizar o Comando e Todos os Projetos de Uma Vez
+
+- **Data:** 2026-12-21
+- **Problema:** atualizar exigia dois passos por máquina e um por projeto: `uv tool upgrade` (ou `uv tool install --force -e` na instalação editável, que o `upgrade` do uv não atualiza), e depois `cognoia init` em cada projeto. Nesta máquina são 4 projetos (cognoia, lapida, in_juria, SYSOP-AI), e nada listava quais eram.
+- **Decisão:** `cognoia upgrade` (`src/cognoia/upgrade.py`, `cli/upgrade.py`) faz os dois passos e pergunta antes de cada um. `--yes` pula as perguntas; sem terminal, é obrigatório (ou `--dry-run`).
+  1. **Comando:** lê o `uv-receipt.toml` da ferramenta. Na instalação editável, roda `git pull --ff-only` no checkout e `uv tool install --force -e <checkout>[extras]`, para pegar dependências novas. Instalação por git: reinstala da mesma URL. Pacote, ou `--source github`: reinstala de `https://github.com/Croncl/cognoia` (`--url` troca). Os extras instalados são mantidos. Se esse passo falhar (árvore suja, sem rede), os projetos não são tocados.
+  2. **Projetos:** cada um é refeito pelo **novo** `cognoia` do PATH (`init --path P --agent none --git-hooks|--no-git-hooks`), não pelo processo que está rodando, que ainda tem o código antigo. `--agent none` atualiza os agentes já configurados sem adicionar nenhum (ADR-026). Os Git hooks só são reinstalados onde já existiam (`git_hooks_status`).
+- **Registro:** o `cognoia init` grava o projeto em `<XDG data>/cognoia/projects.json` (ou `$COGNOIA_PROJECTS_FILE`), e o `uninstall` tira. Projetos ativados antes do registro aparecem com `--scan <pasta>`: até 3 níveis, sem entrar em `worktrees`, `.git`, `node_modules` ou venvs. Depois do primeiro `upgrade`, eles ficam registrados. `-p/--project` restringe a projetos escolhidos.
+- **Rejeitado:** um menu interativo com uma biblioteca nova (questionary): uma pergunta sim/não por passo, com `typer.confirm`, basta e não traz dependência. Atualizar sozinho em segundo plano também foi descartado: o `git pull` e o `init` mudam arquivos dos projetos, então a pessoa precisa ver o que vai acontecer.
+- **Verificação:** `tests/test_upgrade.py` cobre a leitura dos recibos (editável, git, pacote, ausente), os comandos de cada caso com extras, o registro e a varredura (worktree não conta), o `init` mantendo a escolha dos hooks, o `init` registrando o projeto, o `--dry-run` sem rodar nada (e os extras entre colchetes escapados no Rich), a ordem comando → projetos e a parada quando o comando falha. Suíte: 338 testes. Nesta máquina, `cognoia upgrade --dry-run --scan /mnt/MeuBox_XRay/Projetos` lista os 4 projetos.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).
