@@ -12,15 +12,21 @@ from cognoia.storage.records import CodeEdgeInput, CodeNodeInput, _sanitize_fts_
 
 
 class CodeGraphStore(StoreBase):
+    """Files, code nodes, their edges, FTS search and index state of `structure.db`."""
+
     def get_meta(self, key: str) -> str | None:
+        """Value stored under `key` in the `meta` table (index_format, vec_model, vec_pending:*,
+        data_refs:*), or None."""
         row = self.struct_conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
     def delete_meta(self, key: str) -> None:
+        """Remove the `meta` entry `key`."""
         self.struct_conn.execute("DELETE FROM meta WHERE key = ?", (key,))
         self.struct_conn.commit()
 
     def set_meta(self, key: str, value: str) -> None:
+        """Insert or replace the `meta` entry `key`."""
         self.struct_conn.execute(
             "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
@@ -28,6 +34,8 @@ class CodeGraphStore(StoreBase):
         self.struct_conn.commit()
 
     def get_index_state(self, branch: str) -> sqlite3.Row | None:
+        """Last fully indexed commit of `branch` (branch, last_commit_sha, updated_at), or None
+        when the branch was never fully indexed."""
         return self.struct_conn.execute(
             "SELECT branch, last_commit_sha, updated_at FROM index_state WHERE branch = ?",
             (branch,),
@@ -38,6 +46,7 @@ class CodeGraphStore(StoreBase):
         self.struct_conn.execute("DELETE FROM index_state WHERE branch = ?", (branch,))
 
     def set_index_state(self, branch: str, commit_sha: str) -> None:
+        """Record `branch` as fully indexed up to `commit_sha`, stamping the time."""
         self.struct_conn.execute(
             """
             INSERT INTO index_state(branch, last_commit_sha, updated_at)
@@ -51,6 +60,8 @@ class CodeGraphStore(StoreBase):
         self.struct_conn.commit()
 
     def get_files_map(self, branch: str) -> dict[str, sqlite3.Row]:
+        """Stored files of `branch` keyed by repo-relative path (id, path, file_hash, kind,
+        language), for hash comparison during refresh and reindex."""
         rows = self.struct_conn.execute(
             "SELECT id, path, file_hash, kind, language FROM files WHERE branch = ?",
             (branch,),
@@ -65,6 +76,7 @@ class CodeGraphStore(StoreBase):
         kind: str,
         language: str | None,
     ) -> int:
+        """Insert or update the `files` row of (branch, path); returns its id."""
         now = utc_now_iso()
         self.struct_conn.execute(
             """
@@ -117,6 +129,7 @@ class CodeGraphStore(StoreBase):
     # ------------------------------------------------------------------
 
     def get_nodes_for_file(self, file_id: int) -> dict[str, sqlite3.Row]:
+        """Stored nodes of one file keyed by node id."""
         rows = self.struct_conn.execute(
             "SELECT * FROM code_nodes WHERE file_id = ?",
             (file_id,),
@@ -264,9 +277,11 @@ class CodeGraphStore(StoreBase):
         return inserted
 
     def commit_structure(self) -> None:
+        """Commit the pending `structure.db` writes (no write lock held between calls)."""
         self.struct_conn.commit()
 
     def list_indexed_branches(self) -> list[str]:
+        """Branches with an index_state row or any stored file, sorted."""
         rows = self.struct_conn.execute(
             "SELECT branch FROM index_state UNION SELECT DISTINCT branch FROM files ORDER BY 1"
         ).fetchall()
@@ -295,6 +310,7 @@ class CodeGraphStore(StoreBase):
         self.struct_conn.commit()
 
     def find_nodes_by_name(self, name: str, branch: str | None = None) -> list[sqlite3.Row]:
+        """Nodes whose name is exactly `name` (optionally only in `branch`), with their file path."""
         if branch:
             return self.struct_conn.execute(
                 """
@@ -348,6 +364,7 @@ class CodeGraphStore(StoreBase):
         return found
 
     def get_node(self, node_id: str) -> sqlite3.Row | None:
+        """One node by id, with its file path, or None."""
         return self.struct_conn.execute(
             """
             SELECT cn.*, f.path AS file_path
@@ -368,6 +385,8 @@ class CodeGraphStore(StoreBase):
         return f" AND ({column} = ? OR {column} LIKE ? ESCAPE '\\')", [prefix, f"{esc}/%"]
 
     def get_all_nodes(self, branch: str, path_prefix: str | None = None) -> list[sqlite3.Row]:
+        """All nodes of `branch`, each with its file path; `path_prefix` keeps files at or under
+        that folder or file."""
         return self.iter_all_nodes(branch, path_prefix).fetchall()
 
     def iter_all_nodes(self, branch: str, path_prefix: str | None = None) -> sqlite3.Cursor:
@@ -415,6 +434,7 @@ class CodeGraphStore(StoreBase):
         )
 
     def count_symbols(self, branch: str) -> int:
+        """Number of non-file nodes of `branch`."""
         return self.struct_conn.execute(
             "SELECT COUNT(*) FROM code_nodes WHERE branch = ? AND kind != 'file'", (branch,)
         ).fetchone()[0]
@@ -429,6 +449,7 @@ class CodeGraphStore(StoreBase):
         entity_type: str | None = None,
         limit: int = 10,
     ) -> list[sqlite3.Row]:
+        """FTS5 matches of `query`, bm25-ranked; `entity_type` restricts the entity kind."""
         fts_expr = _sanitize_fts_query(query)
         if not fts_expr:
             return []
