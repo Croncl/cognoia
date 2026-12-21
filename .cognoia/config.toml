@@ -56,8 +56,18 @@ local-qwen4 = "local"
 cmd = '''codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -'''
 context_tokens = 0
 
-# Runners behind the LiteLLM gateway (http://127.0.0.1:4000/v1). Keys live in ~/llm-gateway/.env,
-# never here; start them with: ~/llm-gateway/gateway.sh quest --as <name> --to <name> --watch
+# Runners behind the LiteLLM gateway (http://127.0.0.1:4000/v1). Provider keys stay in the gateway's
+# .env (see .env.example), never here; the runner gets only the gateway key, from gateway.sh:
+#   ~/llm-gateway/gateway.sh quest --as <name> --to <name> --watch
+# Groq's free tier is not here: 8k tokens per minute, and one qwen-code request alone is ~13k.
 [quest_agents.local-qwen4]
-cmd = "qwen --yolo --safe-mode -m local/qwen4-35b-a3b --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
+cmd = "qwen --yolo --safe-mode --auth-type openai -m local/qwen4-35b-a3b --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
 context_tokens = 65536
+
+[quest_agents.ms-qwen4]
+cmd = "qwen --yolo --safe-mode --auth-type openai -m modelscope/Qwen/Qwen4-35B-A3B --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
+context_tokens = 0
+
+[quest_agents.ms-deepseek]
+cmd = "qwen --yolo --safe-mode --auth-type openai -m modelscope/deepseek-ai/DeepSeek-V4.1-Flash-1214 --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
+context_tokens = 0
