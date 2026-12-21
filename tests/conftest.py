@@ -57,3 +57,9 @@ def _no_real_quest_locks(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyte
 def _no_real_project_registry(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """`cognoia init` registers projects for `cognoia upgrade` (ADR-085) in a machine-wide file."""
     monkeypatch.setenv("COGNOIA_PROJECTS_FILE", str(tmp_path_factory.mktemp("registry") / "projects.json"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The user config (ADR-087) would add this machine's runners and agents to every test project."""
+    monkeypatch.setenv("COGNOIA_USER_CONFIG", str(tmp_path_factory.mktemp("userconf") / "config.toml"))

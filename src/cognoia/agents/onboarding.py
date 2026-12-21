@@ -59,14 +59,20 @@ def configured_agents(root: Path) -> list[str]:
     return [agent for agent, marker in AGENT_MARKERS.items() if (root / marker).exists()]
 
 
-def configure_agents(root: Path, wanted: str | None) -> tuple[list[str], list[str]]:
-    """Set up `wanted` (if any) and refresh every agent already configured.
+def configure_agents(
+    root: Path, wanted: str | None, also: list[str] | tuple[str, ...] = ()
+) -> tuple[list[str], list[str]]:
+    """Set up `wanted` (if any) and the `also` agents (the user config's `setup_agents`, ADR-087)
+    that are missing, and refresh every agent already configured.
 
     Returns (newly configured, refreshed). Re-running setup is safe: it only replaces
-    Cognoia's own entries and keeps the user's hooks and MCP servers.
+    Cognoia's own entries and keeps the user's hooks and MCP servers. Unknown names are skipped.
     """
+    from cognoia.agents.setup import SUPPORTED_AGENTS
+
     existing = configured_agents(root)
-    new = [wanted] if wanted and wanted not in existing else []
+    asked = [a for a in dict.fromkeys([*([wanted] if wanted else []), *also]) if a in SUPPORTED_AGENTS]
+    new = [a for a in asked if a not in existing]
     for agent in [*existing, *new]:
         setup_agent(root, agent)
     return new, existing
@@ -220,3 +226,50 @@ def checklist(
         else:
             steps.append(Step(True, f"Light mode (text search) fits this project. Optional: {how}"))
     return steps
+
+
+LOCAL_AGENT_FILES_COMMENT = "# Cognoia: agent configs with this machine's paths (keep out of Git)"
+
+
+def ignore_local_agent_files(root: Path, agents: list[str]) -> list[str]:
+    """Add the agents' machine-path files (LOCAL_AGENT_FILES) to .gitignore; returns the lines added.
+
+    `cognoia init` calls it, so an agent set up through `setup_agents` in another project never
+    leaves its absolute paths for Git to pick up (ADR-087).
+    """
+    wanted = [p for a in agents for p in LOCAL_AGENT_FILES.get(a, ())]
+    gitignore = root / ".gitignore"
+    content = gitignore.read_text(encoding="utf-8", errors="ignore") if gitignore.exists() else ""
+    present = {ln.strip() for ln in content.splitlines()}
+    missing = [p for p in dict.fromkeys(wanted) if p not in present]
+    if not missing:
+        return []
+    block = ([] if LOCAL_AGENT_FILES_COMMENT in present else [LOCAL_AGENT_FILES_COMMENT]) + missing
+    prefix = "" if not content or content.endswith("\n") else "\n"
+    gitignore.write_text(content + prefix + "\n".join(block) + "\n", encoding="utf-8")
+    return missing
+
+
+def remove_local_agent_ignores(root: Path) -> bool:
+    """Undo `ignore_local_agent_files` for `cognoia uninstall`: drop only the block under our
+    comment, so lines the user wrote (even the same paths elsewhere) stay."""
+    gitignore = root / ".gitignore"
+    if not gitignore.is_file():
+        return False
+    ours = {p for paths in LOCAL_AGENT_FILES.values() for p in paths}
+    lines = gitignore.read_text(encoding="utf-8").splitlines()
+    out: list[str] = []
+    in_block = False
+    for ln in lines:
+        if ln.strip() == LOCAL_AGENT_FILES_COMMENT:
+            in_block = True
+            continue
+        if in_block and ln.strip() in ours:
+            continue
+        in_block = False
+        out.append(ln)
+    if out == lines:
+        return False
+    text = "\n".join(out).rstrip("\n")
+    gitignore.write_text(text + "\n" if text else "", encoding="utf-8")
+    return True

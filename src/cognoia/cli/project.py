@@ -17,14 +17,15 @@ from cognoia.agents.onboarding import (
     checklist,
     configure_agents,
     configured_agents,
+    ignore_local_agent_files,
     project_profile,
+    remove_local_agent_ignores,
 )
 from cognoia.agents.setup import SUPPORTED_AGENTS, remove_agent_config
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics, god_nodes
 from cognoia.ast_engine.indexer import index_repository
 from cognoia.cli._common import RepoPathOption, SourceOption, app, console, resolve_root
 from cognoia.config import (
-    CognoiaConfig,
     cognoia_dir,
     config_path,
     ensure_gitignore_entries,
@@ -88,7 +89,7 @@ def init(
     """
     root = resolve_root(path)
     already = config_path(root).exists()
-    cfg = load_config(root) if already else CognoiaConfig()
+    cfg = load_config(root)  # defaults plus the user config's machine settings when new (ADR-087)
     before = (cfg.mode, cfg.use_vec, cfg.embedding_dim)
 
     if no_vec:
@@ -108,7 +109,8 @@ def init(
         )
         if old != new
     ]
-    save_config(root, cfg)
+    if not already or changed:  # rewriting an unchanged file would only drop its comments
+        save_config(root, cfg)
     with contextlib.suppress(OSError):
         register_project(root)  # for `cognoia upgrade` (ADR-085)
     ensure_gitignore_entries(root)
@@ -140,7 +142,8 @@ def init(
         raise typer.Exit(1)
     # First run: configure the requested agent. Re-run: refresh the agents already set up
     # (new skill/hook versions), adding the requested one only if none is configured yet.
-    configure_agents(root, wanted if not configured_agents(root) else None)
+    configure_agents(root, wanted if not configured_agents(root) else None, also=cfg.setup_agents)
+    ignore_local_agent_files(root, configured_agents(root))
     hooks_ok: bool | None = None
     hooks_problem: str | None = None
     if git_hooks:
@@ -456,8 +459,9 @@ def uninstall(
             done.append("removed Cognoia blocks from git hooks")
     except Exception as exc:  # noqa: BLE001 - e.g. not a git repository
         console.print(f"[dim]git hooks skipped: {exc}[/dim]")
-    if remove_gitignore_entries(root):
-        done.append("removed .cognoia/ lines from .gitignore")
+    removed_agent_ignores = remove_local_agent_ignores(root)
+    if remove_gitignore_entries(root) or removed_agent_ignores:
+        done.append("removed Cognoia lines from .gitignore")
     if remove_data:
         shutil.rmtree(data_dir)
         with contextlib.suppress(OSError):

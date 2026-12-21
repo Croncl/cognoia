@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -104,6 +105,9 @@ class CognoiaConfig:
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
+    # Agents `cognoia init` sets up in every project when they are missing (usually set in the
+    # user config, ADR-087), e.g. ["claudecode", "codex", "qwen", "roo", "continue"].
+    setup_agents: list[str] = field(default_factory=list)
 
     @property
     def team_mode(self) -> bool:
@@ -216,15 +220,75 @@ def memory_chunks_dir(repo_root: Path) -> Path:
     return cognoia_dir(repo_root) / "chunks"
 
 
+# Keys the user config (~/.config/cognoia/config.toml) may set for every project (ADR-087): they
+# describe this machine (its agents, models and GPU), not a project. Tables merge by name.
+USER_KEYS = (
+    "questboard", "quest_agent_cmd", "quest_timeout_min", "quest_context_tokens", "quest_exclusive",
+    "review_memories_from", "setup_agents", "quest_roles", "quest_agents",
+)
+_MERGED_TABLES = ("quest_roles", "quest_agents")
+
+
+def _without_default_machine_keys(raw: dict) -> dict:
+    """Drop USER_KEYS still at their built-in default. Versions before ADR-087 wrote every key, so a
+    project file says `questboard = false` and `quest_agent_cmd = ""` without anyone choosing it,
+    and that would hide the user config. A machine key only counts in a project when it differs."""
+    defaults = asdict(CognoiaConfig())
+    return {k: v for k, v in raw.items()
+            if not (k in USER_KEYS and (v == defaults.get(k) or v in ({}, [])))}
+
+
+def user_config_path() -> Path:
+    """`$COGNOIA_USER_CONFIG`, else `<XDG config dir>/cognoia/config.toml`."""
+    if os.environ.get("COGNOIA_USER_CONFIG"):
+        return Path(os.environ["COGNOIA_USER_CONFIG"]).expanduser()
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "cognoia" / "config.toml"
+
+
+def load_user_config() -> dict:
+    """The machine-wide settings of the user config, limited to USER_KEYS; {} when absent or invalid."""
+    try:
+        with user_config_path().open("rb") as f:
+            raw = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    return {k: v for k, v in raw.items() if k in USER_KEYS}
+
+
+def _with_user_defaults(project: dict, user: dict) -> tuple[dict, dict[str, object]]:
+    """Project settings over user settings. Returns the merged raw config and what came only
+    from the user config ({key: True} or {table: names}), so saving leaves it out."""
+    merged = dict(project)
+    inherited: dict[str, object] = {}
+    for key, value in user.items():
+        if key in _MERGED_TABLES and isinstance(value, dict):
+            own = project.get(key) if isinstance(project.get(key), dict) else {}
+            merged[key] = {**value, **own}
+            names = set(value) - set(own)
+            if names:
+                inherited[key] = names
+        elif key not in project:
+            merged[key] = value
+            inherited[key] = True
+    return merged, inherited
+
+
 def load_config(repo_root: Path) -> CognoiaConfig:
-    """Load `.cognoia/config.toml` if present, otherwise return defaults."""
+    """Load `.cognoia/config.toml` over the user config's machine-wide settings (ADR-087)."""
     path = config_path(repo_root)
-    if not path.exists():
-        return CognoiaConfig()
+    project: dict = {}
+    if path.exists():
+        with path.open("rb") as f:
+            project = _without_default_machine_keys(tomllib.load(f))
+    raw, inherited = _with_user_defaults(project, load_user_config())
+    cfg = _config_from_raw(raw)
+    cfg._inherited = inherited  # type: ignore[attr-defined]  # read by save_config
+    return cfg
 
-    with path.open("rb") as f:
-        raw = tomllib.load(f)
 
+def _config_from_raw(raw: dict) -> CognoiaConfig:
+    """A CognoiaConfig from parsed TOML, with defaults for missing keys."""
     defaults = CognoiaConfig()
     return CognoiaConfig(
         mode=str(raw.get("mode", defaults.mode)),
@@ -250,6 +314,9 @@ def load_config(repo_root: Path) -> CognoiaConfig:
         quest_exclusive=str(raw.get("quest_exclusive", defaults.quest_exclusive)),
         review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
         if isinstance(raw.get("review_memories_from"), list)
+        else [],
+        setup_agents=[str(a) for a in raw.get("setup_agents", [])]
+        if isinstance(raw.get("setup_agents"), list)
         else [],
         quest_roles={str(k): str(v) for k, v in (raw.get("quest_roles") or {}).items()}
         if isinstance(raw.get("quest_roles"), dict)
@@ -291,8 +358,19 @@ def save_config(repo_root: Path, cfg: CognoiaConfig) -> Path:
     sdir = cognoia_dir(repo_root)
     sdir.mkdir(parents=True, exist_ok=True)
     path = config_path(repo_root)
+    data = asdict(cfg)
+    # What came from the user config stays there: copying it would freeze it in the project.
+    for key, what in getattr(cfg, "_inherited", {}).items():
+        if what is True:
+            data.pop(key, None)
+        elif isinstance(data.get(key), dict):
+            for name in what:  # type: ignore[union-attr]
+                data[key].pop(name, None)
+            if not data[key]:
+                data.pop(key)
+    data = _without_default_machine_keys(data)
     with path.open("wb") as f:
-        tomli_w.dump(asdict(cfg), f)
+        tomli_w.dump(data, f)
     return path
 
 

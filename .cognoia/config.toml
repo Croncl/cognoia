@@ -33,44 +33,4 @@ ignore_patterns = [
 ]
 layers = []
 worktree_shared_memory = true
-questboard = true
-quest_agent_cmd = "qwen --yolo --safe-mode --auth-type openai -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
 quest_test_cmd = '''py="$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/bin/python"; [ -x "$py" ] || py="$HOME/.venvs/cognoia/bin/python"; env -u VIRTUAL_ENV PYTHONPATH=src "$py" -m pytest -q'''
-quest_timeout_min = 30
-quest_context_tokens = 32768
-# local models share the GPU: runners of the "gpu" group never run at once on this machine (ADR-084)
-quest_exclusive = "gpu"
-review_memories_from = [
-    "local",
-]
-
-[quest_roles]
-# the editor's Qwen Code acts as "qwen" (COGNOIA_AGENT): it may take the quests posted --to local
-qwen = "local"
-# the editor's Codex chat connects as "codex-mcp-client": it may take the quests posted --to codex
-codex-mcp-client = "codex"
-# Roo Code's chat (COGNOIA_AGENT=roo, local model via llama-server) may take the quests posted --to local
-roo = "local"
-# the headless runner of the local Qwen4 (quest run --as local-qwen4 --to local) also takes --to local
-local-qwen4 = "local"
-
-[quest_agents.codex]
-cmd = '''codex exec --sandbox workspace-write -c 'approval_policy="never"' --skip-git-repo-check -m gpt-6-luna -'''
-context_tokens = 0
-
-# Runners behind the LiteLLM gateway (http://127.0.0.1:4000/v1). Provider keys stay in the gateway's
-# .env (see .env.example), never here; the runner gets only the gateway key, from gateway.sh:
-#   ~/llm-gateway/gateway.sh quest --as <name> --to <name> --watch
-# Groq's free tier is not here: 8k tokens per minute, and one qwen-code request alone is ~13k.
-[quest_agents.local-qwen4]
-cmd = "qwen --yolo --safe-mode --auth-type openai -m local/qwen4-35b-a3b --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
-context_tokens = 65536
-exclusive = "gpu"
-
-[quest_agents.ms-qwen4]
-cmd = "qwen --yolo --safe-mode --auth-type openai -m modelscope/Qwen/Qwen4-35B-A3B --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
-context_tokens = 0
-
-[quest_agents.ms-deepseek]
-cmd = "qwen --yolo --safe-mode --auth-type openai -m modelscope/deepseek-ai/DeepSeek-V4.1-Flash-1214 --openai-base-url http://127.0.0.1:4000/v1 {prompt}"
-context_tokens = 0

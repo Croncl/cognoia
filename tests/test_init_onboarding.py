@@ -37,7 +37,9 @@ def test_first_init_configures_claude_code_and_lists_user_steps(tmp_path: Path) 
     out = " ".join(res.output.split())
     assert "Agent setup up to date: claudecode" in out
     assert "Open a NEW Claude Code session" in out and "/mcp" in out
-    assert "Add to .gitignore" in out and ".mcp.json" in out  # absolute paths must not be committed
+    # absolute paths must not be committed: init ignores them itself now (ADR-087)
+    assert "Add to .gitignore" not in out
+    assert ".mcp.json" in (tmp_path / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "cognoia init --mode standard" in out  # how to turn semantic search on
 
 

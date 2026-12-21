@@ -162,6 +162,7 @@ O `memory.db` é versionado e pode ser público; as memórias entram direto no c
 |---|---|---|---|
 | `.cognoia/memory.db` | memórias e versões (conhecimento) | sim (com checkpoint do WAL após escritas, ADR-017) | perde as memórias |
 | `.cognoia/config.toml` | configuração do projeto | sim | volta aos padrões |
+| `~/.config/cognoia/config.toml` | agentes, executores e GPU desta máquina, para todos os projetos (ADR-087) | fora do repositório | os projetos voltam ao que têm no próprio `config.toml` |
 | `.cognoia/eval.jsonl` | perguntas de avaliação da busca | sim | perde o conjunto de avaliação |
 | `.cognoia/structure.db` | grafo por branch, busca, vetores, telemetria e registro de uso das memórias | não | reconstruído por `cognoia index --full` (uso e telemetria zeram) |
 | `.cognoia/trust.json` | aprovações de memórias desta máquina | **nunca** | todas as memórias ficam não verificadas até nova revisão |

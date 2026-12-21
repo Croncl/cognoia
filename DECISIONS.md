@@ -970,6 +970,19 @@
 - **Rejeitado:** subir o limiar. Ele esconderia o mesmo tipo de chamador em projetos maiores e deixaria passar hubs de verdade na expansão.
 - **Verificação:** `test_a_heavily_used_direct_caller_is_still_listed` (falha sem a correção). Neste repositório, `inspect_context(build_protocol_body)` passou de 2 para 4 chamadores. No benchmark (`runs/20261221-082337`, braço Cognoia, 3 repetições, Sonnet), a tarefa de chamadores passou de 178k para **75,6k** tokens por acerto (3/3). Agora é 1 `inspect_context` e 2 turnos, sem grep; sem Cognoia, a mesma tarefa custa 134k.
 
+### ADR-087 — Configuração do Usuário: Agentes e Executores da Máquina Valem para Todos os Projetos
+
+- **Data:** 2026-12-21
+- **Problema:** os executores do questboard (`quest_agents`), os papéis dos chats (`quest_roles`), o grupo `gpu` e o comando do modelo local estavam só no `.cognoia/config.toml` do Cognoia. O `cognoia view` dos outros projetos (lapida, in_juria, SYSOP-AI) mostrava só o Claude Code e o quadro desligado. Copiar tudo para cada projeto duplica o que é da **máquina** (que modelos e chaves ela tem, que GPU ela divide) e põe no Git de cada projeto comandos que só existem aqui. Além disso, o `init` reescrevia o `config.toml` inteiro a cada execução e apagava os comentários.
+- **Decisão:**
+  - `~/.config/cognoia/config.toml` (`$XDG_CONFIG_HOME`, ou `$COGNOIA_USER_CONFIG`) vale para todos os projetos. Ele aceita só as chaves da máquina: `questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `review_memories_from`, `setup_agents`, `[quest_roles]` e `[quest_agents]`. As outras são ignoradas ali, porque descrevem o projeto. O `quest_test_cmd` fica no projeto, porque cada um tem seus testes.
+  - O projeto vence chave a chave; `[quest_roles]` e `[quest_agents]` se juntam por nome (o mesmo nome no projeto substitui o do usuário).
+  - O `save_config` nunca copia para o projeto o que veio do usuário, e não grava chave da máquina no valor padrão. Ao ler, uma chave da máquina no valor padrão é ignorada, porque versões anteriores gravavam todas as chaves e esse `questboard = false` não foi escolha de ninguém. Custo: um projeto não desliga uma chave do usuário escrevendo o padrão (ex.: `quest_exclusive = ""`).
+  - `setup_agents = ["claudecode", "codex", "qwen", "roo", "continue"]`: o `init` (e portanto o `cognoia upgrade`) configura esses agentes em todos os projetos, além dos já configurados. Os arquivos locais deles (`.mcp.json`, `.codex/config.toml`, `.qwen/settings.json`, `.roo/mcp.json`, `.continue/mcpServers/`, `.vscode/`) vão para um bloco marcado do `.gitignore`, porque têm caminhos desta máquina; o `uninstall` remove o bloco.
+  - O `init` só regrava o `config.toml` quando ele não existe ou quando algo mudou, e assim mantém os comentários.
+- **Rejeitado:** copiar os executores para cada projeto (duplicação e Git com comandos locais); `include` de arquivos no TOML (mais um formato para manter, e tudo ainda passaria pelo projeto).
+- **Verificação:** `tests/test_user_config.py` cobre a precedência e a junção por nome, que o save não copia nada do usuário, os valores padrão gravados por versões antigas, o `init` com `setup_agents` e o `.gitignore`, e os comentários preservados. Suíte: 344 testes. Nesta máquina, a configuração da máquina saiu do `config.toml` deste repositório para `~/.config/cognoia/config.toml`, e os 4 projetos carregam os mesmos 4 executores e 5 agentes.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

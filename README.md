@@ -70,7 +70,20 @@ cognoia upgrade --source github --yes        # reinstala do GitHub, sem pergunta
 cognoia upgrade --no-tool -p ~/Projetos/app  # só refaz um projeto, sem mexer no comando
 ```
 
-Instalação editável: `git pull --ff-only` no checkout e `uv tool install --force -e`. Instalação pelo GitHub: reinstala de lá. Os extras instalados são mantidos. Cada projeto é refeito com o `cognoia init` novo: não adiciona agente e só reinstala Git hooks onde eles já existiam. No fim, reabra as sessões dos agentes.
+Instalação editável: `git pull --ff-only` no checkout e `uv tool install --force -e`. Instalação pelo GitHub: reinstala de lá. Os extras instalados são mantidos. Cada projeto é refeito com o `cognoia init` novo: configura os agentes de `setup_agents` (abaixo) e só reinstala Git hooks onde eles já existiam. No fim, reabra as sessões dos agentes.
+
+**Configuração da máquina, para todos os projetos (ADR-087).** Agentes, executores do questboard e a GPU são da máquina, não do projeto. Coloque-os em `~/.config/cognoia/config.toml`. Cada projeto herda essa configuração, e o `.cognoia/config.toml` do projeto vence chave a chave. `[quest_agents]` e `[quest_roles]` se juntam por nome.
+
+```toml
+questboard = true
+quest_exclusive = "gpu"                                      # um executor local por vez (ADR-084)
+setup_agents = ["claudecode", "codex", "qwen", "roo", "continue"]  # o init configura em todo projeto
+
+[quest_agents.codex]
+cmd = "codex exec --sandbox workspace-write -"
+```
+
+Só essas chaves da máquina valem ali (`questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `review_memories_from`, `setup_agents`, `quest_roles`, `quest_agents`). O `quest_test_cmd` fica em cada projeto. Os arquivos locais dos agentes (`.mcp.json`, `.codex/config.toml` etc.) entram no `.gitignore` do projeto.
 
 Passo a passo, se preferir:
 

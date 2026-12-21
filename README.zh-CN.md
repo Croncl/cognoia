@@ -45,7 +45,7 @@ uv tool install "cognoia[mcp,viewer] @ git+https://github.com/Croncl/cognoia"
 cognoia --help                                  # 确认命令已在 PATH 中
 ```
 
-之后更新：`cognoia upgrade`（更新命令本身和本机所有项目，每一步前会询问；`--scan ~/Projetos` 查找旧项目，`--dry-run` 只显示计划，`--yes` 不询问；ADR-085）。也可以手动：`uv tool upgrade cognoia`。
+之后更新：`cognoia upgrade`（更新命令本身和本机所有项目，每一步前会询问；`--scan ~/Projetos` 查找旧项目，`--dry-run` 只显示计划，`--yes` 不询问；ADR-085）。也可以手动：`uv tool upgrade cognoia`。本机的智能体、questboard 执行器和 GPU 设置写在 `~/.config/cognoia/config.toml`，对所有项目生效，项目的 `.cognoia/config.toml` 逐键覆盖；`setup_agents` 列出的智能体由 `init` 在每个项目中配置（ADR-087）。
 
 **参与开发**（从克隆的仓库安装）：
 
