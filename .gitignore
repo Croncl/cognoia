@@ -44,3 +44,5 @@ benchmarks/agentic/runs/*/diffs/
 .env
 .env.*
 !.env.example
+# Cognoia: agent configs with this machine's paths (keep out of Git)
+.continue/mcpServers/cognoia.yaml
