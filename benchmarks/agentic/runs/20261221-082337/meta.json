@@ -1,0 +1,14 @@
+{
+  "model": "sonnet",
+  "reps": 3,
+  "arms": [
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "cg": false,
+  "tasks": [
+    "smoke-flow-callers"
+  ],
+  "started": "20261221-082337"
+}

@@ -33,6 +33,25 @@ No previdIA o Cognoia não trouxe acerto a mais e custou mais (até +33% no modi
 lento (17s vs 10s em média). O baseline acertou o recall do previdIA: conferir onde a sessão
 de setup gravou a decisão (provavelmente um arquivo de decisões do próprio repo).
 
+## 0. Rodada de 2026-12-21 (depois do ADR-082, pastas `cli/` e `quests/`)
+
+Os repositórios Rumen e previdIA não estão nesta máquina (`.repos/` fica fora do Git), então só
+rodaram as 2 tarefas de exemplo, sobre o próprio Cognoia (Sonnet, 3 repetições por braço).
+
+| Tarefa | sem Cognoia | com Cognoia | com Cognoia + ADR-086 |
+|---|---|---|---|
+| `smoke-locate-bom` | 3/3 · 109k | 3/3 · 114k | (não refeito) |
+| `smoke-flow-callers` | 3/3 · 134k | 3/3 · 178k | **3/3 · 75,6k** |
+
+- Run `20261221-080211`: o `callers` deu 0/3 nos dois braços porque o padrão `expect` ainda
+  pedia `mcp_server`, e o `remember` mudou para `tool_service.py` no ADR-048. As 12 respostas
+  estavam certas e citavam `cli/memory.py`, então a reorganização não piorou nada. Corrigido o
+  padrão e regradeado com o novo `run.py regrade` (sem sessões novas).
+- O custo a mais do Cognoia no `callers` vinha de um bug: o `inspect_context` escondia chamadores
+  diretos com grau alto (ADR-086). Corrigido; run `20261221-082337`: 1 tool, 2 turnos, 75,6k.
+- Próximo: trazer `.repos/Rumen` e `.repos/previdIA_MBA` para esta máquina e refazer as 12
+  tarefas com a correção, principalmente `rumen-callers` e as de fluxo.
+
 ## 1. Benchmark (fazer primeiro)
 
 1. ~~Recall do previdIA no baseline~~ (feito 2026-12-12): a sessão de setup gravou a decisão em
