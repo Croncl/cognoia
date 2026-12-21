@@ -54,24 +54,15 @@ class ModeResult:
 
 
 def eval_path(repo_root: Path) -> Path:
-    """Return the path to the evaluation JSONL file in .cognoia/eval.jsonl."""
+    """`.cognoia/eval.jsonl` under `repo_root`: the evaluation cases of the search."""
     from cognoia.config import cognoia_dir
 
     return cognoia_dir(repo_root) / "eval.jsonl"
 
 
 def load_cases(path: Path) -> list[EvalCase]:
-    """Load evaluation cases from a JSONL file, skipping blank lines and comments.
-    
-    Args:
-        path: The JSONL file to read
-        
-    Returns:
-        List of EvalCase objects
-        
-    Raises:
-        ValueError: When a case lacks 'query' or 'expect' fields
-    """
+    """Cases of a JSONL file, skipping blank and `//` lines; `expect` may be a string or a list.
+    Raises ValueError, with the line number, when a case lacks `query` or `expect`."""
     cases: list[EvalCase] = []
     if not path.exists():
         return cases
