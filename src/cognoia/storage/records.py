@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 
 def utc_now_iso() -> str:
+    """Return the current UTC time as ISO 8601 string."""
     return datetime.now(UTC).isoformat()
 
 
@@ -23,6 +24,8 @@ def _sanitize_fts_query(query: str) -> str:
 
 @dataclass
 class CodeNodeInput:
+    """Inputs describing a code node (AST leaf)."""
+
     id: str
     branch: str
     kind: str
@@ -37,6 +40,8 @@ class CodeNodeInput:
 
 @dataclass(slots=True)  # millions of edges on a large repository: no per-instance dict (ADR-071)
 class CodeEdgeInput:
+    """Inputs describing a code edge between two AST nodes."""
+
     src_id: str
     dst_id: str
     edge_type: str
@@ -46,6 +51,8 @@ class CodeEdgeInput:
 
 @dataclass
 class MemoryRecord:
+    """A persisted memory record representing a knowledge entry."""
+
     id: str
     kind: str
     scope: str
