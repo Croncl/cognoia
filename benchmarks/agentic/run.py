@@ -7,6 +7,7 @@ Main metric: tokens per correct answer. Also cost, turns, tool calls, time.
         --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
     python benchmarks/agentic/run.py run tasks.toml --resume runs/<stamp> [--only rumen-] [--max-sessions 4]
     python benchmarks/agentic/run.py summary runs/<stamp>
+    python benchmarks/agentic/run.py regrade tasks.toml runs/<stamp>   # after fixing expect/reject
     # /cg with and without `effort: low`: two arms, the old command from a venv of an older commit
     python benchmarks/agentic/run.py run tasks.toml --cg --arm cg-low --arm cg-default=/path/venv/bin \\
         --only rumen-locate-repair --reps 3 --model sonnet
@@ -336,6 +337,31 @@ def _table(title: str, groups: dict[str, list[dict]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def regrade(tasks: list[dict], out_dir: Path) -> int:
+    """Grade the stored answers again with the current `expect`/`reject` patterns (no sessions).
+
+    For a pattern that was wrong, not for changed code: `check_cmd` tasks need their workspace
+    and are left as they are. The old results are kept as results.jsonl.bak.
+    """
+    by_id = {t["id"]: t for t in tasks}
+    path = out_dir / "results.jsonl"
+    recs = [json.loads(line) for line in path.read_text().splitlines() if line]
+    changed = 0
+    for r in recs:
+        t = by_id.get(r["task"])
+        if t is None or "check_cmd" in t:
+            continue
+        now = is_correct(t, r.get("answer") or "")
+        if now != r.get("correct"):
+            changed += 1
+            r["correct"] = now
+    shutil.copyfile(path, path.with_suffix(".jsonl.bak"))
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    print(f"{changed} of {len(recs)} answers changed grade")
+    summary(out_dir)
+    return 0
+
+
 def summary(out_dir: Path) -> None:
     recs = [json.loads(line) for line in (out_dir / "results.jsonl").read_text().splitlines() if line]
     meta = json.loads((out_dir / "meta.json").read_text())
@@ -379,12 +405,17 @@ def main() -> int:
     r.add_argument("--init-arg", action="append", help="extra `cognoia init` arg, e.g. --init-arg=--no-vec")
     s = sub.add_parser("summary")
     s.add_argument("run_dir", type=Path)
+    g = sub.add_parser("regrade", help="grade stored answers again after fixing a task's patterns")
+    g.add_argument("tasks", type=Path)
+    g.add_argument("run_dir", type=Path)
     a = ap.parse_args()
 
     if a.cmd == "summary":
         summary(a.run_dir)
         return 0
     tasks = load_tasks(a.tasks)
+    if a.cmd == "regrade":
+        return regrade(tasks, a.run_dir)
     if a.cmd == "validate":
         return validate(tasks)
     if a.only:  # exact ids or prefixes, e.g. --only rumen-

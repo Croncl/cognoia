@@ -248,11 +248,14 @@ class CognoiaToolService:
             primary = nodes[0]
             primary_id = primary["id"]
 
-            # BFS neighbors up to `depth`, suppressing god-node hubs unless target itself
+            # BFS neighbors up to `depth`. A hub (degree >= hub_degree_threshold) is listed when it
+            # is a direct neighbor, since a real caller can be heavily used itself (a CLI command
+            # or MCP tool called from many tests), but the walk never goes through it, and hubs
+            # further away are dropped: they would flood the list with unrelated symbols.
             neighbors: list[dict[str, Any]] = []
             visited = {primary_id}
             frontier = [primary_id]
-            for _ in range(depth):
+            for level in range(depth):
                 next_frontier: list[str] = []
                 for nid in frontier:
                     if nid not in graph:
@@ -261,7 +264,8 @@ class CognoiaToolService:
                         if nbr in visited:
                             continue
                         visited.add(nbr)
-                        if graph.degree(nbr) >= self.hub_degree_threshold:
+                        is_hub = graph.degree(nbr) >= self.hub_degree_threshold
+                        if is_hub and level > 0:
                             continue
                         ndata = graph.nodes[nbr]
                         edge_data = graph.get_edge_data(nid, nbr) or graph.get_edge_data(nbr, nid) or {}
@@ -278,7 +282,8 @@ class CognoiaToolService:
                                 "direction": direction,
                             }
                         )
-                        next_frontier.append(nbr)
+                        if not is_hub:
+                            next_frontier.append(nbr)
                 frontier = next_frontier
 
             # Collect memories anchored to target or its file
@@ -372,6 +377,11 @@ class CognoiaToolService:
                     res["omitted"] = (
                         f"{len(nbr_items) - n_nbrs} neighbors over token_budget={budget}; "
                         "pass a larger token_budget to see them"
+                    )
+                elif len(neighbors) > len(nbr_items):
+                    res["omitted"] = (
+                        f"{len(neighbors) - len(nbr_items)} more neighbors past the first "
+                        f"{len(nbr_items)}; trace_path or graph_overview(mode='module') show the rest"
                     )
                 return res
 

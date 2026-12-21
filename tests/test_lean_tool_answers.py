@@ -72,3 +72,29 @@ def test_inspect_context_with_memory_id_returns_full_body(tmp_path):
     assert out["memory"]["id"] == mid
     assert why.strip() in out["memory"]["body"]
     assert out["memory"]["targets"] == []
+
+
+def test_a_heavily_used_direct_caller_is_still_listed(tmp_path: Path) -> None:
+    """A CLI command or MCP tool is called from many tests, so its degree passes the hub
+    threshold; it must still show up as a caller of what it calls (benchmark 2026-12-21:
+    inspect_context(build_protocol_body) listed only the tests, and the agent grepped again)."""
+    repo = pygit2.init_repository(str(tmp_path), initial_head="main")
+    save_config(tmp_path, CFG)
+    ensure_gitignore_entries(tmp_path)
+    users = "\n\n".join(f"def test_{i}():\n    return remember()" for i in range(14))
+    (tmp_path / "app.py").write_text(
+        "def build_body():\n    return 'x'\n\n\ndef remember():\n    return build_body()\n\n\n"
+        f"{users}\n\n\ndef far_user():\n    return remember()\n",
+        encoding="utf-8",
+    )
+    idx = repo.index
+    idx.add_all()
+    idx.write()
+    repo.create_commit("HEAD", SIG, SIG, "base", idx.write_tree(), [])
+    index_repository(tmp_path, enable_vec=False, cfg=CFG)
+    svc = CognoiaToolService(tmp_path, embedder=FakeMultiRepEmbedder(dim=8), hub_degree_threshold=12)
+
+    res = svc.inspect_context("build_body", depth=2, token_budget=5000)
+    lines = res["neighbors"]["app.py"]
+    assert any(n.startswith("<-CALLS remember") for n in lines)  # direct caller kept, though a hub
+    assert not any("far_user" in n or "test_" in n for n in lines)  # the walk does not go through it

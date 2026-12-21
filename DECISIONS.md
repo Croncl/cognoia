@@ -962,6 +962,14 @@
 - **Rejeitado:** um menu interativo com uma biblioteca nova (questionary): uma pergunta sim/não por passo, com `typer.confirm`, basta e não traz dependência. Atualizar sozinho em segundo plano também foi descartado: o `git pull` e o `init` mudam arquivos dos projetos, então a pessoa precisa ver o que vai acontecer.
 - **Verificação:** `tests/test_upgrade.py` cobre a leitura dos recibos (editável, git, pacote, ausente), os comandos de cada caso com extras, o registro e a varredura (worktree não conta), o `init` mantendo a escolha dos hooks, o `init` registrando o projeto, o `--dry-run` sem rodar nada (e os extras entre colchetes escapados no Rich), a ordem comando → projetos e a parada quando o comando falha. Suíte: 338 testes. Nesta máquina, `cognoia upgrade --dry-run --scan /mnt/MeuBox_XRay/Projetos` lista os 4 projetos.
 
+### ADR-086 — `inspect_context` Lista Vizinhos Diretos Mesmo Quando São Hubs
+
+- **Data:** 2026-12-21
+- **Problema:** no benchmark de 2026-12-21 (`runs/20261221-080211`), o braço Cognoia gastou 33% a mais na tarefa "quem chama `build_protocol_body`". Ele chamava `inspect_context` e mesmo assim fazia um grep a mais. Motivo: a busca por vizinhos descartava qualquer vizinho com grau ≥ `hub_degree_threshold` (12), e os dois chamadores reais, `cli/memory.py::remember` (grau 53) e `CognoiaToolService.remember` (grau 71), têm grau alto porque **são muito chamados** pelos testes e pelo MCP. A resposta mostrava só os dois testes, sem nenhum aviso de `omitted`.
+- **Decisão:** um hub é listado quando é vizinho **direto** do alvo. A busca nunca passa por ele, e hubs mais distantes (depth ≥ 2) continuam fora, que é o que o filtro sempre quis evitar: encher a lista com símbolos sem relação. Quando há mais vizinhos que os 15 exibidos, `omitted` agora diz quantos ficaram de fora e onde vê-los (antes só avisava o corte por `token_budget`).
+- **Rejeitado:** subir o limiar. Ele esconderia o mesmo tipo de chamador em projetos maiores e deixaria passar hubs de verdade na expansão.
+- **Verificação:** `test_a_heavily_used_direct_caller_is_still_listed` (falha sem a correção). Neste repositório, `inspect_context(build_protocol_body)` passou de 2 para 4 chamadores. Medição no benchmark: ver `benchmarks/agentic/NEXT_STEPS.md`.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).
