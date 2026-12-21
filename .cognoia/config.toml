@@ -34,7 +34,7 @@ ignore_patterns = [
 layers = []
 worktree_shared_memory = true
 questboard = true
-quest_agent_cmd = "qwen --yolo --safe-mode -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
+quest_agent_cmd = "qwen --yolo --safe-mode --auth-type openai -m qwen3.5-4b-32k:latest --openai-base-url http://localhost:11434/v1 --openai-api-key ollama {prompt}"
 quest_test_cmd = '''py="$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/bin/python"; [ -x "$py" ] || py="$HOME/.venvs/cognoia/bin/python"; env -u VIRTUAL_ENV PYTHONPATH=src "$py" -m pytest -q'''
 quest_timeout_min = 30
 quest_context_tokens = 32768
