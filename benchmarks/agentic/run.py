@@ -146,6 +146,10 @@ def sh(cmd: list[str], cwd: Path, env: dict | None = None) -> None:
 def arm_env(bin_dir: str | None) -> dict:
     env = dict(os.environ)
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    # The arms must not see this machine's user config (ADR-087): it would add the questboard tool
+    # and other agents to the measured sessions. Nor register the copies for `cognoia upgrade`.
+    env["COGNOIA_USER_CONFIG"] = os.devnull
+    env["COGNOIA_PROJECTS_FILE"] = str(Path(tempfile.gettempdir()) / "cognoia-bench-projects.json")
     if bin_dir:
         env["PATH"] = str(Path(bin_dir).expanduser().resolve()) + os.pathsep + env["PATH"]
     return env
