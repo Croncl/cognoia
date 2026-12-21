@@ -378,17 +378,21 @@ class TabPresence:
         self.never_opened_after = never_opened_after
 
     def ping(self, tab: str) -> None:
+        """Record that viewer tab `tab` is alive now (heartbeat); clears the empty-since timer."""
         with self._lock:
             self._tabs[tab] = self._clock()
             self._empty_since = None
 
     def bye(self, tab: str) -> None:
+        """Mark `tab` as closed; starts the grace countdown once no tabs remain."""
         with self._lock:
             self._tabs.pop(tab, None)
             if not self._tabs:
                 self._empty_since = self._clock()
 
     def should_stop(self) -> bool:
+        """True when the server can stop: last tab closed past the grace period, or no tab
+        ever connected. Prunes tabs that stopped pinging."""
         now = self._clock()
         with self._lock:
             for tab, seen in list(self._tabs.items()):
@@ -413,6 +417,8 @@ def make_viewer_handler(
         return (parse_qs(urlparse(path).query).get("tab") or ["default"])[0][:64]
 
     class ViewerHandler(BaseHTTPRequestHandler):
+        """Serves the viewer page and its JSON/SVG API endpoints for the bound repository."""
+
         def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
@@ -433,6 +439,7 @@ def make_viewer_handler(
             return True
 
         def do_POST(self) -> None:  # navigator.sendBeacon uses POST
+            """Drain the request body, then handle ping/bye beacons; other POSTs get 404."""
             length = int(self.headers.get("Content-Length") or 0)
             if length:
                 self.rfile.read(length)
@@ -440,6 +447,7 @@ def make_viewer_handler(
                 self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def do_GET(self) -> None:
+            """Serve the viewer page, presence pings, and the read-only JSON/SVG API routes."""
             if self._presence():
                 return
             if self.path == "/" or self.path.startswith("/?"):
@@ -535,6 +543,7 @@ def make_viewer_handler(
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def log_message(self, format: str, *args: object) -> None:
+            """Silence the default per-request logging so the console stays quiet."""
             return
 
     return ViewerHandler
@@ -542,6 +551,7 @@ def make_viewer_handler(
 
 class _ViewerServer(ThreadingHTTPServer):
     def handle_error(self, request: Any, client_address: Any) -> None:
+        """Swallow BrokenPipe/ConnectionReset (a tab left mid-response); report real failures."""
         # A tab closed or reloaded mid-response (BrokenPipe/ConnectionReset) is normal for
         # a local viewer; only print tracebacks for real failures.
         if isinstance(sys.exc_info()[1], ConnectionError):
