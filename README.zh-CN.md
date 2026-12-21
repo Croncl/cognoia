@@ -390,8 +390,11 @@ cognoia sync export                  # 可读的 JSONL（.cognoia/memories.jsonl
 cognoia sync export --format chunks  # 只追加的 gzip 分块（.cognoia/chunks/），无合并冲突
 cognoia sync import                  # 导入 JSONL 和分块（如果存在）
 
-# 安装增量 git hooks
+# 安装增量 git hooks（若设置了 core.hooksPath，则安装到该目录）
 cognoia hooks git install
+# 项目位于 exFAT/FAT/NTFS（无执行权限位）时 Git 会跳过 hooks，命令会提示并以 1 退出。
+# 把 hooks 放到其他磁盘后重新安装：
+#   git config core.hooksPath ~/.local/share/cognoia/hooks/<项目> && cognoia hooks git install
 
 # 配置智能体（claudecode | codex | cursor | gemini | antigravity | qwen）
 cognoia setup claudecode

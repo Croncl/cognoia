@@ -924,6 +924,20 @@
 - **Histórico:** os arquivos foram movidos com `git mv`; `git log --follow src/cognoia/quests/board.py` mostra o histórico de antes. O `cli.py` foi dividido, e nenhuma parte guarda metade do original, então o Git não liga o histórico sozinho: use `git log -- src/cognoia/cli.py` (o caminho antigo). Memórias ancoradas nos caminhos antigos ficam `stale`/`needs_review` na próxima indexação e são revalidadas como de costume.
 - **Verificação:** suíte completa (319 testes) e `ruff check` sem erros, antes e depois de cada passo; `cognoia --help` lista os mesmos 23 comandos e grupos do master; `python -m cognoia.cli quest --help` e `cognoia doctor --health` rodam. O `benchmarks/agentic/tasks.example.toml` passou a citar `cli/agents.py` e `cli/memory.py`.
 
+### ADR-083 — Git Hooks em `core.hooksPath` e Aviso Quando o Git Não Vai Rodá-los
+
+- **Data:** 2026-12-21
+- **Problema:** neste projeto, num disco exFAT (`fmask=0133`), os Git hooks do Cognoia nunca rodaram. O exFAT não guarda o bit de execução: o `chmod` do `install_git_hooks` não dá erro, mas também não tem efeito, e o Git pula hook não executável sem avisar (só um `hint` quando `advice.ignoredHook` está ligado). Mesmo assim, `cognoia hooks git install` dizia "Installed 3 git hooks" e o `init` mostrava "the index updates by itself". O índice só se atualizava com `cognoia index` à mão. Além disso, o Cognoia escrevia sempre em `.git/hooks` e ignorava o `core.hooksPath`, então a saída normal (apontar o Git para uma pasta em outro disco) também não funcionava.
+- **Decisão:**
+  - `git_bridge/hooks.py`: `_resolve_hooks_dir` usa `core.hooksPath` quando está definido (com `~` expandido; um caminho relativo parte da raiz da árvore de trabalho, como no Git). Sem ele, continua `.git/hooks`. `install` e `uninstall` usam a mesma pasta.
+  - `not_executable(paths)` devolve os hooks que o Git vai pular (`os.access(..., X_OK)`), e `NOEXEC_HINT` explica a saída.
+  - `cognoia hooks git install` mostra onde escreveu e, se os hooks não forem executáveis, avisa e sai com 1.
+  - `cognoia init` não diz mais "installed" nesse caso. O checklist ganha `git_hooks_problem`, que mostra "Git hooks installed but not executable" com a dica.
+- **Nesta máquina:** `git config core.hooksPath ~/.local/share/cognoia/hooks/cognoia` (ext4) e os hooks reinstalados lá. O venv do projeto também não funciona no exFAT (o `python` do venv é um symlink), por isso fica em `~/.venvs/cognoia`. O `.vscode/settings.json` local (fora do Git) passa `UV_PROJECT_ENVIRONMENT` ao terminal e aponta o interpretador para lá.
+- **Rejeitado:** copiar o script do hook em vez de chamá-lo, ou executá-lo via `bash` por um wrapper em `.git/hooks`. Em exFAT o wrapper também não seria executável. O `core.hooksPath` é o mecanismo do próprio Git para isso.
+- **Limite:** o `core.hooksPath` vale para o repositório inteiro, então hooks de outras ferramentas que estejam em `.git/hooks` deixam de rodar. Quem tiver outros hooks precisa movê-los também. Também fica faltando uma verificação no `doctor`.
+- **Verificação:** `tests/test_git_hooks_path.py` cobre o padrão `.git/hooks`, o `core.hooksPath` absoluto com `~` e o relativo, `uninstall` na mesma pasta, `not_executable`, a saída 1 do `hooks git install` e a linha do checklist. Suíte: 326 testes. No exFAT de verdade, `hooks git install` saiu com 1 e a mensagem. Com o `core.hooksPath` em ext4, instalou hooks `-rwxrwxr-x`.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

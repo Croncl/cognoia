@@ -305,7 +305,7 @@ Cognoia **never changes your code**: it only reads files to build the graph. The
 | `.claude/skills/cognoia/SKILL.md` | `setup claudecode` | optional |
 | `COGNOIA` block in `CLAUDE.md` | `setup claudecode` | yes (a project rule, no machine paths) |
 | `.claude/commands/cg.md` | `setup claudecode` | yes (a project command, no machine paths) |
-| `COGNOIA HOOK` blocks in `.git/hooks/post-commit`, `post-checkout`, `post-merge` | `hooks git install` | no (they live outside Git) |
+| `COGNOIA HOOK` blocks in `.git/hooks/post-commit`, `post-checkout`, `post-merge` (or the `core.hooksPath` folder) | `hooks git install` | no (they live outside Git) |
 
 `setup` **adds** its hooks and MCP server to those the project already has; nothing of yours is deleted.
 
@@ -764,8 +764,11 @@ cognoia sync export                  # readable JSONL (.cognoia/memories.jsonl)
 cognoia sync export --format chunks  # append-only gzip chunks (.cognoia/chunks/), no merge conflicts
 cognoia sync import                  # imports JSONL and chunks, if present
 
-# Installs incremental git hooks
+# Installs incremental git hooks (into core.hooksPath when it is set)
 cognoia hooks git install
+# Project on exFAT/FAT/NTFS (no execute bit): Git skips the hooks, so the command warns and exits 1.
+# Put the hooks on another disk and reinstall:
+#   git config core.hooksPath ~/.local/share/cognoia/hooks/<project> && cognoia hooks git install
 
 # Configures agents (claudecode | codex | cursor | gemini | antigravity | qwen | roo | cline)
 cognoia setup claudecode

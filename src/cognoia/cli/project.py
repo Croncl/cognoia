@@ -32,7 +32,12 @@ from cognoia.config import (
     save_config,
 )
 from cognoia.git_bridge.diff import get_git_context
-from cognoia.git_bridge.hooks import install_git_hooks, uninstall_git_hooks
+from cognoia.git_bridge.hooks import (
+    NOEXEC_HINT,
+    install_git_hooks,
+    not_executable,
+    uninstall_git_hooks,
+)
 from cognoia.health import run_health_check
 from cognoia.memory_engine.embeddings import resolve_backend
 from cognoia.memory_engine.safety import (
@@ -133,8 +138,13 @@ def init(
     # (new skill/hook versions), adding the requested one only if none is configured yet.
     configure_agents(root, wanted if not configured_agents(root) else None)
     hooks_ok: bool | None = None
+    hooks_problem: str | None = None
     if git_hooks:
-        hooks_ok = _install_git_hooks_quietly(root)
+        hooks = _install_git_hooks_quietly(root)
+        if hooks and not_executable(hooks):
+            hooks_problem = NOEXEC_HINT  # written, but Git would skip them (ADR-083)
+        elif hooks is not None:
+            hooks_ok = True
     with CognoiaDB(root, enable_vec=False) as db:
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
         profile = project_profile(db, summary.branch)
@@ -149,18 +159,18 @@ def init(
         unverified=len(unverified),
         profile=profile,
         vec_backend=resolve_backend(cfg),
+        git_hooks_problem=hooks_problem,
     ):
         mark = "[green]✓[/green]" if step.done else "[yellow]![/yellow]"
         console.print(f" {mark} {escape(step.text)}")
 
 
-def _install_git_hooks_quietly(root: Path) -> bool | None:
-    """Install Git hooks; None when this is not a Git repository."""
+def _install_git_hooks_quietly(root: Path) -> list[Path] | None:
+    """Install Git hooks and return their paths; None when this is not a Git repository."""
     try:
-        install_git_hooks(root)
+        return install_git_hooks(root)
     except Exception:  # noqa: BLE001 - not a git repo (or hooks dir not writable)
         return None
-    return True
 
 
 @app.command()
@@ -374,10 +384,19 @@ def doctor(
 def git_hooks_install(
     path: RepoPathOption = Path("."),
 ) -> None:
-    """Install incremental `post-commit`, `post-checkout`, and `post-merge` git hooks."""
+    """Install incremental `post-commit`, `post-checkout`, and `post-merge` git hooks.
+
+    They go to `core.hooksPath` when set. Exits with 1 if Git could not run them (ADR-083).
+    """
     root = resolve_root(path)
     installed = install_git_hooks(root)
-    console.print(f"[green]Installed {len(installed)} git hooks.[/green]")
+    where = installed[0].parent if installed else root
+    skipped = not_executable(installed)
+    if skipped:
+        console.print(f"[yellow]Wrote {len(installed)} git hooks in {where}, but they are not executable.[/yellow]")
+        console.print(escape(NOEXEC_HINT))
+        raise typer.Exit(1)
+    console.print(f"[green]Installed {len(installed)} git hooks[/green] in {where}.")
 
 
 @git_hooks_app.command("uninstall")

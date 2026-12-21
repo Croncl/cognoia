@@ -153,8 +153,12 @@ def checklist(
     unverified: int,
     profile: dict[str, int] | None = None,
     vec_backend: str | None = None,
+    git_hooks_problem: str | None = None,
 ) -> list[Step]:
-    """Status lines printed by `init`; `vec_backend` is `resolve_backend(cfg)` (None: none installed)."""
+    """Status lines printed by `init`; `vec_backend` is `resolve_backend(cfg)` (None: none installed).
+
+    `git_hooks_problem` is set when the hooks were written but Git will not run them (ADR-083).
+    """
     steps: list[Step] = [Step(True, f"Index ready: {nodes} symbols.")]
     if agents:
         steps.append(Step(True, f"Agent setup up to date: {', '.join(agents)} (skill, MCP server, hooks)."))
@@ -168,6 +172,8 @@ def checklist(
         steps.append(Step(True, "Git hooks installed: the index updates by itself after commits and checkouts."))
     elif git_hooks is False:
         steps.append(Step(False, "Git hooks not installed. Optional: cognoia hooks git install"))
+    if git_hooks_problem:
+        steps.append(Step(False, f"Git hooks installed but not executable. {git_hooks_problem}"))
 
     leaking = committable_local_files(root, agents)
     if leaking:

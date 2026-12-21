@@ -1,7 +1,14 @@
-"""Install and manage incremental Git hooks (`post-commit`, `post-checkout`, `post-merge`)."""
+"""Install and manage incremental Git hooks (`post-commit`, `post-checkout`, `post-merge`).
+
+Hooks go where Git looks for them: `core.hooksPath` when it is set, `.git/hooks` otherwise
+(ADR-083). Git silently skips a hook that is not executable, and some filesystems (exFAT, FAT,
+NTFS mounted on Linux) cannot store the execute bit, so `not_executable` tells callers when
+the hooks they just installed will never run.
+"""
 
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -12,13 +19,36 @@ START_MARKER = "# --- COGNOIA HOOK START ---"
 END_MARKER = "# --- COGNOIA HOOK END ---"
 
 
+NOEXEC_HINT = (
+    "Git will skip them: this filesystem cannot mark files executable (exFAT, FAT or NTFS). "
+    "Point Git at a hooks folder on another disk, then reinstall: "
+    "git config core.hooksPath ~/.local/share/cognoia/hooks/<project> && cognoia hooks git install"
+)
+
+
 def _resolve_hooks_dir(repo_root: Path) -> Path:
+    """The folder Git runs hooks from: `core.hooksPath` if set, else `<git dir>/hooks`.
+
+    Like Git, a relative `core.hooksPath` is taken from the working tree root and `~` is expanded.
+    """
     repo = open_repository(repo_root)
     if repo is None:
         raise RuntimeError(f"Not a git repository: {repo_root}")
-    hooks_dir = Path(repo.path) / "hooks"
+    # pygit2.Config has no .get(), so test membership first.
+    configured = repo.config["core.hooksPath"] if "core.hooksPath" in repo.config else ""  # noqa: SIM401
+    if configured:
+        hooks_dir = Path(configured).expanduser()
+        if not hooks_dir.is_absolute():
+            hooks_dir = Path(repo.workdir or repo_root) / hooks_dir
+    else:
+        hooks_dir = Path(repo.path) / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
     return hooks_dir
+
+
+def not_executable(paths: list[Path]) -> list[Path]:
+    """The hooks among `paths` that Git will not run because they are not executable."""
+    return [p for p in paths if not os.access(p, os.X_OK)]
 
 
 def _hook_snippet(hook_name: str) -> str:
