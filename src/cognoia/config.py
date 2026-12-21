@@ -111,7 +111,7 @@ class CognoiaConfig:
 
     @property
     def team_mode(self) -> bool:
-        """True when the project is in team mode (shared memory, quest roles)."""
+        """True when the project's mode is "team"."""
         return self.mode == "team"
 
     @property
@@ -223,7 +223,7 @@ def memories_jsonl_path(repo_root: Path) -> Path:
 
 
 def memory_chunks_dir(repo_root: Path) -> Path:
-    """Path to the project's `.cognoia/chunks/` directory (document chunk cache)."""
+    """Path to the project's `.cognoia/chunks/` directory (incremental gzip memory exports)."""
     return cognoia_dir(repo_root) / "chunks"
 
 
