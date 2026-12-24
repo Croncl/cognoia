@@ -209,6 +209,8 @@ def index(
         f"deleted={summary.files_deleted} nodes={summary.nodes_total} edges={summary.edges_total}"
         + (f" vectors_reused={summary.vectors_reused}" if summary.vectors_reused else "")
     )
+    if summary.memories_moved:
+        console.print(f"[green]Anchors:[/green] {summary.memories_moved} memories followed code that moved.")
     if summary.stale_triggered or summary.needs_review_triggered:
         console.print(
             f"[yellow]Staleness alerts:[/yellow] stale={summary.stale_triggered}, "

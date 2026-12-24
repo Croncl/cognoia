@@ -20,7 +20,7 @@ from cognoia.ast_engine.refresh import RefreshResult, refresh_working_tree
 from cognoia.config import cognoia_dir, load_config
 from cognoia.git_bridge.diff import get_git_context
 from cognoia.health import run_health_check
-from cognoia.memory_engine.anchors import resolve_anchors
+from cognoia.memory_engine.anchors import anchor_links
 from cognoia.memory_engine.embeddings import EmbedderProtocol, get_embedder
 from cognoia.memory_engine.lifecycle import (
     get_history,
@@ -31,6 +31,7 @@ from cognoia.memory_engine.lifecycle import (
     supersede_memory,
 )
 from cognoia.memory_engine.protocol import (
+    SESSION_KIND,
     build_protocol_body,
     compare_memories,
     judge_memories,
@@ -290,12 +291,15 @@ class CognoiaToolService:
             active_memories: list[dict[str, Any]] = []
             staleness_alerts: list[dict[str, Any]] = []
             seen_mems: set[str] = set()
-            lookup_ids = [n["id"] for n in nodes] + [f"{git_ctx.branch}:{primary['file_path']}::<file>"]
+            lookup_ids = [n["id"] for n in nodes] + [
+                f"{git_ctx.branch}:{primary['file_path']}::<file>",
+                primary["file_path"],  # `module` memories are anchored by path (ADR-089)
+            ]
             trust = load_trust(db)
             for tid in dict.fromkeys(lookup_ids):
                 for m in db.get_memories_for_target(tid):
-                    if m["id"] in seen_mems:
-                        continue
+                    if m["id"] in seen_mems or m["kind"] == SESSION_KIND:
+                        continue  # a handoff lists the files it touched; it is not about them
                     seen_mems.add(m["id"])
                     verified = trust.is_trusted(m)
                     entry = {
@@ -681,11 +685,9 @@ class CognoiaToolService:
             return {"error": "Provide `body` or the protocol fields what/why/where/learned."}
 
         git_ctx = get_git_context(self.repo_root)
-        target_kind = "file" if scope == "module" else "node"
         with self._open_db() as db:
             self._refresh(db, git_ctx.branch)  # anchors may be symbols created minutes ago
-            anchor_ids, unknown = resolve_anchors(db, git_ctx.branch, targets or [], scope=scope)
-            links = [{"target_id": t, "target_kind": target_kind, "relation": "ABOUT"} for t in anchor_ids]
+            links, unknown = anchor_links(db, git_ctx.branch, targets or [], scope=scope)
             try:
                 mem_id = store_memory(
                     db,

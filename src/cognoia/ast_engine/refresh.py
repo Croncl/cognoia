@@ -20,6 +20,7 @@ from pathlib import Path
 
 from cognoia.ast_engine.detect import DiscoveredFile, compute_sha256_bytes, discover_single_file
 from cognoia.ast_engine.extract import extract_file
+from cognoia.ast_engine.moves import note_removed, settle_removed
 from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
 from cognoia.config import CognoiaConfig, load_ignore_spec
@@ -35,7 +36,8 @@ def _flag_for_review(db: CognoiaDB, node_ids: list[str]) -> None:
     """Uncommitted edits only *suggest* review: a half-typed file can lose symbols for a moment.
 
     The full index would mark a memory `stale` when its symbol disappears; here that would
-    fire on every syntax error mid-edit, so changed or missing anchors become `needs_review`.
+    fire on every syntax error mid-edit, so changed anchors become `needs_review` (missing ones
+    too, in `settle_removed`, unless the symbol is found where it moved to).
     """
     for node_id in node_ids:
         db.mark_memories_for_node(node_id, "needs_review")
@@ -110,7 +112,11 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     commits the old one over it: A's next search misses what A just wrote. So the write lock is
     taken first (BEGIN IMMEDIATE), and a file whose content on disk no longer matches what was
     read is not stored (it goes to `failed`, which the refresh reports as stale). Whoever wrote
-    it refreshes after writing, waits for this lock, and stores the current version."""
+    it refreshes after writing, waits for this lock, and stores the current version.
+
+    BEGIN IMMEDIATE also locks the attached memory.db, and memories are written through another
+    connection: flagging one in here waited 5 s for our own lock and then lost the whole refresh.
+    Memories are therefore touched only after the commit (ADR-089)."""
 
     if not db.struct_conn.in_transaction:
         db.struct_conn.execute("BEGIN IMMEDIATE")
@@ -119,6 +125,8 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     direct_edges: list[CodeEdgeInput] = []
     done: list[str] = []
     failed: list[str] = []
+    added: set[str] = set()
+    changed: list[str] = []
     for item in items:
         try:
             extraction = extract_file(branch, item)
@@ -131,12 +139,19 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
         prev = stored.get(item.rel_path)
         if prev is not None:
             new_by_id = {n.id: n for n in extraction.nodes}
-            _flag_for_review(db, [
-                nid for nid, old in db.get_nodes_for_file(int(prev["id"])).items()
-                if nid not in new_by_id
-                or (old["signature_hash"], old["body_hash"])
+            old_nodes = db.get_nodes_for_file(int(prev["id"]))
+            changed.extend(
+                nid for nid, old in old_nodes.items()
+                if nid in new_by_id
+                and (old["signature_hash"], old["body_hash"])
                 != (new_by_id[nid].signature_hash, new_by_id[nid].body_hash)
-            ])
+            )
+            note_removed(
+                db, branch, item.rel_path, {k: v for k, v in old_nodes.items() if k not in new_by_id}
+            )
+            added.update(new_by_id.keys() - old_nodes.keys())
+        else:
+            added.update(n.id for n in extraction.nodes)
         file_id = db.upsert_file(
             branch=branch,
             path=item.rel_path,
@@ -156,6 +171,9 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     if done:
         link_queries(db, branch)
     db.commit_structure()
+    _flag_for_review(db, changed)
+    settle_removed(db, branch, db.repo_root, added=added, committed=False)
+    db.commit_structure()
     return done, failed
 
 
@@ -174,8 +192,11 @@ def refresh_working_tree(repo_root: Path, db: CognoiaDB, branch: str, cfg: Cogno
         return result
 
     try:
+        stored = db.get_files_map(branch)
         for rel in deleted:
-            _flag_for_review(db, db.delete_file(branch, rel))
+            if rel in stored:
+                note_removed(db, branch, rel, db.get_nodes_for_file(int(stored[rel]["id"])))
+            db.delete_file(branch, rel)
             result.deleted.append(rel)
         refreshed, failed = store_items(db, branch, items)
         result.refreshed.extend(refreshed)

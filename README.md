@@ -809,6 +809,7 @@ cognoia remember --kind constraint --title "Validar tenant" \
   --target "main:src/auth.py::refresh_token"
 
 # Lista memórias stale ou needs_review
+# (código que só mudou de arquivo ou de classe não entra: a âncora vai junto, ADR-089)
 cognoia stale
 
 # Exporta/importa memórias para versionamento em equipe

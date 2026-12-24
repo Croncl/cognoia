@@ -383,6 +383,7 @@ cognoia remember --kind constraint --title "Validate tenant" \
   --target "main:src/auth.py::refresh_token"
 
 # 列出 stale 或 needs_review 的记忆
+#（仅移动到其他文件或类的代码不会列出：锚点会随之移动，ADR-089）
 cognoia stale
 
 # 导出/导入记忆，用于团队版本管理

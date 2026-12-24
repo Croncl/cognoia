@@ -5,7 +5,9 @@ A mixin of `CognoiaDB`: use it through `CognoiaDB`, never alone.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Iterable
 
 from cognoia.storage.base import StoreBase
 from cognoia.storage.records import CodeEdgeInput, CodeNodeInput, _sanitize_fts_query, utc_now_iso
@@ -374,6 +376,23 @@ class CodeGraphStore(StoreBase):
             """,
             (node_id,),
         ).fetchone()
+
+    def existing_node_ids(self, ids: list[str]) -> set[str]:
+        """Those of `ids` that are in the graph."""
+        rows = self.struct_conn.execute(
+            "SELECT id FROM code_nodes WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)
+        ).fetchall()
+        return {r["id"] for r in rows}
+
+    def nodes_with_body(self, branch: str, body_hashes: Iterable[str]) -> list[sqlite3.Row]:
+        """Nodes of `branch` (id, kind, body_hash) whose code has one of these hashes."""
+        return self.struct_conn.execute(
+            """
+            SELECT id, kind, body_hash FROM code_nodes
+            WHERE branch = ? AND body_hash IN (SELECT value FROM json_each(?))
+            """,
+            (branch, json.dumps(sorted(body_hashes))),
+        ).fetchall()
 
     @staticmethod
     def _path_filter(column: str, path_prefix: str | None) -> tuple[str, list[str]]:

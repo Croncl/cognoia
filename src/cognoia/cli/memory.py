@@ -16,7 +16,7 @@ from cognoia.config import (
     memory_chunks_dir,
 )
 from cognoia.git_bridge.diff import get_git_context
-from cognoia.memory_engine.anchors import resolve_anchors
+from cognoia.memory_engine.anchors import anchor_links
 from cognoia.memory_engine.embeddings import get_embedder
 from cognoia.memory_engine.lifecycle import (
     latest_session_summary,
@@ -96,11 +96,9 @@ def remember(
     cfg = load_config(root)
     git_ctx = get_git_context(root)
     embedder = get_embedder(cfg)
-    target_kind = "file" if scope == "module" else "node"
 
     with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
-        anchor_ids, unknown = resolve_anchors(db, git_ctx.branch, target or [], scope=scope)
-        links = [{"target_id": t, "target_kind": target_kind, "relation": relation} for t in anchor_ids]
+        links, unknown = anchor_links(db, git_ctx.branch, target or [], scope=scope, relation=relation)
         try:
             mem_id = store_memory(
                 db,

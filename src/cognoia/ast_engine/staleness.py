@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass, field
 
 from cognoia.storage.db import CodeNodeInput, CognoiaDB
@@ -11,6 +12,7 @@ from cognoia.storage.db import CodeNodeInput, CognoiaDB
 class StalenessReport:
     stale_memory_ids: list[str] = field(default_factory=list)
     needs_review_memory_ids: list[str] = field(default_factory=list)
+    removed: dict[str, sqlite3.Row] = field(default_factory=dict)  # nodes no longer in the file
 
 
 def evaluate_file_staleness(
@@ -21,7 +23,8 @@ def evaluate_file_staleness(
     """Compare previous AST hashes against `new_nodes` and flag anchored memories.
 
     Rules:
-    - `signature_hash` changed or symbol removed -> anchored memories become `stale`.
+    - `signature_hash` changed -> anchored memories become `stale`.
+    - symbol gone from the file -> only listed in `removed`: it may have moved (ADR-089).
     - `signature_hash` unchanged, `body_hash` changed -> anchored memories become `needs_review`.
     - `scope = 'global'` memories are never automatically invalidated.
     """
@@ -35,7 +38,7 @@ def evaluate_file_staleness(
     for node_id, old_row in old_nodes.items():
         new_node = new_by_id.get(node_id)
         if new_node is None:
-            report.stale_memory_ids.extend(db.mark_memories_for_node(node_id, "stale"))
+            report.removed[node_id] = old_row
             continue
 
         if old_row["signature_hash"] != new_node.signature_hash:
@@ -44,11 +47,3 @@ def evaluate_file_staleness(
             report.needs_review_memory_ids.extend(db.mark_memories_for_node(node_id, "needs_review"))
 
     return report
-
-
-def mark_deleted_nodes_stale(db: CognoiaDB, deleted_node_ids: list[str]) -> list[str]:
-    """Mark memories anchored to deleted nodes as `stale`."""
-    stale_ids: list[str] = []
-    for node_id in deleted_node_ids:
-        stale_ids.extend(db.mark_memories_for_node(node_id, "stale"))
-    return stale_ids

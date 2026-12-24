@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pygit2
@@ -62,6 +63,21 @@ def test_query_sees_uncommitted_edits_and_new_files(tmp_path: Path) -> None:
     with CognoiaDB(tmp_path, config=CFG, enable_vec=False) as db:
         files = db.get_files_map("main")
     assert not any(str(r["file_hash"]).startswith(refresh.LITE_PREFIX) for r in files.values())
+
+
+def test_editing_a_symbol_with_a_memory_neither_waits_nor_loses_the_refresh(tmp_path: Path) -> None:
+    # flagging the memory waited 5 s for the refresh's own lock, then the refresh was dropped
+    _repo(tmp_path)
+    svc = _service(tmp_path)
+    mem = svc.remember(kind="gotcha", title="t", body="b", targets=["svc.py::carregar"])["memory_id"]
+    (tmp_path / "svc.py").write_text("X = 1\n\n\ndef carregar():\n    return 2\n", encoding="utf-8")
+    started = time.perf_counter()
+    res = svc.inspect_context("carregar")
+    assert time.perf_counter() - started < 3
+    assert "note" not in res and res["target"]["lines"] == "4-5"
+    with CognoiaDB(tmp_path, config=CFG, enable_vec=False) as db:
+        record = db.get_memory(mem)
+    assert record is not None and record.status == "needs_review"
 
 
 def test_unrefreshable_changes_are_flagged_stale(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

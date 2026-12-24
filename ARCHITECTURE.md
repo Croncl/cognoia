@@ -91,6 +91,8 @@ WHERE cn.name = 'refresh_token'
 - **`pygit2`** como bridge nativo para `libgit2`: diff incremental entre `last_commit_sha` e `HEAD`, suporte a branches e worktrees sem parsing frágil de stdout.
 - **Staleness nível 1 (`signature_hash` mudou):** nome, parâmetros, decoradores ou retorno alterados → memórias ancoradas recebem `status = 'stale'` imediatamente.
 - **Staleness nível 2 (`body_hash` mudou, assinatura igual):** corpo da função alterado → memórias ancoradas recebem `status = 'needs_review'`.
+- **Código que mudou de lugar (ADR-089):** antes de marcar `stale`, o índice procura o símbolo sumido pelo `body_hash`; se ele está em um único outro lugar, a âncora é reescrita e a memória continua `active` (`ast_engine/moves.py`).
+- **Memória de arquivo:** ancorada pelo caminho; editar o arquivo não a marca, apagá-lo marca `stale`.
 - Memórias com `scope = 'global'` nunca sofrem staleness automático.
 
 ### 5.1 Isolamento por branch (regra obrigatória)
@@ -178,7 +180,7 @@ O código em `src/cognoia/` é dividido por domínio, não por tipo técnico (na
 
 | Pacote | Responsabilidade |
 |---|---|
-| `ast_engine/` | parsing Tree-sitter, indexação, grafo, arquitetura, impacto, papéis, tour, staleness |
+| `ast_engine/` | parsing Tree-sitter, indexação, grafo, arquitetura, impacto, papéis, tour, staleness, âncoras que seguem código movido (`moves`) |
 | `memory_engine/` | memórias: ciclo de vida, âncoras, busca híbrida, embeddings, protocolo, segurança, avaliação |
 | `storage/` | os dois SQLites (`structure.db`, `memory.db`), vetores, telemetria, sync JSONL |
 | `git_bridge/` | diff e Git hooks |

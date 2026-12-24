@@ -5,7 +5,9 @@ A mixin of `CognoiaDB`: use it through `CognoiaDB`, never alone.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Iterable
 from typing import Any
 
 from ulid import ULID
@@ -266,8 +268,52 @@ class MemoryStore(StoreBase):
         if self.fts_update("memory", memory_id, title, body):
             self.struct_conn.commit()
 
-    def mark_memories_for_node(self, node_id: str, new_status: str) -> list[str]:
-        """Update non-global active/needs_review memories anchored to `node_id`."""
+    def anchored_targets(self, targets: Iterable[str], branch: str) -> set[str]:
+        """Those of `targets` (node ids or file paths) that a live memory is anchored to.
+
+        File paths carry no branch, so a path counts only for memories saved on `branch`."""
+        rows = self.mem_conn.execute(
+            """
+            SELECT DISTINCT ml.target_id
+            FROM memory_links ml JOIN memories m ON m.id = ml.memory_id
+            WHERE ml.target_id IN (SELECT value FROM json_each(?))
+              AND m.status != 'superseded' AND m.kind != 'session_summary'
+              AND (instr(ml.target_id, '::') > 0 OR m.branch = ?)
+            """,
+            (json.dumps(list(targets)), branch),
+        ).fetchall()
+        return {r["target_id"] for r in rows}
+
+    def move_anchor(self, old: str, new: str, *, branch: str | None = None) -> list[str]:
+        """Point the live memories anchored to `old` at `new`; returns their ids. With `branch`,
+        only memories saved on it (for file paths, which carry no branch)."""
+        rows = self.mem_conn.execute(
+            """
+            SELECT DISTINCT m.id FROM memories m JOIN memory_links ml ON ml.memory_id = m.id
+            WHERE ml.target_id = ? AND m.status != 'superseded' AND m.kind != 'session_summary'
+              AND (? IS NULL OR m.branch = ?)
+            """,
+            (old, branch, branch),
+        ).fetchall()
+        ids = [r["id"] for r in rows]
+        for mem_id in ids:
+            # OR IGNORE: the memory may already be anchored to the new place; drop the old link then
+            self.mem_conn.execute(
+                "UPDATE OR IGNORE memory_links SET target_id = ? WHERE memory_id = ? AND target_id = ?",
+                (new, mem_id, old),
+            )
+            self.mem_conn.execute(
+                "DELETE FROM memory_links WHERE memory_id = ? AND target_id = ?", (mem_id, old)
+            )
+        if ids:
+            self.mem_conn.commit()
+        return ids
+
+    def mark_memories_for_node(
+        self, node_id: str, new_status: str, *, branch: str | None = None
+    ) -> list[str]:
+        """Update non-global active/needs_review memories anchored to `node_id` (or to a file
+        path; pass `branch` then, since a path does not say which branch lost the file)."""
         if new_status not in {"stale", "needs_review"}:
             raise ValueError(f"Invalid staleness status: {new_status}")
 
@@ -280,9 +326,10 @@ class MemoryStore(StoreBase):
             JOIN memory_links ml ON ml.memory_id = m.id
             WHERE ml.target_id = ?
               AND m.scope != 'global'
+              AND (? IS NULL OR m.branch = ?)
               AND m.status IN ({placeholders})
             """,
-            [node_id, *eligible_from],
+            [node_id, branch, branch, *eligible_from],
         ).fetchall()
 
         affected = [r["id"] for r in rows]

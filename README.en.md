@@ -809,6 +809,7 @@ cognoia remember --kind constraint --title "Validate tenant" \
   --target "main:src/auth.py::refresh_token"
 
 # Lists stale or needs_review memories
+# (code that only moved to another file or class is not listed: the anchor follows it, ADR-089)
 cognoia stale
 
 # Exports/imports memories for team versioning

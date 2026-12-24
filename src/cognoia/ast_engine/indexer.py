@@ -20,10 +20,11 @@ from cognoia.ast_engine.detect import (
 )
 from cognoia.ast_engine.extract import extract_file
 from cognoia.ast_engine.graph_ops import compute_and_store_metrics
+from cognoia.ast_engine.moves import note_removed, settle_removed
 from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
 from cognoia.ast_engine.refresh import LITE_PREFIX
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
-from cognoia.ast_engine.staleness import evaluate_file_staleness, mark_deleted_nodes_stale
+from cognoia.ast_engine.staleness import evaluate_file_staleness
 from cognoia.config import CognoiaConfig, load_config, load_ignore_spec
 from cognoia.git_bridge.diff import (
     get_commit_diff,
@@ -129,6 +130,7 @@ class IndexSummary:
     edges_total: int
     stale_triggered: int
     needs_review_triggered: int
+    memories_moved: int = 0  # memories whose anchor followed code that moved (ADR-089)
     memories_backfilled: int = 0
     branches_pruned: list[str] = field(default_factory=list)
     rebuilt_for_new_format: bool = False
@@ -353,9 +355,10 @@ def index_repository(
         for rel_path in sorted(to_delete):
             if rel_path in existing_files:
                 relink |= _files_pointing_at(db, _node_ids(db, existing_files[rel_path]))
-            deleted_node_ids = db.delete_file(branch, rel_path)
-            stale_ids.extend(mark_deleted_nodes_stale(db, deleted_node_ids))
+                note_removed(db, branch, rel_path, db.get_nodes_for_file(int(existing_files[rel_path]["id"])))
+            db.delete_file(branch, rel_path)
 
+        new_ids: set[str] = set()  # symbols this run adds: where moved code can be found
         all_raw_edges: list[RawEdgeRef] = []
         all_direct_edges: list[CodeEdgeInput] = []
         # vector candidates, only when vectors are on: a graph-only run needs none of this text
@@ -383,12 +386,16 @@ def index_repository(
                 report = evaluate_file_staleness(db, int(prev_file["id"]), extraction.nodes)
                 stale_ids.extend(report.stale_memory_ids)
                 needs_review_ids.extend(report.needs_review_memory_ids)
+                note_removed(db, branch, item.rel_path, report.removed)
 
             if prev_file is not None:
                 old_ids = _node_ids(db, prev_file)
                 gone = old_ids - {n.id for n in extraction.nodes}
                 relink |= _files_pointing_at(db, gone)
                 db.drop_unkeyed_code_vectors(old_ids)
+                new_ids.update(n.id for n in extraction.nodes if n.id not in old_ids)
+            elif existing_files:  # a first index has nothing that could have moved
+                new_ids.update(n.id for n in extraction.nodes)
 
             file_id = db.upsert_file(
                 branch=branch,
@@ -403,6 +410,11 @@ def index_repository(
                 candidates += vector_candidates(extraction.nodes)
             all_raw_edges.extend(extraction.raw_edges)
             all_direct_edges.extend(extraction.direct_edges)
+
+        # Every node of this run is stored: anchors on code that moved follow it (ADR-089)
+        moves = settle_removed(db, branch, root, added=new_ids)
+        stale_ids.extend(moves.stale)
+        needs_review_ids.extend(moves.needs_review)
 
         # Only their edges are rebuilt: nodes, hashes and embeddings of these files stay.
         relink -= {item.rel_path for item in to_process} | resumed_paths | to_delete
@@ -518,6 +530,7 @@ def index_repository(
             edges_total=totals["edges"],
             stale_triggered=len(set(stale_ids)),
             needs_review_triggered=len(set(needs_review_ids)),
+            memories_moved=len(moves.moved),
             memories_backfilled=memories_backfilled,
             branches_pruned=pruned,
             rebuilt_for_new_format=format_changed,

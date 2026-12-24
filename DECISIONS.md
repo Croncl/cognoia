@@ -1001,6 +1001,27 @@
   - **Guardar o placar numa tabela:** os eventos já bastam, e uma tabela teria que ficar em dia com eles.
 - **Verificação:** `tests/test_quest_checks.py` cobre a branch principal e a inexistente, a branch sem commits com mudanças pendentes (pela função e pela tool MCP), o aviso de arquivos fora dos alvos, a CLI e o placar. `test_prompt_respects_the_models_context_window` confere o aviso no prompt. Suíte: 348 testes. Neste repositório, `quest stats` mostra ms-deepseek 3/3, ms-qwen4 3/3, local 1/3 e codex 0/1.
 
+### ADR-089 — A Memória Acompanha o Código que Muda de Lugar
+
+- **Data:** 2026-12-24
+- **Origem:** estudo do cognee e do enola (`enola-labs/enola`), que distingue "mudou de lugar" de "mudou" pelo hash do corpo. Só a ideia, sem código.
+- **Problema:**
+  - **Mover era igual a apagar:** o id do nó contém o caminho e a classe, então um `git mv` puro marcava as memórias como `stale` e deixava a âncora apontando para nada. No histórico deste repositório, 414 de 585 símbolos "removidos" (71%) só tinham mudado de lugar, com o corpo idêntico.
+  - **Memórias de arquivo invisíveis:** o `inspect_context` procurava `branch:caminho::<file>`, mas uma memória de escopo `module` é gravada só com o caminho, então nunca aparecia. Também nunca ficava `stale` quando o arquivo era apagado. Um arquivo de subpasta passado com o escopo padrão gravava uma âncora sem efeito.
+  - **Consulta parada por 5 s (achado nos testes):** desde o ADR-076, o refresh abre `BEGIN IMMEDIATE`, que trava também o `memory.db` anexado, e marcava as memórias por outra conexão. Editar sem commitar um símbolo com memória fazia cada consulta esperar 5 s pela própria trava, perder o refresh inteiro e nunca marcar a memória.
+- **Decisão:**
+  - **Dois passos (`ast_engine/moves.py`):** `note_removed` anota os hashes dos nós antes de saírem do grafo, só em arquivos com memória ancorada e na mesma transação da remoção; `settle_removed` roda depois que os nós novos foram gravados, reescreve as âncoras do que reapareceu e marca o resto. O que não foi achado fica anotado (marcado uma vez só), para seguir um trecho recortado agora e colado num refresh posterior.
+  - **O que conta como o mesmo código:** mesmo tipo e mesmo `body_hash`, num único lugar. Uma cópia que já existia só vale com o mesmo nome qualificado; senão um `to_dict` igual em duas classes levaria a nota de uma para a outra. Dois destinos possíveis: não decide, marca `stale`.
+  - **Arquivo renomeado e editado:** se o arquivo sumiu e mais da metade dos símbolos dele foi para um mesmo arquivo, ele foi para lá. Os símbolos restantes casam pelo nome e seguem a regra de sempre (assinatura mudou: `stale`; corpo mudou: `needs_review`), já com a âncora nova.
+  - **Erro de sintaxe não é mudança de lugar:** se a declaração ainda está no texto do arquivo antigo, a memória não segue uma cópia.
+  - **Âncora de arquivo é o caminho, em qualquer escopo.** Editar o arquivo não a marca; apagá-lo marca `stale`. Como o caminho não diz a branch, só valem as memórias gravadas na branch que perdeu o arquivo. O viewer liga essas memórias ao nó do arquivo. Handoffs ficam fora: listam arquivos, mas não são sobre eles.
+  - **Memórias só são tocadas depois do commit do grafo** no refresh.
+- **Rejeitado:**
+  - **Semelhança de texto** (como o `git diff -M`): uma nota ligada ao símbolo errado é pior que uma nota para revisar.
+  - **Voltar a memória para `active`** quando o trecho reaparece num refresh posterior: a âncora é corrigida, mas a revisão já pedida fica com a pessoa.
+- **Medição:** uma memória em cada símbolo, reproduzindo três refatorações reais (1968 memórias): `stale` cai de 218 para 34, âncoras mortas de 217 para 33, nenhuma foi para um símbolo de outro nome, e o tempo de indexação é o mesmo. Consulta depois de editar um símbolo com memória: 5,01 s → 0,01 s.
+- **Verificação:** `tests/test_anchor_moves.py` (arquivo renomeado, renomeado e editado, função para outro módulo, método para outra classe, apagado com um sósia, dois destinos, sem commit, recorte e colagem em refreshes separados, erro de sintaxe, memória de arquivo, outra branch) e `test_editing_a_symbol_with_a_memory_neither_waits_nor_loses_the_refresh`.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

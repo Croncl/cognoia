@@ -21,6 +21,7 @@ from cognoia.ast_engine.data_view import build_data_view
 from cognoia.ast_engine.graph_ops import analyze_graph_diagnostics
 from cognoia.config import memory_db_path, structure_db_path
 from cognoia.git_bridge.diff import get_git_context
+from cognoia.memory_engine.protocol import SESSION_KIND
 from cognoia.storage.db import CognoiaDB
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -128,6 +129,10 @@ def build_viewer_payload(
             }
         nodes = [dict(r) for r in db.get_all_nodes(git_ctx.branch, scope or None)]
         edges = [dict(r) for r in db.get_all_edges(git_ctx.branch, scope or None)]
+        for m in memories:  # a path anchor is drawn to its file node (a handoff only lists files)
+            for lnk in m["links"]:
+                if "::" not in lnk["target_id"] and m["kind"] != SESSION_KIND:
+                    lnk["target_id"] = f"{git_ctx.branch}:{lnk['target_id']}::<file>"
         anchored = {lnk["target_id"] for m in memories for lnk in m["links"]}
         nodes, edges, truncated = _limit_graph(nodes, edges, anchored, max_symbols)
 
