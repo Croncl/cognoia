@@ -25,6 +25,7 @@ class StoreBase:
     # entity to the rowid of its row, so deletes and updates go straight to it.
 
     def fts_insert(self, entity_type: str, entity_id: str, title: str, content: str) -> None:
+        """Add the entity's FTS row and map its rowid for fast deletes; the caller commits."""
         cur = self.struct_conn.execute(
             "INSERT INTO search_fts(entity_type, entity_id, title, content) VALUES (?, ?, ?, ?)",
             (entity_type, entity_id, title, content),
@@ -35,6 +36,7 @@ class StoreBase:
         )
 
     def fts_delete(self, entity_type: str, entity_ids: list[str] | set[str]) -> None:
+        """Delete the entities' FTS rows via the rowid map, 500 ids at a time; the caller commits."""
         ids = list(entity_ids)
         for i in range(0, len(ids), 500):
             chunk = ids[i : i + 500]
@@ -108,6 +110,7 @@ class StoreBase:
         return None if row is None else (row[0], row[1])
 
     def dense_insert(self, entity_type: str, entity_id: str, embedding: bytes) -> None:
+        """Store the entity's embedding and map its rowid for fast deletes; the caller commits."""
         cur = self.struct_conn.execute(
             "INSERT INTO vec_dense(entity_id, entity_type, embedding) VALUES (?, ?, ?)",
             (entity_id, entity_type, embedding),
@@ -131,6 +134,7 @@ class StoreBase:
         return None
 
     def dense_delete(self, entity_type: str, entity_ids: list[str] | set[str]) -> None:
+        """Delete the entities' vectors via the rowid map, 500 ids at a time; the caller commits."""
         ids = list(entity_ids)
         for i in range(0, len(ids), 500):
             chunk = ids[i : i + 500]
