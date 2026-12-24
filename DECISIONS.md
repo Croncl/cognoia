@@ -1022,6 +1022,52 @@
 - **Medição:** uma memória em cada símbolo, reproduzindo três refatorações reais (1968 memórias): `stale` cai de 218 para 34, âncoras mortas de 217 para 33, nenhuma foi para um símbolo de outro nome, e o tempo de indexação é o mesmo. Consulta depois de editar um símbolo com memória: 5,01 s → 0,01 s.
 - **Verificação:** `tests/test_anchor_moves.py` (arquivo renomeado, renomeado e editado, função para outro módulo, método para outra classe, apagado com um sósia, dois destinos, sem commit, recorte e colagem em refreshes separados, erro de sintaxe, memória de arquivo, outra branch) e `test_editing_a_symbol_with_a_memory_neither_waits_nor_loses_the_refresh`.
 
+### ADR-090 — O Tipo de Quem Está Antes do Ponto
+
+- **Data:** 2026-12-24
+- **Origem:** comparação com o enola, que segue tipos e classes base. Só a ideia, sem código.
+- **Problema:** o ADR-034 liga `x.foo()` só a um `foo` do mesmo arquivo ou de um importado. Um método herdado de uma classe base em outro arquivo se perdia: `db.get_memory()`, com `db: CognoiaDB`, está em `MemoryStore`, que o chamador não importa. Contra 1.171 chamadas reais entre funções do projeto, gravadas enquanto a suíte rodava, o grafo achava 78,9% (o enola, 90,4%).
+- **Decisão** (`ast_engine/py_types.py`, só Python):
+  - **Na extração**, cada chamada ou leitura de atributo sobre um objeto leva uma expressão de tipo curta, tirada do que está escrito no arquivo: `CognoiaDB` (anotação, `self`), `open_db()` (o que a chamada devolve), `QuestBoard.get()`, `super:Classe`. Valem anotações de parâmetro, atributo e variável, atribuições, `with ... as` e `self.x = ...` nos métodos da classe.
+  - **Na resolução**, a expressão é lida contra o grafo: a classe que o arquivo enxerga (nele, num import ou reexportada por um import), as bases na ordem de busca do Python e o retorno anotado, todos lidos da assinatura já gravada.
+  - **Tipo achado liga só àquele método**, como `EXTRACTED`. As versões redefinidas em subclasses (até 5) entram como `INFERRED`. Uma classe do grafo sem o método não liga a nada. `Protocol` e `ABC` mantêm também a busca por nome, senão as implementações sumiriam.
+  - **Dois tipos para o mesmo nome na função são tipo nenhum**, e valem as regras do ADR-034.
+  - **Propriedades** lidas sem chamada viram ligação `CALLS`.
+  - **O que não deu para saber fica contado:** `x.foo()` sem destino, quando o grafo tem um `foo`, vai para a tabela `unlinked_calls` (nome, arquivo). Chamadas em nomes importados de fora do repositório não contam.
+  - **Regras de ligação têm versão própria** (`EDGE_RULES_VERSION`): um índice antigo refaz só as ligações na próxima execução, sem refazer nós nem vetores.
+- **Medição:**
+  - Chamadas reais encontradas: 78,9% → 96,3%. Ligações: 1.343 → 1.569; das 238 novas, 204 foram vistas em execução. As 12 removidas estavam erradas.
+  - No networkx, quase sem anotações, entram poucas ligações (52). O ganho lá é tirar as erradas: `self.x()` de uma classe ligado ao `x` de outra classe do mesmo arquivo.
+  - Indexar do zero: 1,0 s → 1,3 s neste projeto, 3,0 s → 3,7 s no networkx.
+- **Limites:** atributo de um objeto de outro arquivo (`svc.db.get()`), itens de lista (`for q in quests`) e o que um framework injeta não são seguidos. Num arquivo não alterado, uma ligação só é refeita quando o alvo some, como antes.
+- **Rejeitado:** o enola como dependência (binário em Go que duplicaria o grafo); jedi ou pyright (dependência pesada e segundos por arquivo).
+- **Verificação:** `tests/test_py_types.py`.
+
+### ADR-091 — O Impacto Diz o que Não Viu
+
+- **Data:** 2026-12-24
+- **Problema:** `cognoia impact` listava os testes afetados, mas não o contrário: o que mudou e nenhum teste alcança. E um símbolo sem chamadores podia ser um símbolo que ninguém chama ou um que o grafo não soube ligar.
+- **Decisão:**
+  - **Teste mais próximo:** cada símbolo alterado traz o teste que chega nele com menos passos (`nearest_test`), ou entra em `no_test`. A mensagem é "nenhum teste chega nele pelo grafo", não "sem teste".
+  - **Comandos e rotas ficam à parte:** quem é registrado num framework (`@app.command()`, `@router.get`) é chamado por ele, e o teste que o roda não deixa rastro no grafo. Esses símbolos, e o que só eles usam, saem com `by_framework` e sem aviso.
+  - **Chamadas não ligadas** (ADR-090) aos nomes alterados aparecem em `unlinked_calls`. O `inspect_context` mostra o mesmo para o símbolo consultado.
+- **Medição:** de 586 funções que a suíte executa, 580 são reconhecidas como alcançadas; sem separar os comandos seriam 538. Das 154 que não apareceram na gravação, 28 são apontadas. A gravação só tem funções que chamam ou são chamadas por outra do projeto, então parte dessas 154 pode ter rodado.
+- **Verificação:** `test_impact_names_changed_code_that_no_test_reaches`.
+
+### ADR-092 — `cognoia check`: Só o que a Mudança Piorou
+
+- **Data:** 2026-12-24
+- **Problema:** o diagnóstico de arquitetura lista tudo o que o projeto tem. A lista é longa e antiga, e ninguém age sobre ela.
+- **Decisão** (`ast_engine/regressions.py`):
+  - **Compara com uma base** e só relata o que uma ligação nova causou: ciclo entre arquivos e violação das camadas de `layers`. Só contam ligações `EXTRACTED`, sem testes, e que toquem um arquivo alterado.
+  - **A base é um commit:** o código dele é lido do Git para uma pasta temporária e indexado sem vetores. O resultado fica guardado pelo SHA (os 4 últimos).
+  - **Três lugares:** `cognoia check` (`--strict` sai com 1, para CI); a entrega de uma quest, como aviso para o revisor; e a próxima mensagem depois da edição, uma vez por problema, contra o grafo do começo da sessão.
+  - **Diz o que não conferiu:** sem `layers`, a saída avisa que só olhou ciclos.
+  - **Limites do modo automático:** acima de 3.000 arquivos, a entrega não constrói a base; acima de 200 mil ligações, a sessão não é acompanhada. O comando manual não tem limite.
+- **Medição:** nos 176 commits deste repositório, 4 avisos, todos ciclos reais, no commit que os criou. Os dois primeiros foram desfeitos 4 e 8 dias depois; o último, `quests/board.py` ↔ `quests/checks.py`, ainda existe. O comando leva cerca de 3,6 s na primeira vez e 0,8 s com a base guardada.
+- **Rejeitado:** recusar a entrega (um ciclo pode ser proposital); um hook `Stop` novo (exigiria reconfigurar cada projeto, e a mensagem seguinte já traz o aviso); os outros diagnósticos (`most_used`, `large_modules`), que mudam a cada commit.
+- **Verificação:** `tests/test_regressions.py`.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

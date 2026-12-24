@@ -4,8 +4,9 @@ A chat agent says what it did in its own words, and on 2026-12-21 that was not e
 submitted Q-007 with branch "master" and then with a quest branch without a single commit,
 both times saying the docstrings were in. `checked_submit` asks git instead, before the quest
 goes to review: the branch must exist, must not be the main branch, and must hold commits of
-its own. Files changed outside the quest's targets do not stop the hand-in, but the reviewer
-reads about them in the result.
+its own. Files changed outside the quest's targets, and dependency cycles or layer violations
+that the branch brings in (ADR-092), do not stop the hand-in, but the reviewer reads about them
+in the result.
 
 `agent_stats` is the scoreboard used to decide who gets the next quest: how many each agent
 finished, how many on the first try, how often it was sent back and how long it took.
@@ -18,7 +19,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from cognoia.ast_engine.detect import classify_file
 from cognoia.config import main_worktree_root
+from cognoia.fault import log_error
 from cognoia.quests.board import Quest, QuestBoard, QuestError
 
 CHECK_TAG = "[submit check]"
@@ -69,13 +72,29 @@ def submission_problems(repo_root: Path, quest: Quest, branch: str | None) -> tu
         hint = f"; {dirty} has uncommitted changes: commit them" if dirty else ""
         return [f"branch {branch!r} has no commits beyond {base}: nothing to review{hint}"], []
     warnings: list[str] = []
+    changed = _git(main, "diff", "--name-only", "-z", f"{base}...{branch}").stdout.split("\0")[:-1]
     targets = _target_paths(quest.targets)
     if targets:
-        changed = _git(main, "diff", "--name-only", f"{base}...{branch}").stdout.split()
         outside = [f for f in changed if not any(f == t or f.startswith(t + "/") for t in targets)]
         if outside:
             warnings.append(f"changes outside the quest's targets ({', '.join(targets)}): {', '.join(outside)}")
-    return [], warnings
+    return [], warnings + _architecture_warnings(main, base, branch, set(changed))
+
+
+def _architecture_warnings(main: Path, base: str, branch: str, changed: set[str]) -> list[str]:
+    """New cycles and layer violations of the branch, against the commit it started from."""
+    if not (main / ".cognoia" / "structure.db").exists() or not any(
+        (kind := classify_file(f)) and kind[0] == "code" for f in changed
+    ):
+        return []
+    from cognoia.ast_engine.regressions import check_refs
+
+    start = _git(main, "merge-base", base, branch).stdout.strip()
+    try:
+        return [str(f) for f in check_refs(main, start, branch, changed) or []]
+    except Exception as exc:  # noqa: BLE001 - a failed check must not block the hand-in
+        log_error(main, "quest architecture check", exc)
+        return []
 
 
 def checked_submit(board: QuestBoard, qid: str, *, actor: str, result: str,

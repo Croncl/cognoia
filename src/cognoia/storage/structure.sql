@@ -147,3 +147,13 @@ CREATE TABLE IF NOT EXISTS data_refs (
     dim       INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_data_refs_file ON data_refs(file_id);
+
+-- Chamadas `x.foo()` sem destino, embora o grafo tenha um `foo` (ADR-090): o tipo de `x` não está
+-- escrito no código. Separa "ninguém chama" de "não deu para saber".
+CREATE TABLE IF NOT EXISTS unlinked_calls (
+    file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name     TEXT NOT NULL,
+    calls    INTEGER NOT NULL,   -- funções do arquivo que fazem essa chamada
+    PRIMARY KEY (file_id, name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_unlinked_calls_name ON unlinked_calls(name);

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from cognoia.storage.base import StoreBase
 from cognoia.storage.records import CodeEdgeInput, CodeNodeInput, _sanitize_fts_query, utc_now_iso
@@ -277,6 +277,38 @@ class CodeGraphStore(StoreBase):
                 )
                 inserted += 1
         return inserted
+
+    def replace_unlinked_calls(self, branch: str, by_file: Mapping[str, Mapping[str, int]]) -> None:
+        """Store, for each file just resolved, how many of its functions call each name unlinked."""
+        ids = {path: int(row["id"]) for path, row in self.get_files_map(branch).items() if path in by_file}
+        self.struct_conn.executemany("DELETE FROM unlinked_calls WHERE file_id = ?", [(i,) for i in ids.values()])
+        self.struct_conn.executemany(
+            "INSERT INTO unlinked_calls(file_id, name, calls) VALUES (?, ?, ?)",
+            [(ids[path], name, n) for path, names in by_file.items() if path in ids for name, n in names.items()],
+        )
+
+    def unlinked_callers(self, branch: str, names: Iterable[str]) -> dict[str, list[tuple[str, int]]]:
+        """Per name, the files with calls to it on objects of unknown type, most calls first."""
+        out: dict[str, list[tuple[str, int]]] = {}
+        wanted = sorted(set(names))
+        for i in range(0, len(wanted), 500):
+            chunk = wanted[i : i + 500]
+            for name, path, calls in self.struct_conn.execute(
+                f"""
+                SELECT u.name, f.path, u.calls FROM unlinked_calls u JOIN files f ON f.id = u.file_id
+                WHERE f.branch = ? AND u.name IN ({",".join("?" * len(chunk))}) ORDER BY u.calls DESC, f.path
+                """,
+                (branch, *chunk),
+            ):
+                out.setdefault(name, []).append((path, calls))
+        return out
+
+    def delete_call_edges(self, branch: str) -> None:
+        """Drop the branch's CALLS edges before they are all resolved again with newer rules."""
+        self.struct_conn.execute(
+            "DELETE FROM code_edges WHERE edge_type = 'CALLS' AND src_id IN (SELECT id FROM code_nodes WHERE branch = ?)",
+            (branch,),
+        )
 
     def commit_structure(self) -> None:
         """Commit the pending `structure.db` writes (no write lock held between calls)."""

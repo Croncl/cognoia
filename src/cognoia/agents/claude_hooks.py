@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cognoia.ast_engine.detect import discover_single_file
+from cognoia.ast_engine.detect import classify_file, discover_single_file
+from cognoia.ast_engine.refresh import refresh_working_tree
+from cognoia.ast_engine.regressions import pin_session, session_findings
 from cognoia.config import cognoia_dir, load_config, load_ignore_spec
 from cognoia.fault import log_error
 from cognoia.git_bridge.diff import get_git_context, get_working_dirty_paths
@@ -156,6 +158,8 @@ def handle_session_start(
     header = "Context restored after compaction — last handoff" if source == "compact" else None
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
+        if source in ("startup", "clear") and not already:
+            pin_session(db, git_ctx.branch)
         notes, delivered, has_handoff = context_notes(db, git_ctx.branch, header) if deliver else ("", [], False)
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
         db.record_memory_events(delivered, "surfaced", "session_start")
@@ -338,6 +342,37 @@ LARGE_PASTE_HINT = (
 )
 
 
+ARCHITECTURE_NOTE = (
+    "Cognoia: since this session started, the edits brought in: {findings}. "
+    "If that is not intended, undo it now, while it is one link (`cognoia check` lists it again)."
+)
+
+
+def architecture_note(root: Path) -> str:
+    """New dependency cycles and layer violations of this session's edits, each told once (ADR-092).
+
+    Only runs when a code file changed since the last message; the graph is refreshed as before
+    any query. Silent when the session's start was not pinned or the refresh had to be put off."""
+    state = _load_session_state(root)
+    snap = state.get("seen_hashes") or {}
+    code = {p: h for p, h in snap.items() if (kind := classify_file(p)) and kind[0] == "code"}
+    if not code or code == state.get("checked_hashes"):
+        return ""
+    cfg = load_config(root)
+    branch = get_git_context(root).branch
+    with CognoiaDB(root, config=cfg, enable_vec=False) as db:
+        if refresh_working_tree(root, db, branch, cfg).stale:
+            return ""
+        found = [str(f) for f in session_findings(db, branch, root, set(code))]
+    told = state.get("told_findings") or []
+    fresh = [f for f in found if f not in told]
+    state["checked_hashes"], state["told_findings"] = code, [*told, *fresh]
+    _save_session_state(root, state)
+    if not fresh:
+        return ""
+    return ARCHITECTURE_NOTE.format(findings="; ".join(fresh[:3]) + (f"; +{len(fresh) - 3}" if len(fresh) > 3 else ""))
+
+
 def handle_prompt_submit(
     repo_root: Path,
     prompt: str,
@@ -353,7 +388,15 @@ def handle_prompt_submit(
     if not is_user_message(prompt):
         return {"inject": False, "confidence": "MISS", "text": "", "tokens": 0, "system": True}
     res = _prompt_recall(repo_root, prompt, embedder=embedder, session_id=session_id)
-    nudge = memory_nudge(repo_root.resolve())
+    root = repo_root.resolve()
+    nudge = memory_nudge(root)
+    try:
+        note = architecture_note(root)
+    except Exception as exc:  # noqa: BLE001 - an extra must not cost the recall
+        log_error(root, "architecture note", exc)
+        note = ""
+    if note:
+        nudge = f"{nudge}\n{note}" if nudge else note
     if len(prompt) >= LARGE_PASTE_CHARS:
         paste = LARGE_PASTE_HINT.format(tokens=estimate_tokens(prompt))
         nudge = f"{nudge}\n{paste}" if nudge else paste

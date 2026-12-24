@@ -6,7 +6,7 @@ One module per area of the command line, each registering its commands on the sh
 - `project`: `init`, `index`, `stats`, `doctor`, `hooks git install|uninstall`, `uninstall`.
 - `upgrade`: `upgrade` (the command and every project on this machine).
 - `sources`: `ingest`, `sources list|update|vec|remove`.
-- `explore`: `query`, `digest`, `view`, `diagram`, `impact`, `tour`.
+- `explore`: `query`, `digest`, `view`, `diagram`, `impact`, `check`, `tour`.
 - `memory`: `remember`, `stale`, `memory ...`, `sync export|import`.
 - `agents`: `setup`, `mcp`, `hook`.
 - `evaluation`: `eval run|add|generate`.

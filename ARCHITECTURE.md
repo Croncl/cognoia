@@ -134,7 +134,11 @@ Escopos: `symbol` (âncora em `code_nodes`), `module` (âncora em `files`), `glo
 
 **Arquitetura em níveis (ADR-065).** `ast_engine/architecture.py` agrupa o grafo por arquivo ou pasta (até 80 caixas). `scope` abre uma pasta e conta as ligações com fora dela; `edge_links` lista as chamadas por trás de uma seta (`/api/architecture/edge`); `per_file` de `impact.py` pinta o impacto. O grafo de uma pasta sai de `/api/graph?path=`, e acima de 50 mil símbolos o grafo inteiro devolve `needs_scope`. O diagnóstico fica em cache pelo mtime do banco e do `-wal`, lido antes de abrir a conexão.
 
-**Impacto, papéis e tour (ADR-059 a ADR-061), sem LLM.** `ast_engine/impact.py` cruza os trechos do `git diff` (árvore de trabalho contra uma base, pygit2) com as linhas dos símbolos e anda o grafo ao contrário até 3 passos. `ast_engine/roles.py` dá a cada arquivo e pasta um papel (ui, cli, api, core, data, util, config, test) só pelo caminho; é descritivo e não gera avisos. `ast_engine/tour.py` monta um roteiro determinístico: pontos de entrada, centros das maiores comunidades, tabelas e mais usados, um por arquivo, em ordem de chamada. Os três aparecem na CLI (`impact`, `tour`, `diagram`), no viewer (`/api/impact`, `/api/tour`, aba Arquitetura) e em `graph_overview`. A busca do viewer é aproximada e roda no navegador (ADR-062).
+**Impacto, papéis e tour (ADR-059 a ADR-061), sem LLM.** `ast_engine/impact.py` cruza os trechos do `git diff` (árvore de trabalho contra uma base, pygit2) com as linhas dos símbolos, anda o grafo ao contrário até 3 passos e aponta o que nenhum teste alcança (ADR-091). `ast_engine/roles.py` dá a cada arquivo e pasta um papel (ui, cli, api, core, data, util, config, test) só pelo caminho; é descritivo e não gera avisos. `ast_engine/tour.py` monta um roteiro determinístico: pontos de entrada, centros das maiores comunidades, tabelas e mais usados, um por arquivo, em ordem de chamada. Os três aparecem na CLI (`impact`, `tour`, `diagram`), no viewer (`/api/impact`, `/api/tour`, aba Arquitetura) e em `graph_overview`. A busca do viewer é aproximada e roda no navegador (ADR-062).
+
+**Tipos e chamadas não ligadas (ADR-090).** Em Python, `x.foo()` segue o tipo de `x` quando o arquivo o diz (anotação, atribuição, `with`, `self`) e sobe pelas classes base (`ast_engine/py_types.py`). O que fica sem destino, embora o grafo tenha um `foo`, é contado em `unlinked_calls` e aparece no `inspect_context` e no `impact`: "ninguém chama" é diferente de "não deu para saber".
+
+**Só o que piorou (ADR-092).** `ast_engine/regressions.py` compara as dependências entre arquivos com as de um commit ou do começo da sessão e relata ciclos e violações de camada novos: em `cognoia check`, na entrega de uma quest e na mensagem seguinte à edição.
 
 Hooks unificados: `SessionStart` (~200 tokens de status + handoff de até ~300), `UserPromptSubmit` (~0,3 s, só busca textual + símbolos citados, sem modelo; injeta até ~300 tokens apenas de itens que passam no filtro de relevância e nada em mensagens sem conteúdo — ADR-028; só em mensagens do usuário, com nota mínima e sem repetir o que a sessão já recebeu — ADR-037), `PreToolUse` hook-guard (`Bash|Grep|Glob|Read`). Os hooks também mostram uma linha ao usuário (`systemMessage`), que lembra o comando `/cg <pergunta>` (`.claude/commands/cg.md`): em uso real, o pedido explícito do usuário foi a única forma confiável de o agente responder pelo grafo (ADR-032).
 
@@ -180,7 +184,7 @@ O código em `src/cognoia/` é dividido por domínio, não por tipo técnico (na
 
 | Pacote | Responsabilidade |
 |---|---|
-| `ast_engine/` | parsing Tree-sitter, indexação, grafo, arquitetura, impacto, papéis, tour, staleness, âncoras que seguem código movido (`moves`) |
+| `ast_engine/` | parsing Tree-sitter, indexação, grafo, arquitetura, impacto, papéis, tour, staleness, âncoras que seguem código movido (`moves`), tipos em Python (`py_types`), regressões de arquitetura (`regressions`) |
 | `memory_engine/` | memórias: ciclo de vida, âncoras, busca híbrida, embeddings, protocolo, segurança, avaliação |
 | `storage/` | os dois SQLites (`structure.db`, `memory.db`), vetores, telemetria, sync JSONL |
 | `git_bridge/` | diff e Git hooks |

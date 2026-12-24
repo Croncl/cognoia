@@ -34,6 +34,10 @@ class RawEdgeRef:
     # CALLS only: `Foo::new()` (Rust): the type before `::`, so the call reaches `Foo.new` and not
     # every `new` in reach; `Vec::new()` reaches nothing in the repo (ADR-057).
     type_qualifier: str = ""
+    # Python only: type expression of the receiver (`CognoiaDB`, `open_db()`), see `py_types` (ADR-090)
+    receiver_type: str = ""
+    # `obj.name` read without a call: an edge only if `name` turns out to be a property
+    is_read: bool = False
 
     def __post_init__(self) -> None:
         # Held until resolution, ~10M of them on the Linux kernel: the same callee, file and
@@ -42,6 +46,7 @@ class RawEdgeRef:
         self.src_file = intern(self.src_file)
         self.receiver = intern(self.receiver)
         self.type_qualifier = intern(self.type_qualifier)
+        self.receiver_type = intern(self.receiver_type)
 
     def __reduce__(self) -> tuple[type, tuple]:
         # Rebuilt through __init__ when a worker's result is unpickled, so the interning above

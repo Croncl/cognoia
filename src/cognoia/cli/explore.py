@@ -1,8 +1,9 @@
-"""Reading the graph: `query`, `digest`, `view`, `diagram`, `impact` and `tour`."""
+"""Reading the graph: `query`, `digest`, `view`, `diagram`, `impact`, `check` and `tour`."""
 
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -237,6 +238,54 @@ def impact(
             via = f"{r.get('edge_type', '')} {r.get('via', '').rsplit('::', 1)[-1]}".strip()
             table.add_row(str(r["depth"]), r["name"], r["kind"], f"{r['file_path']}:{r['start_line']}", via)
         console.print(table)
+    if result["no_test"]:
+        console.print(f"[yellow]No test reaches these changed symbols through the graph ({c['no_test']}):[/yellow]")
+        for r in result["no_test"][:20]:
+            console.print(f"  {r['name']} ({r['file_path']}:{r['start_line']})", markup=False)
+    for u in result["unlinked_calls"][:10]:
+        console.print(
+            f"Could not see: {u['calls']} function(s) call .{u['name']}() on an object of unknown type "
+            f"({', '.join(u['files'])}): maybe callers too", markup=False,
+        )
+
+
+@app.command()
+def check(
+    base: Annotated[str, typer.Option("--base", "-b", help="Compare the working tree with this git ref.")] = "HEAD",
+    strict: Annotated[bool, typer.Option("--strict", help="Exit with 1 when something got worse (for CI).")] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
+    path: RepoPathOption = Path("."),
+) -> None:
+    """What your changes made worse: new cycles between files and new layer violations (ADR-092).
+
+    Problems the project already had in --base are not listed; `cognoia diagram` shows them all."""
+    from cognoia.ast_engine.refresh import refresh_working_tree
+    from cognoia.ast_engine.regressions import check_working_tree
+
+    root = resolve_root(path)
+    git_ctx = get_git_context(root)
+    cfg = load_config(root)
+    with CognoiaDB(root, config=cfg, enable_vec=False) as db:
+        stale = refresh_working_tree(root, db, git_ctx.branch, cfg).stale
+        findings = check_working_tree(db, git_ctx.branch, root, base)
+    if findings is None:
+        console.print(f"[red]Not checked:[/red] no git repository, or unknown ref {base!r}")
+        raise typer.Exit(2)
+    layers = f"{len(cfg.layers)} declared layers" if cfg.layers else "no layers declared, so only cycles"
+    if json_output:
+        typer.echo(json.dumps({
+            "base": base, "layers": len(cfg.layers), "stale_files": sorted(stale),
+            "findings": [{**asdict(f), "text": str(f)} for f in findings],
+        }, indent=2, ensure_ascii=False))
+    else:
+        if stale:
+            console.print(f"[yellow]Not up to date in the graph (run cognoia index):[/yellow] {', '.join(sorted(stale)[:10])}")
+        for f in findings:
+            console.print(f"- {f}", markup=False)
+        verdict = f"{len(findings)} new problem(s)" if findings else "nothing got worse"
+        console.print(f"Against {base}: {verdict} (checked: cycles between files; {layers}).", markup=False)
+    if findings and strict:
+        raise typer.Exit(1)
 
 
 @app.command()

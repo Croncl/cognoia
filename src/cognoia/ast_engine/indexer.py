@@ -142,6 +142,10 @@ class IndexSummary:
 # version is rebuilt automatically on the next run, so nobody has to remember `--full`.
 INDEX_FORMAT_VERSION = "2"
 
+# Bump when only the rules that link calls change (2: receiver types, ADR-090). Edges are then
+# resolved again for every file, but nodes and vectors stay: seconds instead of a full rebuild.
+EDGE_RULES_VERSION = "2"
+
 
 def find_stale_branches(db: CognoiaDB, repo_root: Path, current_branch: str) -> list[str]:
     """Indexed branches that no longer exist locally nor on any remote.
@@ -418,10 +422,16 @@ def index_repository(
 
         # Only their edges are rebuilt: nodes, hashes and embeddings of these files stay.
         relink -= {item.rel_path for item in to_process} | resumed_paths | to_delete
-        for rel_path in sorted(relink):
-            dependent = discover_single_file(root, rel_path, active_cfg)
-            if dependent is not None:
-                all_raw_edges.extend(extract_file(branch, dependent).raw_edges)
+        rules_key = f"edge_rules:{branch}"
+        rules_changed = db.get_meta(rules_key) != EDGE_RULES_VERSION
+        if rules_changed:
+            relink |= {p for p, row in db.get_files_map(branch).items() if row["kind"] in ("code", "notebook")}
+            relink -= {item.rel_path for item in to_process} | resumed_paths
+        dependents = [discover_single_file(root, rel_path, active_cfg) for rel_path in sorted(relink)]
+        for _, extraction in extract_many(branch, [d for d in dependents if d is not None]):
+            all_raw_edges.extend(extraction.raw_edges)
+        if rules_changed:
+            db.delete_call_edges(branch)
 
         # Files indexed before the data/AI scanner (or an older one) get their references once,
         # without a reindex: only the table nodes it adds (CREATE TABLE in code) are new.
@@ -466,6 +476,7 @@ def index_repository(
         db.set_index_state(branch, git_ctx.head_sha)
         db.set_meta("index_format", INDEX_FORMAT_VERSION)
         db.set_meta(f"data_refs:{branch}", DATA_REFS_VERSION)
+        db.set_meta(rules_key, EDGE_RULES_VERSION)
         db.commit_structure()
 
         # ---- Phase 2: vectors. Only text that was never encoded is encoded (ADR-052): a symbol

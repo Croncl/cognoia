@@ -351,6 +351,16 @@ class CognoiaToolService:
                     out["verified"] = False
                 return out
 
+            # "Nobody calls it" and "could not tell" look the same in a list of callers (ADR-091)
+            unseen = ""
+            if primary["kind"] in ("function", "method"):
+                files = db.unlinked_callers(branch, [primary["name"]]).get(primary["name"], [])
+                if files:
+                    shown = ", ".join(f for f, _ in files[:3]) + (f" +{len(files) - 3}" if len(files) > 3 else "")
+                    unseen = (
+                        f"{sum(n for _, n in files)} functions call .{primary['name']}() on an object of "
+                        f"unknown type, maybe this one: {shown}"
+                    )
             budget = _budget(token_budget, self.cfg.token_budget_tool)
             # A document chunk answers with its own text: the agent gets the relevant part of
             # a manual or PDF here, without reading the file (PDF pages cannot be read by line).
@@ -375,6 +385,8 @@ class CognoiaToolService:
                 res["centrality"] = {"in": central["in_degree"], "out": central["out_degree"], "bw": central["betweenness"]}
                 if grouped:
                     res["neighbors"] = grouped
+                if unseen:
+                    res["unlinked_calls"] = unseen
                 if mems:
                     res["memories"] = mems
                 if n_nbrs < len(nbr_items):
@@ -591,6 +603,7 @@ class CognoiaToolService:
                 if full.get("available"):
                     result["changed"] = _brief([r for r in full["changed"] if r["kind"] != "file"])
                     result["impacted"] = _brief(full["impacted"])
+                    result["no_test"] = _brief(full["no_test"])
             elif mode == "diagnostics":
                 result = {
                     "mode": "diagnostics",

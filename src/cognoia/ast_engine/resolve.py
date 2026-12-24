@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path, PurePosixPath
 
 from cognoia.ast_engine.graph_ops import is_test_path
+from cognoia.ast_engine.py_types import TypeResolver
 from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.storage.db import CodeEdgeInput, CognoiaDB
 
@@ -352,7 +354,11 @@ def resolve_raw_edges(
     branch: str,
     raw_edges: list[RawEdgeRef],
 ) -> list[CodeEdgeInput]:
-    """Resolve raw symbol/import names to concrete `code_nodes.id` values with import scoping."""
+    """Resolve raw symbol/import names to concrete `code_nodes.id` values with import scoping.
+
+    Calls left without a target although the graph has a symbol of that name are counted per file
+    in `unlinked_calls`, so that "nobody calls it" can be told from "could not tell" (ADR-090).
+    """
     by_name: dict[str, list[str]] = {}
     file_by_stem: dict[str, list[str]] = {}
     file_by_rel_no_ext: dict[str, str] = {}
@@ -504,11 +510,28 @@ def resolve_raw_edges(
             for mod_file in [m for m in imps if m in rust_mod_imports]:
                 imps.update(rust_mod_imports[mod_file] - {src_file})
 
+    types = TypeResolver(db, by_name, kind_by_node_id, file_path_by_node_id, imported_files_by_src)
+    external = _external_names(raw_edges, file_by_stem)
+    unlinked: dict[str, Counter[str]] = {ref.src_file: Counter() for ref in raw_edges if ref.src_file}
+
     # Pass B: Resolve CALLS / INHERITS / DOCUMENTS prioritizing same-file & imported modules
     for ref in non_import_refs:
         src_file = ref.src_file or file_path_by_node_id.get(ref.src_id, "")
         targets: list[str] = []
         forced_conf: str | None = None
+        found: str | None = None
+
+        if ref.receiver_type:  # `db.get_memory()` with `db: CognoiaDB`: that class or its bases
+            found, settled = types.target(ref.receiver_type, ref.target_name, src_file)
+            if found and found != ref.src_id and (not ref.is_read or types.is_property(found)):
+                resolved.append(CodeEdgeInput(ref.src_id, found, ref.edge_type, "EXTRACTED", ref.source))
+                resolved.extend(
+                    CodeEdgeInput(ref.src_id, sub, ref.edge_type, "INFERRED", ref.source)
+                    for sub in types.overrides(ref.receiver_type, ref.target_name, src_file)
+                    if sub != ref.src_id
+                )
+            if ref.is_read or _own_name(ref.src_id) == ref.target_name or (settled and (found or ref.on_object)):
+                continue
 
         reachable = partial(_bare_call_reachable, ref, src_file, kind_by_node_id=kind_by_node_id,
                             file_path_by_node_id=file_path_by_node_id)
@@ -533,7 +556,7 @@ def resolve_raw_edges(
                 if module_file is not None:
                     # `registry.build()` with `import registry`: certain, and only that module.
                     targets = [t for t in targets if file_path_by_node_id.get(t) == module_file]
-                elif ref.target_name in _BUILTIN_METHOD_NAMES:
+                elif ref.target_name in _BUILTIN_METHOD_NAMES and not found:
                     # Not a module, so an object of unknown type: `sess.get()` is a dict.
                     targets = []
                 else:
@@ -542,6 +565,13 @@ def resolve_raw_edges(
         if not targets and ref.on_object:
             # `obj.foo()` on an object of unknown type: only the same file or an imported
             # module counts; `path.write_text()` is not the one `write_text` in the repo.
+            if src_file in unlinked and not _is_external(ref, external.get(src_file, set()), by_name) and any(
+                kind_by_node_id[c] in ("function", "method")
+                and not is_test_path(file_path_by_node_id[c])
+                and _language_family(file_path_by_node_id[c]) == _language_family(src_file)
+                for c in by_name.get(ref.target_name, ())
+            ):
+                unlinked[src_file][ref.target_name] += 1
             continue
         if not targets and ref.bare and ref.target_name in _BUILTIN_FUNCTION_NAMES:
             continue
@@ -568,7 +598,7 @@ def resolve_raw_edges(
             forced_conf = "INFERRED"
 
         for dst_id in targets:
-            if dst_id == ref.src_id:
+            if dst_id == ref.src_id or dst_id == found:
                 continue
             conf = forced_conf or ("EXTRACTED" if len(targets) == 1 else "INFERRED")
             resolved.append(
@@ -580,7 +610,37 @@ def resolve_raw_edges(
                     source=ref.source,
                 )
             )
+    db.replace_unlinked_calls(branch, unlinked)
+    # The same pair can be linked twice (`self.run()` and `child.run()`), and the last one stored
+    # wins: what the parser saw must not be overwritten by a guess.
+    resolved.sort(key=lambda e: e.confidence == "EXTRACTED")
     return resolved
+
+
+def _own_name(node_id: str) -> str:
+    """`master:a.py::Repo.load@12` -> `load`."""
+    return node_id.rsplit("::", 1)[-1].split("@", 1)[0].rsplit(".", 1)[-1]
+
+
+def _external_names(raw_edges: list[RawEdgeRef], file_by_stem: dict[str, list[str]]) -> dict[str, set[str]]:
+    """Per file, names imported from outside the repository (`json`, `Path`): calls on them are
+    known not to reach the graph, so they do not count as unlinked."""
+    out: dict[str, set[str]] = {}
+    ours = {stem.split(".", 1)[0] for stem in file_by_stem}
+    for ref in raw_edges:
+        if ref.edge_type == "IMPORTS" and not ref.target_name.startswith("."):
+            root = re.split(r"[./:]", ref.target_name, maxsplit=1)[0]
+            if root not in ours:
+                out.setdefault(ref.src_file, set()).update(p for p in re.split(r"[./:]+", ref.target_name) if p)
+    return out
+
+
+def _is_external(ref: RawEdgeRef, external: set[str], by_name: dict[str, list[str]]) -> bool:
+    root = re.split(r"[.(\[]", ref.receiver, maxsplit=1)[0]
+    if root in external or ref.receiver[:1] in "\"'[{":
+        return True
+    declared = ref.receiver_type.split(".", 1)[0].removesuffix("()")
+    return bool(declared) and declared not in by_name  # `path: Path`: a class the graph has not
 
 
 def _table_rank(ref_path: str, table_path: str) -> tuple[int, int, int, int]:

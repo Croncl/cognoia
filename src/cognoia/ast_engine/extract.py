@@ -14,6 +14,7 @@ from tree_sitter_language_pack import get_parser
 
 from cognoia.ast_engine.data_refs import attach_holders, scan_data_refs, table_nodes_from_refs
 from cognoia.ast_engine.detect import DiscoveredFile
+from cognoia.ast_engine.py_types import receiver_types
 from cognoia.ast_engine.records import FileExtraction, RawEdgeRef
 from cognoia.ast_engine.sql_docs import extract_markdown_doc, extract_pdf_doc, extract_sql_schema
 from cognoia.storage.db import CodeEdgeInput, CodeNodeInput
@@ -422,10 +423,15 @@ def _extract_signature_text(node: Node, source_bytes: bytes, spec: LanguageSpec)
 _SELF_RECEIVERS = {"self", "this", "cls", "super()", "super", "Self", "$this", "static", "parent"}
 
 
-def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[tuple[str, str, str]]:
-    """Called names as (leaf, kind, head): kind is "bare" (`foo()`), "self" (`self.foo()`,
-    `mod::foo()`) or "object" (`p.mkdir()`: a module or an object of unknown type, `head` = `p`)."""
-    calls: list[tuple[str, str, str]] = []
+def _collect_calls(
+    node: Node, source_bytes: bytes, spec: LanguageSpec, types: dict[int, str]
+) -> list[tuple[str, str, str, str]]:
+    """Called names as (leaf, kind, head, type): kind is "bare" (`foo()`), "self" (`self.foo()`,
+    `mod::foo()`), "object" (`p.mkdir()`: a module or an object, `head` = `p`) or "read" (`p.name`,
+    only when the type of `p` is known: it may be a property). `type` is the receiver's type
+    expression when the file says it (`types`, Python only)."""
+    calls: list[tuple[str, str, str, str]] = []
+    called: set[int] = set()  # `obj.foo` nodes that are the callee of a call
     stack = [node]
     while stack:
         cur = stack.pop()
@@ -466,7 +472,10 @@ def _collect_calls(node: Node, source_bytes: bytes, spec: LanguageSpec) -> list[
                         receiver = "bare"
                     if receiver == "self" and re.fullmatch(r"[A-Z]\w*", qual):
                         head = "::" + qual  # `Foo::new`: the type, kept for resolution
-                    calls.append((leaf, receiver, head))
+                    calls.append((leaf, receiver, head, types.get(func_node.id, "")))
+                    called.add(func_node.id)
+        elif types and cur.type == "attribute" and cur.id not in called and cur.id in types:
+            calls.append((_node_text(cur.child_by_field_name("attribute"), source_bytes), "read", "", types[cur.id]))
         stack.extend(reversed(cur.children))
     return calls
 
@@ -683,6 +692,7 @@ def extract_code_source(
         )
 
     seen_ids: set[str] = {file_node_id}
+    py_types = receiver_types(root, source_bytes) if language == "python" else {}
 
     def _walk(node: Node, class_stack: list[str]) -> None:
         if node.type == "impl_item":
@@ -794,18 +804,23 @@ def extract_code_source(
                         )
 
                 if symbol_kind in ("function", "method"):
-                    for callee, receiver, head in _collect_calls(node, source_bytes, spec):
-                        if callee != name:
+                    calls = _collect_calls(node, source_bytes, spec, py_types)
+                    for callee, receiver, head, rtype in dict.fromkeys(calls):
+                        # `def get(self): return self.db.get()`: same name, but another symbol when
+                        # the receiver's type says so
+                        if callee != name or rtype:
                             extraction.raw_edges.append(
                                 RawEdgeRef(
                                     src_id=node_id,
                                     target_name=callee,
                                     edge_type="CALLS",
                                     src_file=rel_path,
-                                    on_object=receiver == "object",
+                                    on_object=receiver in ("object", "read"),
                                     receiver=head if receiver == "object" else "",
                                     bare=receiver == "bare",
                                     type_qualifier=head[2:] if language == "rust" and head.startswith("::") else "",
+                                    receiver_type=rtype,
+                                    is_read=receiver == "read",
                                 )
                             )
 
