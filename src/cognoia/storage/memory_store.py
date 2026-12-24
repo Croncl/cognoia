@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from ulid import ULID
@@ -39,7 +39,8 @@ class MemoryStore(StoreBase):
 
         When `topic_key` is given without an explicit `supersedes_id`, the newest live
         memory of that topic is superseded automatically: the topic groups, the
-        `supersedes_id` chain versions inside the group.
+        `supersedes_id` chain versions inside the group. The other way round, a new version
+        given only `supersedes_id` keeps the topic of the one it replaces (ADR-094).
         """
         mem_id = memory_id or str(ULID())
         ts = created_at or utc_now_iso()
@@ -51,7 +52,7 @@ class MemoryStore(StoreBase):
 
         if supersedes_id:
             prev = self.mem_conn.execute(
-                "SELECT version FROM memories WHERE id = ?",
+                "SELECT version, topic_key FROM memories WHERE id = ?",
                 (supersedes_id,),
             ).fetchone()
             if prev is not None:
@@ -62,6 +63,11 @@ class MemoryStore(StoreBase):
                     (supersedes_id,),
                 )
                 self.fts_delete("memory", [supersedes_id])
+                # Not on import (`memory_id` given: the record says its own topic), and not when
+                # the topic already has another live version.
+                old_topic = prev["topic_key"]
+                if not topic_key and memory_id is None and old_topic and self.get_topic_head(old_topic) is None:
+                    topic_key = old_topic
 
         self.mem_conn.execute(
             """
@@ -80,14 +86,15 @@ class MemoryStore(StoreBase):
         for link in targets or []:
             self.mem_conn.execute(
                 """
-                INSERT OR IGNORE INTO memory_links(memory_id, target_id, target_kind, relation)
-                VALUES (?, ?, ?, ?)
+                INSERT OR IGNORE INTO memory_links(memory_id, target_id, target_kind, relation, cite)
+                VALUES (?, ?, ?, ?, ?)
                 """,
                 (
                     mem_id,
                     link["target_id"],
                     link.get("target_kind", "node"),
                     link.get("relation", "ABOUT"),
+                    link.get("cite"),
                 ),
             )
 
@@ -111,7 +118,8 @@ class MemoryStore(StoreBase):
 
     def _get_links_for_memory(self, memory_id: str) -> list[dict[str, str]]:
         rows = self.mem_conn.execute(
-            "SELECT target_id, target_kind, relation FROM memory_links WHERE memory_id = ? ORDER BY target_id, relation",
+            "SELECT target_id, target_kind, relation, cite FROM memory_links WHERE memory_id = ?"
+            " ORDER BY target_id, relation",
             (memory_id,),
         ).fetchall()
         return [
@@ -119,6 +127,8 @@ class MemoryStore(StoreBase):
                 "target_id": r["target_id"],
                 "target_kind": r["target_kind"],
                 "relation": r["relation"],
+                # only when set, so exported memories without it keep the same bytes
+                **({"cite": r["cite"]} if r["cite"] else {}),
             }
             for r in rows
         ]
@@ -309,11 +319,22 @@ class MemoryStore(StoreBase):
             self.mem_conn.commit()
         return ids
 
+    def cites_on(self, node_id: str) -> dict[str, str | None]:
+        """Memory id -> the lines it cites in `node_id`; None when it is about the whole symbol."""
+        out: dict[str, str | None] = {}
+        for r in self.mem_conn.execute(
+            "SELECT memory_id, cite FROM memory_links WHERE target_id = ?", (node_id,)
+        ):
+            before = out.get(r["memory_id"], "")
+            out[r["memory_id"]] = None if before is None or not r["cite"] else f"{before} {r['cite']}".strip()
+        return out
+
     def mark_memories_for_node(
-        self, node_id: str, new_status: str, *, branch: str | None = None
+        self, node_id: str, new_status: str, *, branch: str | None = None, keep: Collection[str] = ()
     ) -> list[str]:
         """Update non-global active/needs_review memories anchored to `node_id` (or to a file
-        path; pass `branch` then, since a path does not say which branch lost the file)."""
+        path; pass `branch` then, since a path does not say which branch lost the file).
+        Those in `keep` are left as they are."""
         if new_status not in {"stale", "needs_review"}:
             raise ValueError(f"Invalid staleness status: {new_status}")
 
@@ -332,7 +353,7 @@ class MemoryStore(StoreBase):
             [node_id, branch, branch, *eligible_from],
         ).fetchall()
 
-        affected = [r["id"] for r in rows]
+        affected = [r["id"] for r in rows if r["id"] not in keep]
         if affected:
             id_placeholders = ",".join("?" for _ in affected)
             self.mem_conn.execute(

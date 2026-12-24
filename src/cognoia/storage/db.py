@@ -184,6 +184,9 @@ class CognoiaDB(CodeGraphStore, MemoryStore, VectorStore, TelemetryStore):
             self.mem_conn.execute("ALTER TABLE memories ADD COLUMN topic_key TEXT")
         if "author" not in cols:  # who saved it (ADR-075)
             self.mem_conn.execute("ALTER TABLE memories ADD COLUMN author TEXT")
+        link_cols = {r["name"] for r in self.mem_conn.execute("PRAGMA table_info(memory_links)")}
+        if "cite" not in link_cols:  # hash of the lines an anchor cites (ADR-095)
+            self.mem_conn.execute("ALTER TABLE memory_links ADD COLUMN cite TEXT")
         self.mem_conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_memories_topic ON memories(topic_key, status)"
         )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
+from cognoia.memory_engine.citations import flag_changed_body
 from cognoia.storage.db import CodeNodeInput, CognoiaDB
 
 
@@ -25,7 +26,8 @@ def evaluate_file_staleness(
     Rules:
     - `signature_hash` changed -> anchored memories become `stale`.
     - symbol gone from the file -> only listed in `removed`: it may have moved (ADR-089).
-    - `signature_hash` unchanged, `body_hash` changed -> anchored memories become `needs_review`.
+    - `signature_hash` unchanged, `body_hash` changed -> anchored memories become `needs_review`,
+      unless they cite lines that are still there (ADR-095).
     - `scope = 'global'` memories are never automatically invalidated.
     """
     report = StalenessReport()
@@ -44,6 +46,8 @@ def evaluate_file_staleness(
         if old_row["signature_hash"] != new_node.signature_hash:
             report.stale_memory_ids.extend(db.mark_memories_for_node(node_id, "stale"))
         elif old_row["body_hash"] != new_node.body_hash:
-            report.needs_review_memory_ids.extend(db.mark_memories_for_node(node_id, "needs_review"))
+            report.needs_review_memory_ids.extend(
+                flag_changed_body(db, node_id, new_node.start_line, new_node.end_line)
+            )
 
     return report

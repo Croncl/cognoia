@@ -381,6 +381,7 @@ cognoia remember --kind constraint --title "Validate tenant" \
   --learned "Always validate the tenant before refresh_token" \
   --topic "architecture/auth-model" \
   --target "main:src/auth.py::refresh_token"
+# --target "src/auth.py:42" 引用具体行：只有该行改变时才需要复查（ADR-095）
 
 # 列出 stale 或 needs_review 的记忆
 #（仅移动到其他文件或类的代码不会列出：锚点会随之移动，ADR-089）

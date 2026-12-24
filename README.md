@@ -807,6 +807,7 @@ cognoia remember --kind constraint --title "Validar tenant" \
   --learned "Sempre validar tenant antes de refresh_token" \
   --topic "architecture/auth-model" \
   --target "main:src/auth.py::refresh_token"
+# --target "src/auth.py:42" cita uma linha: só uma mudança nela pede revisão (ADR-095)
 
 # Lista memórias stale ou needs_review
 # (código que só mudou de arquivo ou de classe não entra: a âncora vai junto, ADR-089)

@@ -92,6 +92,7 @@ WHERE cn.name = 'refresh_token'
 - **Staleness nível 1 (`signature_hash` mudou):** nome, parâmetros, decoradores ou retorno alterados → memórias ancoradas recebem `status = 'stale'` imediatamente.
 - **Staleness nível 2 (`body_hash` mudou, assinatura igual):** corpo da função alterado → memórias ancoradas recebem `status = 'needs_review'`.
 - **Código que mudou de lugar (ADR-089):** antes de marcar `stale`, o índice procura o símbolo sumido pelo `body_hash`; se ele está em um único outro lugar, a âncora é reescrita e a memória continua `active` (`ast_engine/moves.py`).
+- **Linhas citadas (ADR-095):** um alvo `arquivo.py:120-124` ancora no símbolo que contém as linhas e guarda o hash delas em `memory_links.cite`; se só o corpo mudou e as linhas continuam lá, a memória segue `active` (`memory_engine/citations.py`).
 - **Memória de arquivo:** ancorada pelo caminho; editar o arquivo não a marca, apagá-lo marca `stale`.
 - Memórias com `scope = 'global'` nunca sofrem staleness automático.
 

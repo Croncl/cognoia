@@ -1084,6 +1084,29 @@
 - **Rejeitado:** descrição por LLM (custo, e muda a cada execução), como já no ADR-046.
 - **Verificação:** `tests/test_architecture.py`, e o desenho conferido no Chromium com o Mermaid 11.
 
+### ADR-094 — A Versão Nova Herda o Tópico
+
+- **Data:** 2026-12-24
+- **Problema:** `remember` com `supersedes_id` e sem `topic_key` gravava a versão nova sem tópico. O tópico ficava sem versão ativa, e o `remember` seguinte nele não substituía a memória atual: passavam a existir duas. Aconteceu em três memórias deste repositório.
+- **Decisão:** `create_memory` herda o tópico da versão substituída, como o `judge_memories` já fazia. Um `topic_key` explícito vale mais. Não herda na importação (o registro traz o próprio tópico) nem quando o tópico já tem outra versão ativa.
+- **Verificação:** `test_new_version_by_id_keeps_the_topic`.
+
+### ADR-095 — A Âncora Pode Citar Linhas
+
+- **Data:** 2026-12-24
+- **Origem:** candidato 5 da avaliação do cognee e do enola. Só a ideia, sem código.
+- **Problema:** uma memória sobre uma linha de uma função longa pedia revisão a cada edição da função. Na revisão de 17 memórias pendentes, 14 continuavam corretas; 7 delas apontavam para `index_repository`.
+- **Decisão** (`memory_engine/citations.py`):
+  - **Alvo `arquivo.py:120` ou `arquivo.py:120-124`:** a âncora é o menor símbolo que contém as linhas, ou o nó do arquivo quando estão fora de qualquer símbolo. `memory_links.cite` guarda a quantidade de linhas e o hash delas, nunca o número da linha.
+  - **Só o corpo mudou:** se as linhas citadas ainda estão no símbolo, a memória continua `active`; senão, `needs_review`. Vale no índice, no refresh e em arquivo renomeado.
+  - **Assinatura mudou ou símbolo apagado:** `stale`, como antes.
+  - **Espaços e linhas em branco não contam.**
+  - **Na dúvida, vale o símbolo inteiro:** linha repetida no símbolo, ou o mesmo símbolo também citado inteiro. Linha inexistente ou grafo atrasado em relação ao arquivo: âncora não encontrada, com aviso.
+- **Medição:** nas edições reais de corpo do histórico, a chance média de uma linha única do símbolo continuar lá é de 90% neste repositório (525 edições, 183 commits) e 82% no lapida (91 edições, 68 commits). É o teto do ganho: a linha que alguém cita pode mudar mais que a média.
+- **Limites:** a linha pode continuar igual e o que está em volta mudar o sentido dela; citar é dizer que a nota é sobre aquelas linhas. Confirmar uma memória cuja linha mudou não refaz a citação: ela volta a pedir revisão a cada edição, até ser gravada de novo. Notebooks não aceitam citação. As memórias antigas continuam no símbolo inteiro.
+- **Rejeitado:** deduzir as linhas do texto da memória (erraria em silêncio) e guardar o texto citado (o hash basta).
+- **Verificação:** `tests/test_cited_lines.py`.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

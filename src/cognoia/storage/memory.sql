@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS memory_links (
     target_id   TEXT NOT NULL,   -- code_nodes.id OU files.path / files.id
     target_kind TEXT NOT NULL,   -- 'node' | 'file'
     relation    TEXT NOT NULL DEFAULT 'ABOUT',  -- 'ABOUT' | 'FIXED_IN' | 'CONSTRAINS' | 'OBSERVED_IN'
+    cite        TEXT,            -- linhas citadas: '<n>:<hash>', separadas por espaço; NULL = símbolo inteiro (ADR-095)
     PRIMARY KEY (memory_id, target_id, relation)
 );
 

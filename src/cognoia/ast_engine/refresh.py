@@ -25,22 +25,27 @@ from cognoia.ast_engine.records import RawEdgeRef
 from cognoia.ast_engine.resolve import link_queries, resolve_raw_edges
 from cognoia.config import CognoiaConfig, load_ignore_spec
 from cognoia.git_bridge.diff import get_commit_diff, get_working_dirty_paths, open_repository
-from cognoia.storage.db import CodeEdgeInput, CognoiaDB
+from cognoia.memory_engine.citations import flag_changed_body
+from cognoia.storage.db import CodeEdgeInput, CodeNodeInput, CognoiaDB
 
 LITE_PREFIX = "lite:"
 MAX_LITE_FILES = 40  # more than this is a branch switch or a big merge: the real index's job
 _LOCK_MAX_AGE = 2 * 3600  # same rule as the Git hook: an older lock is from a killed run
 
 
-def _flag_for_review(db: CognoiaDB, node_ids: list[str]) -> None:
+def _flag_for_review(db: CognoiaDB, changed: list[tuple[CodeNodeInput, bool]]) -> None:
     """Uncommitted edits only *suggest* review: a half-typed file can lose symbols for a moment.
 
     The full index would mark a memory `stale` when its symbol disappears; here that would
     fire on every syntax error mid-edit, so changed anchors become `needs_review` (missing ones
-    too, in `settle_removed`, unless the symbol is found where it moved to).
+    too, in `settle_removed`, unless the symbol is found where it moved to). `changed` is
+    (node as it is now, whether only its body changed): then cited lines count (ADR-095).
     """
-    for node_id in node_ids:
-        db.mark_memories_for_node(node_id, "needs_review")
+    for node, body_only in changed:
+        if body_only:
+            flag_changed_body(db, node.id, node.start_line, node.end_line)
+        else:
+            db.mark_memories_for_node(node.id, "needs_review")
 
 
 @dataclass
@@ -126,7 +131,7 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
     done: list[str] = []
     failed: list[str] = []
     added: set[str] = set()
-    changed: list[str] = []
+    changed: list[tuple[CodeNodeInput, bool]] = []
     for item in items:
         try:
             extraction = extract_file(branch, item)
@@ -141,7 +146,8 @@ def store_items(db: CognoiaDB, branch: str, items: list) -> tuple[list[str], lis
             new_by_id = {n.id: n for n in extraction.nodes}
             old_nodes = db.get_nodes_for_file(int(prev["id"]))
             changed.extend(
-                nid for nid, old in old_nodes.items()
+                (new_by_id[nid], old["signature_hash"] == new_by_id[nid].signature_hash)
+                for nid, old in old_nodes.items()
                 if nid in new_by_id
                 and (old["signature_hash"], old["body_hash"])
                 != (new_by_id[nid].signature_hash, new_by_id[nid].body_hash)

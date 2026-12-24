@@ -22,7 +22,7 @@ Call `remember` with **all four protocol fields**:
 |---|---|
 | `what` | What was done or decided, in one or two sentences. |
 | `why` | The cause or motivation — the part that is not visible in the code. |
-| `where` | Files / symbols involved (also pass their node IDs in `targets`). |
+| `where` | Files / symbols involved (also pass their node IDs in `targets`; when the lesson is about specific lines, pass `path:line` or `path:line-line` and only a change in those lines asks for review). |
 | `learned` | The reusable lesson: what to do (or avoid) next time. |
 | `rejected` | Optional: option discarded and why. |
 

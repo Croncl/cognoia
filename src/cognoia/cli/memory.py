@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 from rich.table import Table
 
+from cognoia.ast_engine.refresh import refresh_working_tree
 from cognoia.cli._common import RepoPathOption, app, console, resolve_root
 from cognoia.config import (
     load_config,
@@ -76,7 +77,7 @@ def remember(
         str, typer.Option("--scope", "-s", help="symbol | module | global")
     ] = "symbol",
     target: Annotated[
-        list[str] | None, typer.Option("--target", help="Target node ID or file path (repeatable).")
+        list[str] | None, typer.Option("--target", help="Node ID, file path or path:line[-line] (repeatable).")
     ] = None,
     relation: Annotated[
         str, typer.Option("--relation", "-r", help="ABOUT | FIXED_IN | CONSTRAINS | OBSERVED_IN")
@@ -98,6 +99,7 @@ def remember(
     embedder = get_embedder(cfg)
 
     with CognoiaDB(root, config=cfg, enable_vec=cfg.vec_enabled) as db:
+        refresh_working_tree(root, db, git_ctx.branch, cfg)  # line ranges as they are on disk
         links, unknown = anchor_links(db, git_ctx.branch, target or [], scope=scope, relation=relation)
         try:
             mem_id = store_memory(

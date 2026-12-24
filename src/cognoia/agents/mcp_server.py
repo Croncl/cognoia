@@ -164,9 +164,9 @@ def create_mcp_server(repo_root: Path) -> FastMCP:
         supersedes_id: str = "",
         body: str = "",
     ) -> dict[str, Any]:
-        """Save a memory anchored to code (targets = node ids).
+        """Save a memory on code (targets = node ids or path:line).
         kind: decision|bugfix|gotcha|constraint|notebook_finding. Fill what, why (not in
-        code), where, learned (lesson); rejected: option discarded and why. Same topic_key =
+        code), where, learned; rejected: option discarded and why. Same topic_key =
         new version; unsure? memory_ops(action='suggest_topic')."""
         return svc.remember(
             kind=kind,

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cognoia.memory_engine.citations import flag_changed_body
 from cognoia.storage.db import CognoiaDB
 
 FILE_SUFFIX = "<file>"
@@ -178,6 +179,7 @@ def settle_removed(
                 continue
             new_id = found.get((i, suffix))
             changed_status = None
+            edited = None  # the node, when only its body changed: cited lines count (ADR-095)
             if new_id is None and new_path is not None:
                 # the file moved and this symbol was edited on the way: same name, new code
                 row = db.get_node(f"{branch}:{new_path}::{suffix}")
@@ -186,7 +188,7 @@ def settle_removed(
                     if suffix != FILE_SUFFIX and row["signature_hash"] != sig_hash:
                         changed_status = gone_status
                     elif row["body_hash"] != body_hash:
-                        changed_status = "needs_review"
+                        edited = row
             if new_id is not None and path in files and _still_in_file(repo_root, path, signature):
                 new_id = None
             if new_id is None:
@@ -195,6 +197,8 @@ def settle_removed(
                     flag(db.mark_memories_for_node(old_id, gone_status), gone_status)
                 continue
             report.moved.update(db.move_anchor(old_id, new_id))
+            if edited is not None and first_time:
+                flag(flag_changed_body(db, new_id, edited["start_line"], edited["end_line"]), "needs_review")
             if changed_status and first_time:
                 flag(db.mark_memories_for_node(new_id, changed_status), changed_status)
         if path in anchored and path not in files:

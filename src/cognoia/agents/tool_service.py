@@ -731,13 +731,16 @@ class CognoiaToolService:
                 "version": stored.version if stored else 1,
                 "superseded": stored.supersedes_id if stored else None,
             }
+            cited = [link["target_id"].removeprefix(f"{git_ctx.branch}:") for link in links if link.get("cite")]
+            if cited:  # `path:line` targets: the symbols those lines turned out to be in
+                result["cited_in"] = cited
             warnings: list[str] = []
             gaps = protocol_gaps(body, kind)
             if gaps:
                 warnings.append(f"Memory Protocol: missing {', '.join(gaps)}.")
             if unknown:
                 warnings.append(f"Anchors not found in the current graph (will never go stale): {unknown}")
-            if not topic_key:
+            if stored is None or not stored.topic_key:
                 sug = suggest_topic_key(db, title, body, kind=kind, targets=targets, limit=3)
                 if sug["reuse_existing"]:
                     warnings.append(
