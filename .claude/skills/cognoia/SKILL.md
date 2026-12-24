@@ -22,7 +22,7 @@ Call `remember` with **all four protocol fields**:
 |---|---|
 | `what` | What was done or decided, in one or two sentences. |
 | `why` | The cause or motivation — the part that is not visible in the code. |
-| `where` | Files / symbols involved (also pass their node IDs in `targets`; when the lesson is about specific lines, pass `path:line` or `path:line-line` and only a change in those lines asks for review). |
+| `where` | Files / symbols involved (also pass node IDs in `targets`, or `path:line` for exact lines). |
 | `learned` | The reusable lesson: what to do (or avoid) next time. |
 | `rejected` | Optional: option discarded and why. |
 
@@ -36,7 +36,7 @@ remember(kind="bugfix", title="Tenant leak in refresh_token",
   targets=["<branch>:src/auth.py::refresh_token"],
   topic_key="auth/tenant-isolation")
 ```
-`kind`: `decision` | `bugfix` | `gotcha` | `constraint` | `notebook_finding`. Read the `warnings` in the response (missing protocol fields, anchors not found, similar topic exists) and act on them.
+`kind`: `decision` | `bugfix` | `gotcha` | `constraint` | `notebook_finding`. Read the `warnings` (missing fields, anchors not found, similar topic exists) and act on them.
 
 ## 3. Topics — one evolving subject, one key
 - A `topic_key` (`area/subject`, lowercase, hyphenated: `architecture/auth-model`) groups memories about the same subject. **Re-saving with the same key supersedes the previous version** (history is kept).
@@ -54,7 +54,7 @@ When two live memories cover the same thing (doctor reports `topic_conflicts`, o
 ## 5. Staleness
 If `inspect_context` reports a `stale` (signature changed) or `needs_review` (body changed) memory, check the current code, then `memory_ops(action="confirm", memory_id=...)` if still true, or save a corrected version with the same `topic_key` / `supersedes_id`.
 
-Uncommitted edits are brought into the graph before each query, so line ranges follow your edits. A hit or target marked `"stale": true` changed on disk but could not be refreshed: confirm its lines with a short read.
+Uncommitted edits are brought into the graph before each query, so line ranges follow your edits. A hit or target marked `"stale": true` changed on disk but could not be refreshed: confirm its lines with a read.
 
 ## 6. Session handoff — before you stop
 Before finishing a long task, when the user ends the session, or when the context is getting full, call:

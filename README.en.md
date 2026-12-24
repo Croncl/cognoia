@@ -450,6 +450,7 @@ It installs no hooks, agents, rules or plugin, and none of the memory and explor
 ```bash
 integrations/ecc/install.sh              # install or update; rerunning does not duplicate
 integrations/ecc/install.sh --uninstall  # remove the skills and the CLAUDE.md block
+integrations/ecc/install.sh --cline      # Cline: only the 2 light skills, in ~/.cline/skills (add --uninstall to remove)
 ECC_REF=<commit|tag> integrations/ecc/install.sh   # another ECC version
 ```
 

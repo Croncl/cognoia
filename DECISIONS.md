@@ -1107,6 +1107,15 @@
 - **Rejeitado:** deduzir as linhas do texto da memória (erraria em silêncio) e guardar o texto citado (o hash basta).
 - **Verificação:** `tests/test_cited_lines.py`.
 
+### ADR-096 — Skills no Cline: Só as Leves do ECC
+
+- **Data:** 2026-12-24
+- **Contexto:** o Cline 4.1.30 lê skills do projeto (`.clinerules/skills`, `.cline/skills`, `.claude/skills`, `.agents/skills`) e as globais de `~/.cline/skills` e `~/.agents/skills`, mas não de `~/.claude/skills`. Segue links simbólicos. A skill `cognoia` do projeto já chega a ele.
+- **Decisão:** `integrations/ecc/install.sh --cline` instala `verification-loop` e `conventional-commit-review` em `~/.cline/skills`, do mesmo commit fixo, baixando só os dois arquivos. Com `--uninstall`, remove as duas.
+- **Por quê:** o Cline costuma usar um modelo local com 32 mil tokens de contexto. `tdd-workflow`, `python-testing` e `git-workflow` têm de 4 a 6 mil tokens cada.
+- **Rejeitado:** instalar em `~/.agents/skills` (outros agentes também leem essa pasta) e escrever um bloco de precedência global (a `.clinerules/cognoia.md` do projeto já põe o Cognoia primeiro).
+- **Verificação:** instalar, reinstalar, versão inexistente e remover, em pasta temporária (`CLINE_HOME`).
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).

@@ -10,8 +10,11 @@
 # Usage:
 #   integrations/ecc/install.sh              install or update (idempotent)
 #   integrations/ecc/install.sh --uninstall  remove these skills and the CLAUDE.md block
+#   integrations/ecc/install.sh --cline [--uninstall]
+#       only the two light skills, for Cline, in ~/.cline/skills (it does not read ~/.claude/skills).
+#       The others are 4-6k tokens each, too much for a local model with a 32k context (ADR-096).
 # Env: ECC_REF (commit, tag or branch; default: the commit this subset was checked against),
-#      CLAUDE_HOME (default ~/.claude)
+#      CLAUDE_HOME (default ~/.claude), CLINE_HOME (default ~/.cline)
 set -euo pipefail
 
 ECC_REPO="https://github.com/affaan-m/ECC"
@@ -33,6 +36,19 @@ SKILLS=(
   strategic-compact
 )
 
+CLINE=0 UNINSTALL=0
+for arg in "$@"; do
+  case "$arg" in
+    --cline) CLINE=1 ;;
+    --uninstall) UNINSTALL=1 ;;
+    *) echo "unknown option: $arg (use --cline, --uninstall)" >&2; exit 2 ;;
+  esac
+done
+if [ "$CLINE" = 1 ]; then
+  SKILLS_DIR="${CLINE_HOME:-$HOME/.cline}/skills"
+  SKILLS=(verification-loop conventional-commit-review)
+fi
+
 START="<!-- cognoia-ecc:start -->"
 END="<!-- cognoia-ecc:end -->"
 
@@ -44,17 +60,37 @@ strip_block() {
   mv "$tmp" "$CLAUDE_MD"
 }
 
-if [ "${1:-}" = "--uninstall" ]; then
+if [ "$UNINSTALL" = 1 ]; then
   for s in "${SKILLS[@]}"; do rm -rf "${SKILLS_DIR:?}/$s"; done
+  if [ "$CLINE" = 1 ]; then
+    echo "Removed ${#SKILLS[@]} ECC skills from $SKILLS_DIR"
+    exit 0
+  fi
   strip_block
   echo "Removed ${#SKILLS[@]} ECC skills and the Cognoia/ECC block from $CLAUDE_MD"
   exit 0
 fi
 
-command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
-
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+if [ "$CLINE" = 1 ]; then
+  # Each of these skills is a single file: two small downloads instead of the 66 MB repository.
+  # No CLAUDE.md block: the project's .clinerules/cognoia.md already puts Cognoia first.
+  for s in "${SKILLS[@]}"; do
+    curl -sSfL --max-time 10 --retry 3 -o "$work/$s.md" \
+      "https://raw.githubusercontent.com/${ECC_REPO#https://github.com/}/$ECC_REF/skills/$s/SKILL.md" ||
+      { echo "could not download skill '$s' from ECC $ECC_REF" >&2; exit 1; }
+  done
+  for s in "${SKILLS[@]}"; do  # only once both arrived
+    mkdir -p "$SKILLS_DIR/$s"
+    cp "$work/$s.md" "$SKILLS_DIR/$s/SKILL.md"
+  done
+  echo "Installed ${#SKILLS[@]} ECC skills (${ECC_REF:0:12}) into $SKILLS_DIR"
+  exit 0
+fi
+
+command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
 git init -q "$work/ecc"
 git -C "$work/ecc" fetch -q --depth 1 "$ECC_REPO" "$ECC_REF"
 git -C "$work/ecc" -c advice.detachedHead=false checkout -q FETCH_HEAD

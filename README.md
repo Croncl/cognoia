@@ -450,6 +450,7 @@ Não instala hooks, agents, regras, o plugin, nem as skills de memória e explor
 ```bash
 integrations/ecc/install.sh              # instala ou atualiza; rodar de novo não duplica
 integrations/ecc/install.sh --uninstall  # remove as skills e o bloco do CLAUDE.md
+integrations/ecc/install.sh --cline      # Cline: só as 2 skills leves, em ~/.cline/skills (--uninstall junto remove)
 ECC_REF=<commit|tag> integrations/ecc/install.sh   # outra versão do ECC
 ```
 
