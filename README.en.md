@@ -888,10 +888,12 @@ The exported HTML (`cognoia view --export`) keeps the diagram but cannot enter f
 
 ```bash
 cognoia diagram                    # layers, folders, links and what to review (text)
-cognoia diagram --mermaid          # Mermaid flowchart (--files: one arrow per pair of files)
-cognoia diagram -o ARCHITECTURE.md # Mermaid in a fenced block; GitHub and editors draw it
+cognoia diagram --mermaid          # Mermaid flowchart: one box per folder (--files: every file and link)
+cognoia diagram -o ARCHITECTURE.md # page with the drawing, how to read it and a table of the folders; GitHub draws it
 cognoia diagram --json --tests     # everything, test files included
 ```
+
+The flowchart by folder is meant for someone who does not know the project: each box says what the folder is for (from its docstring), its size and its role (by color). Only the arrows that tell the structure are drawn: a direct link is left out when the other arrows already lead there, unless it is the main one of its box. The page says how many were left out. Dashed red with ↑ is the box below using the box above, which closes a cycle. When `origin` is on GitHub, clicking a box opens its folder ([ADR-093](DECISIONS.md)).
 
 **What to review:** cycles between files (with the weakest link, the best one to cut), stable modules that depend on unstable ones (instability = uses / (uses + used by)), large central modules, and the most used ones. To check layers, list them top-down in `.cognoia/config.toml` (patterns as in `.gitignore`); a lower layer using an upper one shows in orange:
 

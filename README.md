@@ -888,10 +888,12 @@ O HTML exportado (`cognoia view --export`) mantém o diagrama, mas sem entrar em
 
 ```bash
 cognoia diagram                    # camadas, pastas, ligações e o que revisar (texto)
-cognoia diagram --mermaid          # fluxograma Mermaid (--files: uma seta por par de arquivos)
-cognoia diagram -o ARQUITETURA.md  # Mermaid em bloco cercado; GitHub e editores desenham
+cognoia diagram --mermaid          # fluxograma Mermaid: uma caixa por pasta (--files: todos os arquivos e ligações)
+cognoia diagram -o ARQUITETURA.md  # página com o desenho, a legenda e a tabela das pastas; o GitHub desenha
 cognoia diagram --json --tests     # tudo, incluindo arquivos de teste
 ```
+
+O fluxograma por pasta é feito para quem não conhece o projeto: cada caixa diz para que a pasta serve (pela docstring), o tamanho e o papel (pela cor). Só entram as setas que contam a estrutura: uma ligação direta some quando as outras setas já levam ao mesmo lugar, a não ser que seja a principal da caixa. A página diz quantas ficaram de fora. Tracejado vermelho com ↑ é a caixa de baixo usando a de cima, o que fecha um ciclo. Se o `origin` está no GitHub, clicar na caixa abre a pasta ([ADR-093](DECISIONS.md)).
 
 **O que revisar:** ciclos entre arquivos (com a ligação mais fraca, a melhor para cortar), módulos estáveis que dependem de instáveis (instabilidade = usa / (usa + usado)), módulos grandes e centrais, e os mais usados. Para conferir camadas, liste-as de cima para baixo em `.cognoia/config.toml` (padrões como no `.gitignore`); uma camada de baixo que usa uma de cima aparece em laranja:
 

@@ -154,7 +154,8 @@ def _layers(nodes: list[str], edges: dict[tuple[str, str], int]) -> tuple[dict[s
 
     Cycles are broken by dropping, inside each strongly connected component, its lightest
     edge until none is left: the heavy direction sets the flow (`cli -> db` with 29 calls
-    wins over `db -> config` with 1). The dropped edges are returned as `upward`: they run
+    wins over `db -> config` with 1). A dropped edge that closes no cycle once the others are
+    gone goes back to the flow, heaviest first. The rest are returned as `upward`: they run
     against the flow and are drawn going up. Nodes with no edge at all go to a last layer.
     """
     graph = nx.DiGraph()
@@ -171,6 +172,10 @@ def _layers(nodes: list[str], edges: dict[tuple[str, str], int]) -> tuple[dict[s
             a, b, _ = min(sub.edges(data="weight"), key=lambda e: (e[2], e[0], e[1]))
             graph.remove_edge(a, b)
             upward.add((a, b))
+    for a, b in sorted(upward, key=lambda e: (-edges[e], e)):
+        if not nx.has_path(graph, b, a):
+            graph.add_edge(a, b, weight=edges[(a, b)])
+            upward.discard((a, b))
     ranks: dict[str, int] = {}
     for n in nx.topological_sort(graph):
         ranks[n] = max((ranks[p] + 1 for p in graph.predecessors(n)), default=0)
@@ -705,63 +710,3 @@ def architecture_summary(arch: dict[str, Any], *, max_links: int = 40) -> dict[s
         ],
         "diagnostics": arch["diagnostics"],
     }
-
-
-def _mermaid_text(text: str) -> str:
-    return text.replace('"', "#quot;")
-
-
-def to_mermaid(arch: dict[str, Any], *, files: bool = False) -> str:
-    """Mermaid flowchart: a subgraph per folder, a node per module.
-
-    Edges are folder-to-folder sums by default (readable at a glance) or, with `files`, one
-    per pair of modules. Cycles are red, layer violations orange, entry points outlined.
-    """
-    gid = {g["id"]: f"g{i}" for i, g in enumerate(arch["groups"])}
-    mid = {m["id"]: f"m{i}" for i, m in enumerate(arch["modules"])}
-    by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for m in arch["modules"]:
-        by_group[m["group"]].append(m)
-    lines = ["flowchart TD"]
-    for g in sorted(arch["groups"], key=lambda g: (g["rank"], g["order"])):
-        title = g["label"] + (" (cont.)" if g["part"] > 1 else "")
-        lines.append(f'  subgraph {gid[g["id"]]}["{_mermaid_text(title)}"]')
-        for m in sorted(by_group[g["id"]], key=lambda m: (m["rank"], m["order"])):
-            lines.append(f'    {mid[m["id"]]}["{_mermaid_text(m["label"])}"]')
-        lines.append("  end")
-
-    styles: list[str] = []
-    n = 0
-    if files:
-        for e in arch["edges"]:
-            if e["class"] == "inferred":
-                continue
-            arrow = "-.->" if e["class"] == "sql" else "-->"
-            lines.append(f"  {mid[e['src']]} {arrow}|{e['weight']}| {mid[e['dst']]}")
-            if e["cycle"]:
-                styles.append(f"  linkStyle {n} stroke:#dc2626,stroke-width:2px")
-            elif e["layer_violation"]:
-                styles.append(f"  linkStyle {n} stroke:#d97706,stroke-width:2px")
-            n += 1
-    else:
-        group_of = {m["id"]: m["group"] for m in arch["modules"]}
-        bad = {(group_of[e["src"]], group_of[e["dst"]]) for e in arch["edges"] if e["cycle"]}
-        crossed = {(group_of[e["src"]], group_of[e["dst"]]) for e in arch["edges"] if e["layer_violation"]}
-        for (a, b), w in sorted(_folder_links(arch).items(), key=lambda kv: -kv[1]):
-            lines.append(f"  {gid[a]} -->|{w}| {gid[b]}")
-            if (a, b) in bad:
-                styles.append(f"  linkStyle {n} stroke:#dc2626,stroke-width:2px")
-            elif (a, b) in crossed:
-                styles.append(f"  linkStyle {n} stroke:#d97706,stroke-width:2px")
-            n += 1
-    lines.extend(styles)
-    in_cycle = {x for e in arch["edges"] if e["cycle"] for x in (e["src"], e["dst"])}
-    entries = [mid[m["id"]] for m in arch["modules"] if m["entry"]]
-    cyclic = [mid[m] for m in sorted(in_cycle)]
-    lines.append("  classDef entry stroke:#2563eb,stroke-width:3px")
-    lines.append("  classDef cycle stroke:#dc2626,stroke-width:2px")
-    if entries:
-        lines.append(f"  class {','.join(entries)} entry")
-    if cyclic:
-        lines.append(f"  class {','.join(cyclic)} cycle")
-    return "\n".join(lines) + "\n"

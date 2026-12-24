@@ -445,10 +445,12 @@ cognoia doctor --fix      # 执行安全的修复
 
 ```bash
 cognoia diagram                    # 层、文件夹、联系和待审查项（文本）
-cognoia diagram --mermaid          # Mermaid 流程图（--files：每对文件一个箭头）
-cognoia diagram -o ARCHITECTURE.md # 放在代码块中的 Mermaid；GitHub 和编辑器可直接渲染
+cognoia diagram --mermaid          # Mermaid 流程图：每个文件夹一个方框（--files：所有文件和联系）
+cognoia diagram -o ARCHITECTURE.md # 包含图、图例和文件夹表格的页面；GitHub 可直接渲染
 cognoia diagram --json --tests     # 全部内容，包括测试文件
 ```
+
+按文件夹绘制的流程图面向不了解项目的人：每个方框说明文件夹的用途（取自 docstring）、大小和角色（以颜色区分）。只画出能说明结构的箭头：如果其他箭头已经通向同一处，直接联系就会省略，除非它是该方框的主要联系；页面会注明省略了多少条。带 ↑ 的红色虚线表示下方的方框使用了上方的方框，形成循环。如果 `origin` 在 GitHub 上，点击方框可打开对应文件夹（[ADR-093](DECISIONS.md)）。
 
 **待审查项：** 文件之间的循环（附最弱的一条联系，即最适合切断之处）、依赖不稳定模块的稳定模块（不稳定度 = 使用数 / (使用数 + 被使用数)）、大型核心模块以及最常被使用的模块。如需检查分层，请在 `.cognoia/config.toml` 中自上而下列出各层（模式写法同 `.gitignore`）；下层使用上层的联系会以橙色显示：
 

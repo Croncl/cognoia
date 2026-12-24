@@ -151,10 +151,10 @@ def view(
 
 @app.command()
 def diagram(
-    mermaid: Annotated[bool, typer.Option("--mermaid", help="Print a Mermaid flowchart.")] = False,
+    mermaid: Annotated[bool, typer.Option("--mermaid", help="Print a Mermaid flowchart: one described box per folder.")] = False,
     json_output: Annotated[bool, typer.Option("--json", help="Print the full architecture as JSON.")] = False,
     files: Annotated[
-        bool, typer.Option("--files", help="Mermaid: one arrow per pair of files instead of per pair of folders.")
+        bool, typer.Option("--files", help="Mermaid: every file and every link instead of the overview by folder.")
     ] = False,
     tests: Annotated[bool, typer.Option("--tests", help="Include test files.")] = False,
     data: Annotated[
@@ -162,7 +162,7 @@ def diagram(
         typer.Option("--data", help="Data and AI instead: tables, text/vector indexes, AI models and their paths."),
     ] = False,
     output: Annotated[
-        Path | None, typer.Option("--output", "-o", help="Write to a file; .md wraps the Mermaid in a code fence.")
+        Path | None, typer.Option("--output", "-o", help="Write to a file; .md adds how to read it and a table of the folders.")
     ] = None,
     path: RepoPathOption = Path("."),
     source: SourceOption = None,
@@ -171,7 +171,8 @@ def diagram(
 
     With --data: tables, text and vector indexes, AI models and libraries, and which code
     reads or writes them (ADR-050)."""
-    from cognoia.ast_engine.architecture import architecture_summary, build_architecture, to_mermaid
+    from cognoia.ast_engine.architecture import architecture_summary, build_architecture
+    from cognoia.ast_engine.diagram import github_base, overview, overview_document, per_file
 
     root = resolve_root(path, source)
     git_ctx = get_git_context(root)
@@ -183,9 +184,14 @@ def diagram(
     if json_output:
         text = json.dumps(arch, indent=2, ensure_ascii=False) + "\n"
     elif mermaid or (output is not None and output.suffix.lower() in (".md", ".mmd")):
-        text = to_mermaid(arch, files=files)
-        if output is not None and output.suffix.lower() == ".md":
-            text = f"# Architecture ({git_ctx.branch})\n\n```mermaid\n{text}```\n"
+        as_page = output is not None and output.suffix.lower() == ".md"
+        base = github_base(root, git_ctx.branch)
+        if files:
+            text = per_file(arch)
+            if as_page:
+                text = f"# Architecture ({git_ctx.branch})\n\n```mermaid\n{text}```\n"
+        else:
+            text = overview_document(arch, link_base=base) if as_page else overview(arch, link_base=base)
     else:
         text = _architecture_text(architecture_summary(arch))
     if output is None:

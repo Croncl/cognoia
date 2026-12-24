@@ -188,7 +188,8 @@ def test_summary_mermaid_cli_and_mcp(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
     from cognoia.agents.tool_service import CognoiaToolService
-    from cognoia.ast_engine.architecture import architecture_summary, to_mermaid
+    from cognoia.ast_engine.architecture import architecture_summary
+    from cognoia.ast_engine.diagram import per_file
     from cognoia.cli import app
 
     branch = _project(tmp_path)
@@ -201,14 +202,12 @@ def test_summary_mermaid_cli_and_mcp(tmp_path: Path) -> None:
     assert "app" in summary["layers_top_down"][0] and "core" not in summary["layers_top_down"][0]
     assert any(m.startswith("cli.py (") for m in summary["folders"]["app"])
 
-    folders = to_mermaid(arch)
-    assert folders.startswith("flowchart TD\n")
-    assert folders.count("subgraph ") == len(arch["groups"])
-    assert '["cli.py"]' in folders and "classDef cycle" in folders
-    assert "-->|2|" in folders and "m0 -->" not in folders  # folder arrows only
-    per_file = to_mermaid(arch, files=True)
-    assert per_file.count("-->|") + per_file.count("-.->|") == sum(1 for e in arch["edges"] if e["class"] != "inferred")
-    assert "linkStyle" in per_file  # the lib/a <-> lib/b cycle is red
+    per_file_map = per_file(arch)
+    assert per_file_map.startswith("flowchart TD\n") and per_file_map.count("subgraph ") == len(arch["groups"])
+    assert '["cli.py"]' in per_file_map
+    drawn = per_file_map.count("-->|") + per_file_map.count("-.->|")
+    assert drawn == sum(1 for e in arch["edges"] if e["class"] != "inferred")
+    assert "linkStyle" in per_file_map  # the lib/a <-> lib/b cycle is red
 
     runner = CliRunner()
     text = runner.invoke(app, ["diagram", "--path", str(tmp_path)])
@@ -219,7 +218,9 @@ def test_summary_mermaid_cli_and_mcp(tmp_path: Path) -> None:
     out = tmp_path / "arch.md"
     assert runner.invoke(app, ["diagram", "-o", str(out), "--path", str(tmp_path)]).exit_code == 0
     md = out.read_text(encoding="utf-8")
-    assert "```mermaid\nflowchart TD" in md and md.rstrip().endswith("```")
+    assert "```mermaid\nflowchart TD" in md and "**How to read it**" in md and "| What it is for |" in md
+    files = runner.invoke(app, ["diagram", "--mermaid", "--files", "--path", str(tmp_path)])
+    assert files.output == per_file_map
     js = runner.invoke(app, ["diagram", "--json", "--tests", "--path", str(tmp_path)])
     assert '"include_tests": true' in js.output
 
@@ -246,3 +247,99 @@ def test_unstable_dependency_ignores_private_parts() -> None:
     diag = _diagnostics(mods, edges, dict.fromkeys(edges, "code"), set(), set(), set(), {}, Counter(), fin, fout, inst)
     assert inst["hub"] <= 0.3 and inst["part"] >= 0.7 and inst["shared"] >= 0.7
     assert [(d["src"], d["dst"]) for d in diag["unstable_dependencies"]] == [("hub", "shared")]
+
+
+def _arch(root: Path) -> dict:
+    branch = index_repository(root, full=True, enable_vec=False).branch
+    with CognoiaDB(root, enable_vec=False) as db:
+        return build_architecture(db, branch, root)
+
+
+def test_overview_keeps_the_arrows_that_tell_the_structure(tmp_path: Path) -> None:
+    from cognoia.ast_engine.diagram import build_overview, overview, overview_document
+
+    # cli -> services -> storage, and cli -> storage once: implied by the longer way.
+    # storage -> cli closes a cycle. alone/ links to nothing.
+    _write(tmp_path, "storage/db.py", '"""Where rows live (ADR-001)."""\n\ndef save_row():\n    return 1\n')
+    _write(tmp_path, "storage/hook.py", "from cli.main import refresh\n\ndef notify():\n    refresh()\n")
+    _write(
+        tmp_path,
+        "services/orders.py",
+        "from storage.db import save_row\n\ndef place():\n    return save_row()\n\ndef again():\n    return save_row()\n",
+    )
+    _write(
+        tmp_path,
+        "cli/main.py",
+        "from services.orders import again, place\nfrom storage.db import save_row\n\n"
+        "def refresh():\n    place()\n    again()\n\ndef run():\n    place()\n    again()\n    save_row()\n",
+    )
+    _write(tmp_path, "alone/tool.py", "def lonely():\n    return 0\n")
+    arch = _arch(tmp_path)
+
+    view = build_overview(arch)
+    assert view.unit == "folder"
+    assert {(a, b) for a, b, _ in view.arrows} == {("cli", "services"), ("services", "storage")}
+    assert view.hidden == 1
+    assert [(a, b) for a, b, _ in view.against] == [("storage", "cli")]
+    assert [b.path for b in view.isolated] == ["alone"]
+
+    text = overview(arch, link_base="https://github.com/me/app/tree/main")
+    assert text.count(" -->") == 2 and text.count("-.-|") == 1 and "stroke:#dc2626" in text
+    assert "No links found:" in text and "alone" in text
+    assert 'click b0 "https://github.com/me/app/tree/main/cli"' in text
+    assert '[("' in text  # storage/ is drawn as a database
+    # storage -> cli is written downwards, so that Mermaid keeps cli on top.
+    assert 'b0 -.-|"↑ 2"| b2' in text and "<b>cli</b>" in text.split("b0[", 1)[1].splitlines()[0]
+    page = overview_document(arch)
+    assert "1 direct link is not drawn" in page and "Dashed red" in page and "click " not in page
+    assert "| `alone` |" in page
+
+
+def test_overview_keeps_the_main_link_of_a_box(tmp_path: Path) -> None:
+    from cognoia.ast_engine.diagram import build_overview
+
+    # cli uses storage far more than services: that arrow stays although services leads there.
+    _write(tmp_path, "storage/db.py", "def save_row():\n    return 1\n")
+    _write(tmp_path, "services/orders.py", "from storage.db import save_row\n\ndef place():\n    return save_row()\n")
+    calls = "".join(f"def cmd_{i}():\n    return save_row()\n\n" for i in range(6))
+    imports = "from services.orders import place\nfrom storage.db import save_row\n\n"
+    _write(tmp_path, "cli/main.py", imports + calls + "def run():\n    return place()\n")
+    view = build_overview(_arch(tmp_path))
+    assert ("cli", "storage") in {(a, b) for a, b, _ in view.arrows} and view.hidden == 0
+
+
+def test_overview_draws_files_when_there_are_few_folders(tmp_path: Path) -> None:
+    from cognoia.ast_engine.diagram import build_overview, overview
+
+    _write(tmp_path, "pkg/a.py", '"""Says "hi" to <all>."""\nfrom pkg.b import two\n\ndef one():\n    return two()\n')
+    _write(tmp_path, "pkg/b.py", "def two():\n    return 2\n")
+    arch = _arch(tmp_path)
+    view = build_overview(arch)
+    assert view.unit == "file" and [(a, b) for a, b, _ in view.arrows] == [("pkg/a.py", "pkg/b.py")]
+    assert "Says #quot;hi#quot; to &lt;all&gt;" in overview(arch)
+
+
+def test_github_base_reads_the_origin_remote(tmp_path: Path) -> None:
+    import pygit2
+
+    from cognoia.ast_engine.diagram import github_base
+
+    assert github_base(tmp_path, "main") is None
+    repo = pygit2.init_repository(str(tmp_path))
+    assert github_base(tmp_path, "main") is None
+    repo.remotes.create("origin", "git@github.com:me/my.app.git")
+    assert github_base(tmp_path, "feat/x") == "https://github.com/me/my.app/tree/feat/x"
+    (tmp_path / "sub").mkdir()
+    assert github_base(tmp_path / "sub", "main") is None
+    repo.remotes.set_url("origin", "https://gitlab.com/me/app.git")
+    assert github_base(tmp_path, "main") is None
+
+
+def test_layers_give_back_the_cuts_that_close_no_cycle() -> None:
+    from cognoia.ast_engine.architecture import _layers
+
+    # Cutting the light cli -> db did not open the cycle; cutting db -> cli did.
+    edges = {("cli", "svc"): 6, ("svc", "db"): 3, ("cli", "db"): 1, ("db", "cli"): 2}
+    ranks, upward = _layers(["cli", "db", "svc"], edges)
+    assert upward == {("db", "cli")}
+    assert ranks == {"cli": 0, "svc": 1, "db": 2}

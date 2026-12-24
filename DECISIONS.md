@@ -1068,6 +1068,22 @@
 - **Rejeitado:** recusar a entrega (um ciclo pode ser proposital); um hook `Stop` novo (exigiria reconfigurar cada projeto, e a mensagem seguinte já traz o aviso); os outros diagnósticos (`most_used`, `large_modules`), que mudam a cada commit.
 - **Verificação:** `tests/test_regressions.py`.
 
+### ADR-093 — O Diagrama Mermaid Explica o Projeto
+
+- **Data:** 2026-12-24
+- **Problema:** `cognoia diagram --mermaid` desenhava todos os arquivos dentro das pastas e todas as ligações entre pastas. Servia para conferir, não para entender: sem dizer para que serve cada parte, e com setas demais.
+- **Decisão** (`ast_engine/diagram.py`):
+  - **Uma caixa por pasta**, com o começo da docstring, o tamanho e a cor do papel (ADR-060). Com menos de 3 pastas ligadas entre si, as caixas são arquivos (até 24, os mais ligados).
+  - **Só as setas que contam a estrutura:** a redução transitiva, mais a ligação principal de cada caixa. A página diz quantas ficaram de fora.
+  - **Ligações contra o fluxo** (até 4) saem em vermelho tracejado com ↑, escritas da caixa de cima para a de baixo. Como seta para cima, entravam no cálculo de camadas do Mermaid e viravam o desenho.
+  - **`-o arq.md`** traz também a legenda e uma tabela das pastas. `--files` mantém o mapa completo por arquivo.
+  - **Clique abre a pasta no GitHub** quando o `origin` está lá. O endereço vem da configuração local do Git; nada é enviado.
+  - **Camadas:** `_layers` devolve ao fluxo as ligações cortadas que, no fim, não fechavam ciclo. Vale também para a aba Arquitetura.
+- **Medição:** neste repositório, 10 caixas ligadas, 16 setas e 4 tracejadas; 21 ligações diretas ficaram implícitas.
+- **Limites:** pasta sem docstring mostra os arquivos mais usados. O texto sai no idioma da docstring, e a legenda, em inglês.
+- **Rejeitado:** descrição por LLM (custo, e muda a cada execução), como já no ADR-046.
+- **Verificação:** `tests/test_architecture.py`, e o desenho conferido no Chromium com o Mermaid 11.
+
 ## Checklist para Verificação Posterior em Campo
 
 1. **Embeddings reais (`BAAI/bge-m3`):** instalar `uv sync --extra vec`, executar `cognoia init` (sem `--no-vec`) em um repositório real com código e memórias em PT-BR/EN e validar qualidade e latência de indexação/query/ColBERT (`--rerank`).
