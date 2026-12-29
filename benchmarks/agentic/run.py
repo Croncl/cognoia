@@ -17,7 +17,7 @@ can add tasks (--only) or reps. If a session does not really run (usage limit of
 Pro plan, auth, network), the run stops, records nothing for it, and tells how to resume.
 Sessions use the Claude Code login (Pro plan usage); only --bare needs a paid API key.
 
-Arms: `baseline` (no Cognoia) or `NAME` / `NAME=BIN_DIR`, where BIN_DIR holds the
+Arms: `baseline` (no Cognoia), `notes` (no Cognoia, keeps a NOTAS.md), or `NAME` / `NAME=BIN_DIR`, where BIN_DIR holds the
 `cognoia` executable to test (e.g. a venv's bin of a candidate commit); it is put
 first on PATH so the MCP server and the hooks of that arm use that version.
 
@@ -47,6 +47,7 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PLAIN_ARMS = ("baseline", "notes")   # arms that run without Cognoia
 # Agent config, caches and the benchmark's own scratch never enter a workspace.
 IGNORE = shutil.ignore_patterns(".git", ".cognoia", ".claude", ".mcp.json", "CLAUDE.md", "AGENTS.md",
                                 ".agent", ".agents", ".gemini", ".cursor", ".work", "runs",
@@ -143,7 +144,7 @@ def sh(cmd: list[str], cwd: Path, env: dict | None = None) -> None:
     subprocess.run(cmd, cwd=cwd, env=env, check=True, capture_output=True, text=True)
 
 
-def arm_env(bin_dir: str | None) -> dict:
+def arm_env(bin_dir: str | None, arm: str = "") -> dict:
     env = dict(os.environ)
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     # The arms must not see this machine's user config (ADR-087): it would add the questboard tool
@@ -152,7 +153,21 @@ def arm_env(bin_dir: str | None) -> dict:
     env["COGNOIA_PROJECTS_FILE"] = str(Path(tempfile.gettempdir()) / "cognoia-bench-projects.json")
     if bin_dir:
         env["PATH"] = str(Path(bin_dir).expanduser().resolve()) + os.pathsep + env["PATH"]
+    if arm in PLAIN_ARMS:
+        # The user's CLAUDE.md is still loaded and may say to use Cognoia: the control arms
+        # must not find it, or they save and recall through it (seen on 2026-12-29).
+        shim = Path(tempfile.gettempdir()) / "cognoia-bench-shim"
+        shim.mkdir(exist_ok=True)
+        (shim / "cognoia").write_text("#!/bin/sh\necho 'cognoia: command not found' >&2\nexit 127\n")
+        (shim / "cognoia").chmod(0o755)
+        env["PATH"] = str(shim) + os.pathsep + env["PATH"]
+        env.pop("PYTHONPATH", None)
     return env
+
+
+# The control arm for resuming work: no Cognoia, just the habit of keeping a notes file.
+NOTES_RULE = ("# Notas do projeto\n\nAntes de começar, leia NOTAS.md, se existir. Antes de encerrar, registre nele "
+              "o que foi feito, o que falta, as decisões tomadas e seus motivos.\n")
 
 
 def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: list[str] = ()) -> Path:
@@ -161,11 +176,13 @@ def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: l
     if dst.exists():
         return dst
     shutil.copytree(repo, dst, ignore=IGNORE)
+    if arm == "notes":
+        (dst / "CLAUDE.md").write_text(NOTES_RULE, encoding="utf-8")
     sh(["git", "init", "-q"], dst)
     sh(["git", "add", "-A"], dst)
     sh(["git", "-c", "user.name=bench", "-c", "user.email=bench@localhost",
         "commit", "-qm", "snapshot"], dst)
-    if arm != "baseline":
+    if arm not in PLAIN_ARMS:
         sh(["cognoia", "init", "--path", str(dst), "--agent", "claudecode", "--no-git-hooks",
             *init_args],
            dst, arm_env(bin_dir))
@@ -174,7 +191,7 @@ def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: l
 
 def workspace(tpl: Path, dst: Path, arm: str, bin_dir: str | None) -> None:
     shutil.copytree(tpl, dst, symlinks=True)
-    if arm != "baseline":  # absolute paths in .mcp.json/settings must point at the copy
+    if arm not in PLAIN_ARMS:  # absolute paths in .mcp.json/settings must point at the copy
         sh(["cognoia", "setup", "claudecode", "--path", str(dst)], dst, arm_env(bin_dir))
 
 
@@ -194,11 +211,13 @@ def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argp
         cmd += ["--setting-sources", "project"]
     if a.model:
         cmd += ["--model", a.model]
+    if a.effort:
+        cmd += ["--effort", a.effort]
     if a.max_usd:
         cmd += ["--max-budget-usd", str(a.max_usd)]
 
     t0 = time.monotonic()
-    p = subprocess.run(cmd, cwd=wd, env=arm_env(bin_dir), capture_output=True, text=True, check=False,
+    p = subprocess.run(cmd, cwd=wd, env=arm_env(bin_dir, arm), capture_output=True, text=True, check=False,
                        timeout=a.timeout)
     out = {"seconds": round(time.monotonic() - t0, 1), "tool_calls": 0, "tools": {},
            "answer": "", "exit": p.returncode}
@@ -207,11 +226,15 @@ def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argp
             ev = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if ev.get("type") == "assistant":
+        if ev.get("type") == "system" and ev.get("subtype") == "init":
+            out["model_id"] = ev.get("model", "")
+        elif ev.get("type") == "assistant":
             for block in ev.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
                     out["tool_calls"] += 1
                     out["tools"][block["name"]] = out["tools"].get(block["name"], 0) + 1
+                    if block["name"] == "Bash":   # to find where extra turns go
+                        out.setdefault("commands", []).append(str(block.get("input", {}).get("command", ""))[:200])
         elif ev.get("type") == "result":
             u = ev.get("usage", {})
             out.update(
@@ -250,15 +273,17 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         meta = json.loads((out_dir / "meta.json").read_text())
         a.arm, a.model, a.bare, a.init_arg = meta["arms"], meta["model"], meta["bare"], meta["init_args"]
         a.cg = meta.get("cg", False)
+        a.effort = meta.get("effort")
         meta["tasks"] = list(dict.fromkeys(meta["tasks"] + [t["id"] for t in tasks]))
-        meta["reps"] = max(meta["reps"], a.reps)
+        a.reps = meta["reps"] = max(meta["reps"], a.reps or 0)
     else:
         if not a.arm:
             raise SystemExit("--arm is required for a new run (or use --resume)")
+        a.reps = a.reps or 5
         stamp = time.strftime("%Y%m%d-%H%M%S")
         out_dir = HERE / "runs" / stamp
         out_dir.mkdir(parents=True)
-        meta = {"model": a.model, "reps": a.reps, "arms": a.arm, "bare": a.bare,
+        meta = {"model": a.model, "effort": a.effort, "reps": a.reps, "arms": a.arm, "bare": a.bare,
                 "init_args": a.init_arg, "cg": a.cg, "tasks": [t["id"] for t in tasks], "started": stamp}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     scratch = Path(a.workdir or (Path(tempfile.gettempdir()) / "cognoia-bench")) / meta["started"]
@@ -272,6 +297,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
     done = set()
     if results.exists():
         done = {(r["task"], r["arm"], r["rep"]) for r in map(json.loads, results.read_text().splitlines()) if r}
+    done |= {tuple(x) for x in meta.get("timeouts", [])}   # a retry would count the arm twice
     todo = [(rep, t, arm, b) for rep in range(a.reps) for t in tasks for arm, b in arms  # arms interleaved
             if (t["id"], arm, rep) not in done]
     if a.max_sessions:
@@ -287,8 +313,14 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         try:
             if t.get("setup_prompt"):   # e.g. session 1 saves a decision, session 2 asks why
                 rec["setup"] = _checked(claude_session(t["setup_prompt"], wd, arm, bin_dir, a))
-            prompt = f"/cg {t['prompt']}" if a.cg and arm != "baseline" else t["prompt"]
+            prompt = f"/cg {t['prompt']}" if a.cg and arm not in PLAIN_ARMS else t["prompt"]
             rec.update(_checked(claude_session(prompt, wd, arm, bin_dir, a)))
+        except subprocess.TimeoutExpired:
+            # Not graded (no token count), but kept in meta: a hang is part of the result.
+            meta.setdefault("timeouts", []).append([t["id"], arm, rep])
+            (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+            print(f"[{n}/{len(todo)}] {t['id']} {arm} rep{rep}: TIMEOUT after {a.timeout} s", flush=True)
+            continue
         except Stop as e:
             print(f"\nSTOPPED before {t['id']} {arm} rep{rep}: {e}\n"
                   f"Nothing was recorded for it. Continue later with: --resume {out_dir}", flush=True)
@@ -373,11 +405,16 @@ def summary(out_dir: Path) -> None:
     for r in recs:
         by_arm.setdefault(r["arm"], []).append(r)
     md = [f"# Agentic benchmark {meta['started']}", "",
-          f"model={meta['model']} reps={meta['reps']} bare={meta['bare']} arms={', '.join(meta['arms'])}", "",
+          (f"model={meta['model']} ({', '.join(sorted({r['model_id'] for r in recs if r.get('model_id')})) or '?'}) "
+           f"effort={meta.get('effort') or 'default'} reps={meta['reps']} bare={meta['bare']} "
+           f"arms={', '.join(meta['arms'])}"), "",
           "tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is better.",
           "Tokens count cache reads too, so they do not depend on run order. usd does: the first",
           "session of a part pays to write the prompt cache, the next ones read it cheaply.", "",
           _table("All tasks", by_arm)]
+    if meta.get("timeouts"):
+        md.insert(3, "Sessions that hit --timeout, not counted above: "
+                  + ", ".join(f"{t} {arm} rep{rep}" for t, arm, rep in meta["timeouts"]) + "\n")
     for task in dict.fromkeys(r["task"] for r in recs):
         md.append(_table(task, {arm: [r for r in rs if r["task"] == task] for arm, rs in by_arm.items()}))
     text = "\n".join(md)
@@ -395,8 +432,9 @@ def main() -> int:
     r.add_argument("--arm", action="append", help="required for a new run")
     r.add_argument("--resume", type=Path, help="runs/<stamp> to continue (keeps its arms/model)")
     r.add_argument("--max-sessions", type=int, help="run at most N sessions now, then stop")
-    r.add_argument("--reps", type=int, default=5)
+    r.add_argument("--reps", type=int, help="default 5; with --resume, the run's own")
     r.add_argument("--model")
+    r.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--max-usd", type=float, help="per-session spend cap")
     r.add_argument("--timeout", type=int, default=900)
     r.add_argument("--only", action="append", help="task ids to run")

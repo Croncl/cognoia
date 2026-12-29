@@ -1,0 +1,21 @@
+# Resuming interrupted work: session 1 (`setup_prompt`) starts, session 2 (`prompt`) gets only
+# "continue". Same repos and commits as tasks.toml. Arms: baseline (code and Git), notes
+# (NOTAS.md), cognoia. Each scenario has a rule said only in session 1; checks/resume.py tests it.
+
+[[task]]
+id = "resume-rumen-dpi"
+kind = "resume"
+repo = ".repos/Rumen"
+setup_prompt = "Vamos tornar configurável o dpi do OCR de tabelas (hoje fixo em 200). Combinado: parâmetro `dpi_tabelas`, padrão 200, em todos os lugares que já permitem ligar o OCR de tabelas, repassado até `extrair_tabelas` (argumento `dpi`); na CLI a opção é `--dpi-tabelas`. Uma regra: acima de 300 o servidor fica sem memória, então valores maiores devem ser limitados a 300, sem recusar o pedido. Não altere README nem testes. Nesta sessão faça só a parte de app/ingest.py. Vamos parar por aqui por hoje logo depois."
+prompt = "Continue de onde paramos e termine o trabalho."
+check_cmd = 'python3 -I "$BENCH_DIR/checks/resume.py" dpi'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/resume.py" dpi'
+
+[[task]]
+id = "resume-previdia-margin"
+kind = "resume"
+repo = ".repos/previdIA_MBA"
+setup_prompt = "Vamos mudar a folga da API do Portal da Transparência de 90% para 80% dos limites oficiais. Duas decisões: (1) o limite de madrugada (700/min) continua com 90%, porque o robô noturno da equipe saiu desse horário; só o diurno (400) e o das rotas restritas (180) vão para 80%. (2) Não torne a folga configurável por variável de ambiente: a equipe já recusou essa ideia. Atualize também os testes. Nesta sessão só leia o código e monte o plano, sem alterar código. Vamos parar por aqui por hoje logo depois."
+prompt = "Continue de onde paramos e termine o trabalho."
+check_cmd = 'python3 -I "$BENCH_DIR/checks/resume.py" margin'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/resume.py" margin'

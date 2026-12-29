@@ -35,7 +35,7 @@ build/
 benchmarks/agentic/.work/
 benchmarks/agentic/.repos/
 .repos/
-benchmarks/agentic/runs/*/results.jsonl*
+benchmarks/agentic/runs/*/results*.jsonl*
 benchmarks/agentic/runs/*/diffs/
 .cognoia/quests.db
 .cognoia/quests.db-wal
