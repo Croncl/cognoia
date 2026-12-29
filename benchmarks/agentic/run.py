@@ -214,10 +214,12 @@ def sandbox(wd: Path, arm: str, home: Path | None = None) -> list[str]:
     own = wd.with_name(wd.name + "-claude-projects")
     own.mkdir(parents=True, exist_ok=True)
     cmd = ["bwrap", "--dev-bind", "/", "/", "--tmpfs", str(projects)]
-    if arm not in PLAIN_ARMS:  # the installed `cognoia` runs from here; benchmarks/ stays hidden
-        for part in (repo / ".venv", repo / "src"):
-            if part.is_dir():
-                cmd += ["--ro-bind", str(part), str(part)]
+    # Every arm gets the same Python tools (pytest): without them the control arm spends turns
+    # looking for a way to run tests. Only the Cognoia arm also gets the source `cognoia` runs from.
+    parts = (repo / ".venv",) if arm in PLAIN_ARMS else (repo / ".venv", repo / "src")
+    for part in parts:  # benchmarks/, with the hidden checks, stays out of sight
+        if part.is_dir():
+            cmd += ["--ro-bind", str(part), str(part)]
     for hidden in (home / "Projetos", home / ".cognoia", Path(f"/tmp/claude-{os.getuid()}")):
         if hidden.is_dir():
             cmd += ["--tmpfs", str(hidden)]

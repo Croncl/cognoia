@@ -183,3 +183,4 @@ Próximo teste da memória, contra `NOTAS.md`: muitas decisões acumuladas, mem�
 - 2026-12-29: parte D (retomada) acrescentada antes de qualquer sessão dela terminar. Partes A e D rodam com Sonnet em esforço médio (`--effort medium`); os runs anteriores não registraram o esforço.
 - 2026-12-29: os braços sem Cognoia deixam de encontrar o comando `cognoia`.
 - 2026-12-29: parte E acrescentada antes de rodar; as sessões passam a rodar em `bwrap`.
+- 2026-12-29: a primeira rodada da parte E (`20261229-134501`) foi descartada: só o braço Cognoia alcançava o `pytest` do repositório. Os dois braços passam a ter as mesmas ferramentas; o critério não mudou.

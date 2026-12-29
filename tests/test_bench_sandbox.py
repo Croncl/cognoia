@@ -53,3 +53,13 @@ def test_session_cut_by_the_plan_limit_is_not_recorded() -> None:
     with pytest.raises(run.Stop):
         run._checked(cut)
     assert run._checked({"tokens": 10, "is_error": False, "answer": "you hit your target", "exit": 0})
+
+
+def test_every_arm_gets_the_same_tools_and_only_cognoia_its_source(tmp_path: Path) -> None:
+    repo = BENCH.parents[1]
+    notes = run.sandbox(tmp_path / "n", "notes", tmp_path)
+    cognoia = run.sandbox(tmp_path / "c", "cognoia", tmp_path)
+
+    assert str(repo / "src") not in notes and str(repo / "src") in cognoia
+    if (repo / ".venv").is_dir():
+        assert str(repo / ".venv") in notes and str(repo / ".venv") in cognoia
