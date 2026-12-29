@@ -1,0 +1,20 @@
+{
+  "model": "sonnet",
+  "effort": "medium",
+  "reps": 10,
+  "arms": [
+    "baseline",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "cg": false,
+  "tasks": [
+    "previdia-locate-struck",
+    "previdia-flow-limits",
+    "previdia-flow-abstain",
+    "previdia-modify-margin",
+    "previdia-recall-margin"
+  ],
+  "started": "20261229-063831"
+}

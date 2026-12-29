@@ -4,11 +4,13 @@
 
 **Structural code graph + versioned episodic memory + local multi-representation embeddings for coding agents.**
 
-Cognoia combines, in a single local-first tool, two approaches that cut token waste and rework in AI agents:
+Cognoia combines, in a single local-first tool, tools that help AI agents redo less work:
 
 - **Structural map**: deterministic local parsing with Tree-sitter (~40 languages, including `.ipynb`), linking functions, classes, imports, SQL schemas and documentation into a queryable graph. Zero LLM tokens spent on code.
 - **Documents on demand**: Markdown, text, RST and PDF become ~600-token chunks linked to the code they mention; the agent fetches only the chunk that matters instead of reading the whole manual (`cognoia digest`).
 - **Versioned persistent memory**: a local record of architectural decisions, bug fixes, pitfalls and business rules, with temporal versioning (`supersedes_id`), topic grouping (`topic_key`), confidence filtering and automatic staleness detection anchored in Git (`stale` vs `needs_review`).
+
+**What has been measured so far:** the clear gain is remembering, in a new session, what was decided in another one. On code search, the benchmark showed no token saving. See [when it is worth it](#when-it-is-worth-it).
 
 [![Video: Cognoia explained in 62 seconds](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
 
@@ -713,6 +715,8 @@ cognoia doctor --health --fix      # masks secrets found as [REDACTED]
 
 > **Upgrading from an earlier version:** the memories you already had show up as unverified, because nothing is approved automatically (a freshly cloned repository with a hostile `memory.db` would be indistinguishable from an upgrade). Run `cognoia memory review` and, if all is well, `cognoia memory verify --all`.
 >
+> **Switching machines:** `trust.json` does not travel with Git, so the last session handoff also arrives unverified. Cognoia says so at session start, with the date and without the content, and `cognoia memory handoff` does not print the text. Before resuming the work, run `cognoia memory review` and approve the handoff with `cognoia memory verify <id>`.
+>
 > **If a secret leaked:** `--fix` masks the value in `memory.db`, but old copies remain in the Git history. Rotate the credential.
 
 ---
@@ -763,7 +767,7 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
 
 Each task comes with a sample right answer and a plausible wrong one; `validate` rejects the task if the check cannot tell them apart, and `run` does not start while any task is invalid. For modification tasks, use `check_cmd` (a hidden test that runs after the session) and `solution_cmd` (a reference fix): `validate` confirms the check fails on the untouched repository and passes after the fix. Both commands receive `$BENCH_DIR`, so check scripts and reference fixes live in `benchmarks/agentic/checks/` and `solutions/`, outside the folder the agent sees. To recall a decision saved in another session, use `setup_prompt`.
 
-Each run works on a fresh copy of the repository, with a single-commit Git history, in `<tmp>/cognoia-bench`. `run` refuses a folder that sits inside another project with a `CLAUDE.md` or `AGENTS.md`, because Claude Code reads those files from parent folders and they would leak into both arms. Only project settings are loaded (`--setting-sources project`, no user settings or plugins), and only the tested arm's MCP (`--strict-mcp-config`). Auto memory is off and the session is not saved. The user's `CLAUDE.md` can still be read; for full isolation use `--bare` (requires `ANTHROPIC_API_KEY`), but then hooks do not run. Indexing happens once per repository and arm, outside the measurement. In standard mode (with vectors) it takes minutes; `--init-arg=--no-vec` speeds it up. The summary goes to `runs/<date>/summary.md`; raw results stay on the machine (`.gitignore`). **Every run spends API credit or the plan's usage limit:** start with `--reps 1 --only <id>`. When logged in with a Pro plan (without `--bare`), each session's result is saved right away; if the limit runs out, `run` stops without recording the incomplete session and prints the `--resume` command to continue.
+Each run works on a fresh copy of the repository, with a single-commit Git history, in `<tmp>/cognoia-bench`. `run` refuses a folder that sits inside another project with a `CLAUDE.md` or `AGENTS.md`, because Claude Code reads those files from parent folders and they would leak into both arms. Only project settings are loaded (`--setting-sources project`, no user settings or plugins), and only the tested arm's MCP (`--strict-mcp-config`). Auto memory is off and the session is not saved. The user's `CLAUDE.md` can still be read (in the arms without Cognoia the `cognoia` command is hidden, so that file cannot send them to it); for full isolation use `--bare` (requires `ANTHROPIC_API_KEY`), but then hooks do not run. Indexing happens once per repository and arm, outside the measurement. In standard mode (with vectors) it takes minutes; `--init-arg=--no-vec` speeds it up. The summary goes to `runs/<date>/summary.md`; raw results stay on the machine (`.gitignore`). **Every run spends API credit or the plan's usage limit:** start with `--reps 1 --only <id>`. When logged in with a Pro plan (without `--bare`), each session's result is saved right away; if the limit runs out, `run` stops without recording the incomplete session and prints the `--resume` command to continue.
 
 ### Benchmark results
 
@@ -804,7 +808,23 @@ What the numbers say:
 | | API limits (previdIA) | 143k | 100k |
 | `inspect_context` shows callers that have many links, [ADR-086](DECISIONS.md) (run `20261221-082337`, 3 repetitions) | callers (Cognoia) | 178k | 76k |
 
-The full set of 12 tasks has not been run again with the current version.
+### Battery of 2026-12-29
+
+Runs `20261229-063328` (Rumen) and `20261229-063831` (previdIA): Claude Sonnet 5.6, medium effort, 10 repetitions per task and arm. 11 of the 12 tasks count. The Rumen memory task (PyMuPDF) is **invalid**: in the arm without Cognoia, sessions reached the `cognoia` command and a note that an earlier run had left in the project's real memory.
+
+| Kind (tasks) | Without Cognoia | With Cognoia | Tokens/correct | Cost/correct | Time per session |
+|---|---|---|---|---|---|
+| locate (2) | 20/20 | 20/20 | 0% | −13% | 9 s → 16 s |
+| flow (4) | 40/40 | 40/40 | −6% | −6% | 8 s → 12 s |
+| modify (2) | 20/20 | 20/20 | +2% | −11% | 18 s → 36 s |
+| build (2) | 19/20 | 20/20 | +2% | −15% | 75 s → 84 s |
+| memory (1) | 10/10 | 10/10 | +13% | +23% | 6 s → 26 s |
+| **Total (11)** | **109/110 · 246k** | **110/110 · 252k** | **+3%** | **−10%** | **22 s → 31 s** |
+
+- **Under the plan's rule (15% in tokens or 20 points in correct answers), every kind is inconclusive.** Cognoia did not save tokens overall, was 10% cheaper and was slower.
+- **The advantage on flow questions from the 12-09 run did not reproduce:** the arm without Cognoia got 40 of 40.
+
+**Resuming interrupted work** (pilot, run `20261229-063911`): session 2 continues what session 1 started, under a rule said only in the conversation. Code only: 1/5 (plus one timeout). With a `NOTAS.md`: 6/6, 787k tokens per correct answer. With Cognoia: 6/6, 657k. These are 2 scenarios: they validate the test and decide nothing.
 
 ### When it is worth it
 
@@ -814,10 +834,13 @@ What the evidence supports today:
 |---|---|
 | Decisions from other sessions, in a project with no decision log | **Yes** (0/5 versus 5/5, on one question) |
 | Decisions from other sessions, in a project that already logs them | Tie |
-| An answer that spans several functions | Probably: it won 1 of 3 tasks and tied on correct answers in the others |
+| An answer that spans several functions | Tie on correct answers in the 12-29 battery (40/40 in both) |
 | An obvious name or a literal value | No: grep is enough |
-| Large changes across many files | Unknown |
+| Large changes across many files | Tie (19/20 versus 20/20, same tokens) |
+| Resuming interrupted work | Better than nothing; against a `NOTAS.md`, not known yet |
 | Delegating through the Questboard | Unknown: never compared with the agent doing the work itself |
+
+**How to use it to spend less.** In an analysis of the author's real sessions, almost all tokens were history being read again, mostly in long sessions. Hence the advice, not yet measured as a change of habit: one session per subject, closed with the handoff (`session_summary`) before the history grows too large, and a cheaper model for routine work. If all you need is to resume a task, a `NOTAS.md` also did it in the pilot.
 
 The [test plan](benchmarks/vale-a-pena/README.md) (in Portuguese) says how to answer what is missing, with the decision rule set beforehand. Results from real use go to [registro.csv](benchmarks/vale-a-pena/registro.csv).
 

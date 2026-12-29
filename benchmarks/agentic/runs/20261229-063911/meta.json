@@ -1,0 +1,25 @@
+{
+  "model": "sonnet",
+  "effort": "medium",
+  "reps": 3,
+  "arms": [
+    "baseline",
+    "notes",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "cg": false,
+  "tasks": [
+    "resume-rumen-dpi",
+    "resume-previdia-margin"
+  ],
+  "started": "20261229-063911",
+  "timeouts": [
+    [
+      "resume-previdia-margin",
+      "baseline",
+      0
+    ]
+  ]
+}

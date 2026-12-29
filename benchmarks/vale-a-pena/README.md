@@ -88,6 +88,25 @@ São 16 tarefas e até 48 execuções. Regras:
 
 O `run.py` ainda não roda esses braços; por enquanto esta parte é manual.
 
+## Parte D: retomada de trabalho interrompido
+
+A sessão 1 começa a tarefa e para. A sessão 2, nova, recebe só "Continue de onde paramos e termine o trabalho." Cada cenário tem uma regra dita só na conversa da sessão 1, e um teste oculto ([resume.py](../agentic/checks/resume.py)) a confere. Tarefas: [tasks_resume.toml](../agentic/tasks_resume.toml).
+
+| Braço | O que a sessão 2 tem |
+|---|---|
+| `baseline` | código e alterações não commitadas |
+| `notes` | o mesmo, mais a regra de manter um `NOTAS.md` |
+| `cognoia` | o mesmo que `baseline`, mais grafo, memória e handoff |
+
+O Cognoia precisa ganhar de `notes`, não só de `baseline`. Os tokens somam as duas sessões.
+
+```bash
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks_resume.toml \
+    --arm baseline --arm notes --arm cognoia --reps 3 --model sonnet --effort medium --max-usd 1
+```
+
+O piloto (2 cenários, 3 repetições) valida o teste; não decide. Ele não cobre memória que ficou errada depois de um commit, nem retomada em outra máquina.
+
 ## Regra de decisão
 
 **Grafo e memória**, por tipo de tarefa:
@@ -121,6 +140,34 @@ O arquivo vai para o Git, e este repositório é público: não ponha segredo, n
 
 Resultados da parte A ficam em `../agentic/runs/<data>/summary.md`. Quando uma parte terminar, atualize a seção "Quando vale a pena" dos READMEs, **com os resultados ruins também**.
 
+## Resultados de 2026-12-29
+
+**Parte A** (10 repetições, 11 tarefas válidas): 109/110 sem, 110/110 com; tokens por acerto +3%, custo −10%, tempo de 22 s para 31 s. Todos os tipos ficaram **inconclusivos**. A tabela está no [README](../../README.md#bateria-de-2026-12-29).
+
+**Parte D** (piloto): só código 1/5 e um estouro de tempo; `NOTAS.md` 6/6 e 787k; Cognoia 6/6 e 657k tokens por acerto. O teste separa os braços; falta rodar mais cenários para decidir contra `NOTAS.md`.
+
+**Invalidado:** `rumen-recall-repair`. O braço sem Cognoia usava o comando `cognoia` (o `CLAUDE.md` do usuário manda usar) e, depois de corrigido, lia uma nota deixada na memória real do Rumen por um run de 09/12. As sessões retiradas estão em `results.excluded.jsonl`.
+
+**Próximas melhorias, a medir:**
+
+1. Tempo: o braço com Cognoia é mais lento até quando usa o mesmo número de ferramentas. Medir onde o tempo vai (hipótese: partida do servidor MCP e carga dos embeddings).
+2. `rumen-flow-pause` (+31% de tokens) e `rumen-modify-overlap` (+13%): ver nos comandos gravados por que há chamadas a mais.
+3. Antes do próximo run, isolar a memória do Claude Code das cópias (pastas próprias em `~/.claude/projects`), para nenhuma sessão alcançar a de outra ou a do projeto real.
+
+## Decisão de 2026-12-29
+
+| Parte | Decisão |
+|---|---|
+| Memória e handoff | Manter: é onde houve ganho |
+| Grafo | Manter, sem investir; falta testar em repositório grande |
+| Questboard | Em avaliação: parte C com 4 tarefas reais |
+| Recursos novos | Pausados até provar o que já existe |
+| Economia de tokens na busca de código | Não anunciar |
+
+Próximo teste da memória, contra `NOTAS.md`: muitas decisões acumuladas, memória velha depois de um commit e repositório grande. Vale a regra de decisão acima; em empate, o `NOTAS.md` basta.
+
 ## Mudanças neste plano
 
 - 2026-12-28: criado.
+- 2026-12-29: parte D (retomada) acrescentada antes de qualquer sessão dela terminar. Partes A e D rodam com Sonnet em esforço médio (`--effort medium`); os runs anteriores não registraram o esforço.
+- 2026-12-29: os braços sem Cognoia deixam de encontrar o comando `cognoia`.
