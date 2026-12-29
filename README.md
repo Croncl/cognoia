@@ -12,10 +12,6 @@ O Cognoia une em uma única ferramenta local-first ferramentas para agentes de I
 
 **O que foi medido até agora:** o ganho claro é lembrar, numa sessão nova, o que foi decidido em outra. Na busca de código, o benchmark não mostrou economia de tokens. Veja [quando vale a pena](#quando-vale-a-pena).
 
-[![Vídeo: Cognoia explicado em 62 segundos](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
-
-▶ **[Vídeo de 62 s](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (MP4, 15 MB): o que o Cognoia guarda, como recupera só o trecho necessário e o que acontece quando o código muda. O placar 0/5 contra 5/5 é de uma das duas perguntas sobre decisões antigas; esse placar é de 09/12 e **não se sustentou** ao refazer o teste isolado (8/10 contra 10/10). Veja [todos os resultados](#resultados-do-benchmark).
-
 ---
 
 ## Modos de Operação

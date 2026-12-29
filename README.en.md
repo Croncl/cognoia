@@ -12,10 +12,6 @@ Cognoia combines, in a single local-first tool, tools that help AI agents redo l
 
 **What has been measured so far:** the clear gain is remembering, in a new session, what was decided in another one. On code search, the benchmark showed no token saving. See [when it is worth it](#when-it-is-worth-it).
 
-[![Video: Cognoia explained in 62 seconds](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
-
-▶ **[62-second video](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (in Portuguese, MP4, 15 MB): what Cognoia stores, how it retrieves only the part needed, and what happens when the code changes. The 0/5 versus 5/5 score is from one of the two questions about past decisions; see [all the results](#benchmark-results). The 0/5 score in the video is from 12-09 and **did not hold** when the test was run again in isolation (8/10 versus 10/10).
-
 ---
 
 ## Operating modes
