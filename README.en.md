@@ -467,7 +467,7 @@ cognoia quest post "Round invoices half up" --to executor --accept "test_roundin
 cognoia quest board                      # what is open, who holds what, what awaits review
 cognoia quest show Q-001                 # details and history
 cognoia quest approve Q-001              # you approve (or reject --note "X is missing")
-cognoia quest stats                      # scoreboard per agent: done, first try, rejections, time
+cognoia quest stats                      # scoreboard per agent: done, first try, rejections, median time, cancelled
 ```
 
 Agents use the `quest` MCP tool (`board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel`). The tool only appears once the board exists, that is after the first `cognoia quest post`, or with `questboard = true` in `config.toml`. Until then it costs nothing in context. To ask an agent, for example: "check the cognoia board and take the next quest".
@@ -501,7 +501,7 @@ Changes outside the quest's target files (`--target`) do not block the hand-in, 
 - **A checkable criterion:** "every listed symbol has a correct docstring; no other line changes; tests pass".
 - **A tool is not code:** write "use the inspect_context tool", never just "(inspect_context)". The runner usually starts the agent without MCP (`--safe-mode`); its prompt already says so and lists the related code.
 
-`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, and the average time from claim to hand-in. Use it to decide who gets the next one. The average time counts from the first `claim`, idle time included, and "first try" only discounts rejections, not blocks or releases.
+`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, the median (not the average) of minutes between picking up and handing in, and the total of cancelled quests. Use it to decide who gets the next one. The time counts from the first `claim`, idle time included; the median resists very fast or very slow deliveries distorting the scoreboard. "First try" discounts any setback — rejection, block or release: only quests handed in with none of those in the history count.
 
 **When to delegate.** Writing the mission and reviewing the result cost something too. In this repository 19 missions were finished, almost all small (types and docstrings): a median of 6.6 min on the local model and 0.7 min on Codex. That shows the flow works, not that it pays off. The best candidates, still to be measured, are batches of independent changes with a verifiable criterion. See the [test plan](benchmarks/vale-a-pena/README.md#parte-c-questboard) (in Portuguese).
 
