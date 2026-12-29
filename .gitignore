@@ -34,6 +34,7 @@ build/
 # Agentic benchmark: raw runs stay local (large, may hold data); keep summary + meta
 benchmarks/agentic/.work/
 benchmarks/agentic/.repos/
+.repos/
 benchmarks/agentic/runs/*/results.jsonl*
 benchmarks/agentic/runs/*/diffs/
 .cognoia/quests.db

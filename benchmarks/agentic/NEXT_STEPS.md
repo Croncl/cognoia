@@ -7,6 +7,27 @@ custo fixo, schemas −12%), benchmark agêntico rodando limpo em `/tmp/cognoia-
 (run `runs/20261209-084126`, sonnet, 5 repetições por braço). Run `20261209-081120` é
 inválido (CLAUDE.md do cognoia vazou para os dois braços).
 
+## Piloto de 2026-12-28: regra "grafo ou grep" (não adotada)
+
+Runs `20261228-220630` (Rumen) e `20261228-220632` (previdIA): 10 tarefas (sem as 2 de construção), Sonnet,
+2 repetições. `old` = o código do commit `8d592b2`; `new` = as regras passam a mandar valor exato e arquivo
+conhecido direto para o grep, e o guard não avisa nesses casos.
+
+| | sem Cognoia | `old` | `new` |
+|---|---|---|---|
+| Acertos | 18/20 | 20/20 | 20/20 |
+| Tokens por acerto | 204k | **174k** | 185k |
+| Tokens por tarefa (com a sessão de setup) | 184k | **174k** | 185k |
+| Só localizar/fluxo/chamadores (6 tarefas) | 136k | **114k** | 125k |
+| Só modificar (2 tarefas) | **208k** | 248k | 275k |
+
+- **A versão atual parece economizar** (15% por acerto; 16% nas perguntas), ao contrário do run de 09/12.
+  Com 2 repetições isso é indício, não prova.
+- **A regra nova não ajudou.** No modify do Rumen nenhum braço usa o grafo, então não havia chamada a evitar.
+  Fica no branch local `experimento/grafo-ou-grep` (texto do MCP encurtado depois do piloto).
+- **O custo a mais está em modificar código**, em turnos de Bash. O `run.py` só guarda a contagem de tools, não
+  os comandos: gravá-los é o próximo passo para achar a causa.
+
 ## Resultados até agora (Rumen, 5 tarefas)
 
 | Tarefa | sem Cognoia | com Cognoia |
