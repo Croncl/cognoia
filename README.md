@@ -505,7 +505,7 @@ No início de cada sessão, o Claude Code recebe uma linha com o que espera no q
 - a branch não existe;
 - a branch não tem nenhum commit além da base (e avisa se o worktree dela tem mudanças sem commit).
 
-Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entrega, mas aparecem no resultado como `[submit check] ...` para quem revisa. O executor sem interface (`quest run`) já confere isso sozinho.
+Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entrega, mas aparecem no resultado como `[submit check] ...` para quem revisa. O executor sem interface (`quest run`) já confere isso sozinho. Também aparece ali a tradução deixada para trás: se a entrega muda `README.md` e não `README.en.md`, o aviso diz (os testes não pegam isso).
 
 **Para escrever uma missão que os agentes acertam:**
 - **Diga o símbolo e o arquivo:** nomeie o que mudar e passe os arquivos em `--target`.

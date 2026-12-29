@@ -505,7 +505,7 @@ At the start of each session, Claude Code gets one line with what waits on the b
 - the branch does not exist;
 - the branch has no commits beyond the base (and it says so when that branch's worktree has uncommitted changes).
 
-Changes outside the quest's target files (`--target`) do not block the hand-in, but they show up in the result as `[submit check] ...` for the reviewer. The headless runner (`quest run`) already checks this on its own.
+Changes outside the quest's target files (`--target`) do not block the hand-in, but they show up in the result as `[submit check] ...` for the reviewer. The headless runner (`quest run`) already checks this on its own. A translation left behind shows up there too: a hand-in that changes `README.md` but not `README.en.md` is told so (tests do not catch it).
 
 **To write a quest the agents get right:**
 - **Name the symbol and the file:** say what to change and pass the files in `--target`.

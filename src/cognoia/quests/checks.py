@@ -14,6 +14,7 @@ finished, how many on the first try, how often it was sent back and how long it 
 
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -51,6 +52,28 @@ def _uncommitted_worktree(main: Path, branch: str) -> Path | None:
     return None
 
 
+# README.md, README.en.md, README.zh-CN.md: one document, several languages.
+_TRANSLATION = re.compile(r"^(.+?)(\.[a-z]{2}(-[A-Z]{2})?)?\.md$")
+
+
+def _translation_warnings(main: Path, branch: str, changed: set[str]) -> list[str]:
+    """Translations of a changed document that the branch left alone: tests do not catch it."""
+    if not any(f.endswith(".md") for f in changed):
+        return []
+    groups: dict[tuple[str, str], list[str]] = {}
+    for f in _git(main, "ls-tree", "-r", "-z", "--name-only", branch).stdout.split("\0")[:-1]:
+        folder, _, name = f.rpartition("/")
+        if match := _TRANSLATION.match(name):
+            groups.setdefault((folder, match[1]), []).append(f)
+    warnings = []
+    for files in groups.values():
+        done = [f for f in files if f in changed]
+        left = [f for f in files if f not in changed]
+        if done and left:
+            warnings.append(f"{', '.join(done)} changed but not its translations: {', '.join(left)}")
+    return warnings
+
+
 def submission_problems(repo_root: Path, quest: Quest, branch: str | None) -> tuple[list[str], list[str]]:
     """(errors, warnings) for handing `quest` in on `branch`. Errors stop the submit.
 
@@ -81,6 +104,7 @@ def submission_problems(repo_root: Path, quest: Quest, branch: str | None) -> tu
         outside = [f for f in changed if not any(f == t or f.startswith(t + "/") for t in targets)]
         if outside:
             warnings.append(f"changes outside the quest's targets ({', '.join(targets)}): {', '.join(outside)}")
+    warnings += _translation_warnings(main, branch, set(changed))
     return [], warnings + _architecture_warnings(main, base, branch, set(changed))
 
 

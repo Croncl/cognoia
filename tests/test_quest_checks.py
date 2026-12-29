@@ -165,3 +165,19 @@ def test_stats_show_the_cancelled_quests_even_when_none_was_taken(tmp_path: Path
         b.cancel(q.id, actor="claude-code")
     res = runner.invoke(app, ["quest", "stats", "--path", str(root)])
     assert res.exit_code == 0 and "cancelled: 1" in res.output
+
+
+def test_a_translation_left_behind_is_reported(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    for name in ("README.en.md", "README.zh-CN.md", "NOTES.md"):
+        (root / name).write_text("billing\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "docs")
+    with QuestBoard(root) as b:
+        q = b.post("Document", actor="claude-code", to="codex")
+        b.claim(q.id, actor="codex")
+        wt = _worktree(root, q.id)
+        (wt / "README.md").write_text("billing, rounded\n", encoding="utf-8")
+        _git(wt, "commit", "-qam", "readme")
+        _, warnings = checked_submit(b, q.id, actor="codex", result="done", branch=f"quest/{q.id}")
+    assert warnings == ["README.md changed but not its translations: README.en.md, README.zh-CN.md"]
