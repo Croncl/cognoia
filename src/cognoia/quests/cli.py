@@ -153,21 +153,23 @@ def submit(
 @quest_app.command("stats")
 def stats(path: PathOpt = Path(".")) -> None:
     """How each agent did: quests finished, first-try rate, rejections, time to hand in."""
-    from cognoia.quests.checks import agent_stats
+    from cognoia.quests.checks import agent_stats, cancelled_count
 
     with _board(path) as b:
         rows = agent_stats(b)
+        cancelled = cancelled_count(b)
     if not rows:
         console.print("No quest has been taken yet.")
         return
     table = Table(title="Agents on the questboard")
-    for col in ("agent", "done", "first try", "rejected", "now", "blocked", "avg min"):
+    for col in ("agent", "done", "first try", "rejected", "now", "blocked", "median min"):
         table.add_column(col, justify="left" if col == "agent" else "right")
     for s in rows:
         rate = f"{s.first_try}/{s.done}" if s.done else "-"
-        avg = f"{s.avg_minutes:.0f}" if s.avg_minutes is not None else "-"
-        table.add_row(s.agent, str(s.done), rate, str(s.rejects), str(s.in_progress), str(s.blocked), avg)
+        med = f"{s.median_minutes:.0f}" if s.median_minutes is not None else "-"
+        table.add_row(s.agent, str(s.done), rate, str(s.rejects), str(s.in_progress), str(s.blocked), med)
     console.print(table)
+    console.print(f"cancelled: {cancelled}")
 
 
 def _simple(name: str, verb: str, method: str, note_required: bool = False) -> None:

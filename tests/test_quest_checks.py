@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import statistics
 import subprocess
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from typer.testing import CliRunner
 from cognoia.cli import app
 from cognoia.config import CognoiaConfig, save_config
 from cognoia.quests.board import QuestBoard, QuestError, quest_action
-from cognoia.quests.checks import CHECK_TAG, agent_stats, checked_submit
+from cognoia.quests.checks import CHECK_TAG, agent_stats, cancelled_count, checked_submit
 
 runner = CliRunner()
 
@@ -110,10 +111,20 @@ def test_cli_submit_refuses_and_stats_count_first_tries(tmp_path: Path) -> None:
         b.claim(other.id, actor="ms-deepseek")
         b.submit(other.id, actor="ms-deepseek", result="done")
         b.approve(other.id, actor="claude-code")
+        rel = b.post("Released", actor="claude-code", to="codex")
+        b.claim(rel.id, actor="codex")
+        b.release(rel.id, actor="codex", note="no time for it")
+        b.claim(rel.id, actor="codex")
+        b.submit(rel.id, actor="codex", result="done")
+        b.approve(rel.id, actor="claude-code")
+        doomed = b.post("Doomed", actor="claude-code")
+        b.cancel(doomed.id, actor="claude-code", note="dropped")
         rows = {s.agent: s for s in agent_stats(b)}
-    assert (rows["codex"].done, rows["codex"].first_try, rows["codex"].rejects) == (1, 0, 1)
+        assert cancelled_count(b) == 1
+    assert (rows["codex"].done, rows["codex"].first_try, rows["codex"].rejects) == (2, 0, 1)
     assert (rows["ms-deepseek"].done, rows["ms-deepseek"].first_try) == (1, 1)
-    assert rows["ms-deepseek"].avg_minutes is not None
+    assert rows["ms-deepseek"].median_minutes == pytest.approx(statistics.median(rows["ms-deepseek"].durations))
 
     res = runner.invoke(app, ["quest", "stats", "--path", str(root)])
-    assert res.exit_code == 0 and "ms-deepseek" in res.output and "0/1" in res.output
+    assert res.exit_code == 0 and "ms-deepseek" in res.output and "1/1" in res.output
+    assert "median min" in res.output and "cancelled: 1" in res.output

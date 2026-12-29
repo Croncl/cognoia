@@ -15,9 +15,10 @@ finished, how many on the first try, how often it was sent back and how long it 
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 from cognoia.ast_engine.detect import classify_file
 from cognoia.config import main_worktree_root
@@ -116,16 +117,21 @@ class AgentStats:
 
     agent: str
     done: int = 0
-    first_try: int = 0       # done without being sent back
+    first_try: int = 0       # done without ever being sent back, blocked or released
     rejects: int = 0         # times a reviewer sent its work back
     blocked: int = 0         # quests it holds that are blocked now
     in_progress: int = 0     # claimed or in review now
-    minutes: float = 0.0     # total claim -> last submit, over the quests it finished
+    durations: list[float] = field(default_factory=list)  # claim -> approved hand-in, per quest
 
     @property
-    def avg_minutes(self) -> float | None:
-        """Average minutes from claim to the hand-in that was approved."""
-        return self.minutes / self.done if self.done else None
+    def median_minutes(self) -> float | None:
+        """Median minutes from claim to the hand-in that was approved."""
+        return median(self.durations) if self.durations else None
+
+
+def cancelled_count(board: QuestBoard) -> int:
+    """Quests sitting in `cancelled` — outside LIVE, so `agent_stats` never sees them."""
+    return len(board.list(("cancelled",)))
 
 
 def _ts(text: str) -> datetime | None:
@@ -147,11 +153,12 @@ def agent_stats(board: QuestBoard) -> list[AgentStats]:
         s.rejects += rejects
         if q.status == "done":
             s.done += 1
-            s.first_try += rejects == 0
+            setback = any(e["event"].startswith(("reject", "release", "block")) for e in events)
+            s.first_try += not setback
             claims = [_ts(e["at"]) for e in events if e["event"] == "claim" and e["actor"] == q.holder]
             submits = [_ts(e["at"]) for e in events if e["event"] == "submit"]
             if claims and submits and claims[0] and submits[-1]:
-                s.minutes += (submits[-1] - claims[0]).total_seconds() / 60
+                s.durations.append((submits[-1] - claims[0]).total_seconds() / 60)
         elif q.status == "blocked":
             s.blocked += 1
         elif q.status in ("claimed", "review"):

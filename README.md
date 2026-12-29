@@ -467,7 +467,7 @@ cognoia quest post "Arredondar faturas para cima" --to executor --accept "test_r
 cognoia quest board                      # o que está aberto, com quem, o que espera revisão
 cognoia quest show Q-001                 # detalhes e histórico
 cognoia quest approve Q-001              # você aprova (ou reject --note "falta X")
-cognoia quest stats                      # placar por agente: feitas, de primeira, rejeições, tempo
+cognoia quest stats                      # placar por agente: feitas, de primeira, rejeições, mediana de tempo, canceladas
 ```
 
 Os agentes usam a tool MCP `quest` (`board`, `show`, `post`, `claim`, `note`, `submit`, `approve`, `reject`, `release`, `block`, `cancel`). A tool só aparece depois que o quadro existe, ou seja, depois do primeiro `cognoia quest post`, ou com `questboard = true` no `config.toml`. Antes disso não custa nada no contexto. Para pedir a um agente, por exemplo: "veja o quadro do cognoia e pegue a próxima missão".
@@ -501,7 +501,7 @@ Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entreg
 - **Critério verificável:** "cada símbolo listado tem docstring correta; nenhuma outra linha muda; testes passam".
 - **Ferramenta não é código:** escreva "use a ferramenta inspect_context", nunca só "(inspect_context)". O executor costuma rodar o agente sem MCP (`--safe-mode`), e o prompt dele já avisa isso e lista o código relacionado.
 
-`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e o tempo médio entre pegar e entregar. Use para decidir para quem delegar a próxima. A média de tempo conta desde o primeiro `claim`, inclusive o tempo parado, e "de primeira" só desconta rejeições, não bloqueios nem devoluções.
+`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado, a mediana (não a média) de minutos entre pegar e entregar, e o total de missões canceladas. Use para decidir para quem delegar a próxima. O tempo conta desde o primeiro `claim`, inclusive o tempo parado; a mediana resiste a entregas muito rápidas ou muito lentas distorcendo o placar. "De primeira" desconta qualquer revés — rejeição, bloqueio ou devolução: só conta quem entregou sem nenhum desses no histórico.
 
 **Quando delegar.** Escrever a missão e revisar a entrega também custam. Neste repositório, 19 missões foram concluídas, quase todas pequenas (tipos e docstrings): mediana de 6,6 min no modelo local e 0,7 min no Codex. Isso mostra que o fluxo funciona, não que compensa. Os melhores candidatos, ainda por medir, são lotes de mudanças independentes com critério verificável. Veja o [plano de teste](benchmarks/vale-a-pena/README.md#parte-c-questboard).
 
