@@ -10,6 +10,10 @@ O Cognoia une em uma única ferramenta local-first duas abordagens que reduzem d
 - **Documentos sob demanda** — Markdown, texto, RST e PDF viram trechos de ~600 tokens ligados ao código que citam; o agente busca só o trecho que importa em vez de ler o manual inteiro (`cognoia digest`).
 - **Memória Persistente Versionada** — registro local de decisões arquiteturais, correções de bugs, armadilhas e regras de negócio, com versionamento temporal (`supersedes_id`), agrupamento por tópico (`topic_key`), filtro por confiança e detecção automática de obsolescência ancorada no Git (`stale` vs `needs_review`).
 
+[![Vídeo: Cognoia explicado em 62 segundos](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
+
+▶ **[Vídeo de 62 s](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (MP4, 15 MB): o que o Cognoia guarda, como recupera só o trecho necessário e o que acontece quando o código muda. O placar 0/5 contra 5/5 é de uma das duas perguntas sobre decisões antigas; veja [todos os resultados](#resultados-do-benchmark).
+
 ---
 
 ## Modos de Operação

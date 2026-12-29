@@ -9,6 +9,10 @@ Cognoia 把两种能减少 AI 智能体 token 浪费和重复劳动的方法整�
 - **结构地图**：用 Tree-sitter 在本地做确定性解析（约 40 种语言，包括 `.ipynb`），把函数、类、导入、SQL 模式和文档连接成可查询的图谱。处理代码不消耗任何 LLM token。
 - **版本化的持久记忆**：在本地记录架构决策、缺陷修复、陷阱和业务规则，支持时间版本（`supersedes_id`）、按主题分组（`topic_key`）、按置信度过滤，以及基于 Git 的自动过时检测（`stale` 与 `needs_review`）。
 
+[![视频：62 秒了解 Cognoia](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
+
+▶ **[62 秒视频](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)**（葡萄牙语，MP4，15 MB）：Cognoia 保存什么、如何只取回所需的片段，以及代码变化时会发生什么。视频中的 0/5 对 5/5 只是两个关于过往决策的问题之一的结果；另一个问题在使用和不使用 Cognoia 时均为 5/5。
+
 ---
 
 ## 运行模式

@@ -10,6 +10,10 @@ Cognoia combines, in a single local-first tool, two approaches that cut token wa
 - **Documents on demand**: Markdown, text, RST and PDF become ~600-token chunks linked to the code they mention; the agent fetches only the chunk that matters instead of reading the whole manual (`cognoia digest`).
 - **Versioned persistent memory**: a local record of architectural decisions, bug fixes, pitfalls and business rules, with temporal versioning (`supersedes_id`), topic grouping (`topic_key`), confidence filtering and automatic staleness detection anchored in Git (`stale` vs `needs_review`).
 
+[![Video: Cognoia explained in 62 seconds](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
+
+▶ **[62-second video](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (in Portuguese, MP4, 15 MB): what Cognoia stores, how it retrieves only the part needed, and what happens when the code changes. The 0/5 versus 5/5 score is from one of the two questions about past decisions; see [all the results](#benchmark-results).
+
 ---
 
 ## Operating modes
