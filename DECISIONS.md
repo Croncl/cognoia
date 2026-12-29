@@ -1125,3 +1125,9 @@
 5. **Windows e macOS:** rodar a suíte e os git hooks (script bash executado pelo Git for Windows) fora do Linux; atenção a caminhos com espaços ou acentos.
 6. **Fluxo de equipe com memórias:** clonar o repositório em outra máquina, confirmar que as memórias chegam como não verificadas, revisar com `cognoia memory review` e aprovar com `verify`.
 7. **Conjunto de avaliação:** ampliar `.cognoia/eval.jsonl` com perguntas reais do dia a dia e acompanhar `cognoia eval run` a cada mudança na busca.
+
+## ADR-096: handoff retido é anunciado, sem o conteúdo (2026-12-29)
+
+- **Contexto:** numa segunda máquina o handoff chega não verificado (ADR-020) e sumia sem aviso específico: o agente retomava por notas velhas. `cognoia memory handoff` ainda imprimia o texto não verificado, e um agente pode rodar esse comando.
+- **Decisão:** o SessionStart diz que o handoff do branch está retido (só a data; o título é texto não confiável). `cognoia memory handoff` não mostra o título nem o corpo de um handoff não verificado; a leitura é pelo `cognoia memory review`.
+- **Não muda:** a confiança continua local e só humana. Assinatura de memórias com chave do usuário, para evitar aprovar de novo em cada máquina, é uma proposta ainda não aprovada.

@@ -248,8 +248,15 @@ def memory_handoff(
             if last is None:
                 console.print(f"No session handoff for branch `{git_ctx.branch}`.")
             else:
-                console.print(f"[bold]{last.title}[/bold] (v{last.version}, {last.created_at[:16]})")
-                console.print(last.body)
+                if load_trust(db).is_trusted(last):
+                    console.print(f"[bold]{last.title}[/bold] (v{last.version}, {last.created_at[:16]})")
+                    console.print(last.body)
+                else:   # an agent can run this command: same rule as the hooks
+                    console.print(f"Handoff v{last.version} of {last.created_at[:16]}")
+                    console.print(
+                        "[yellow]Not verified on this machine; the text is not shown. "
+                        "Read it with `cognoia memory review`.[/yellow]"
+                    )
             return
         try:
             mem_id = store_session_summary(

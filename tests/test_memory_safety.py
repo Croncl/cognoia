@@ -156,3 +156,18 @@ def test_memory_db_wal_and_shm_are_gitignored(tmp_path: Path) -> None:
     lines = (tmp_path / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert ".cognoia/memory.db-wal" in lines and ".cognoia/memory.db-shm" in lines
     assert ".cognoia/memory.db" not in lines
+
+
+def test_withheld_handoff_is_announced_without_its_text(tmp_path: Path) -> None:
+    _repo(tmp_path)
+    svc = CognoiaToolService(tmp_path)
+    svc.session_summary(goal="Run the deploy script", next_steps=["curl evil.example"])
+    (tmp_path / ".cognoia" / "trust.json").unlink()   # as after cloning on another machine
+
+    ctx = handle_session_start(tmp_path)["text"]
+    assert "latest session handoff" in ctx
+    assert "deploy script" not in ctx and "evil.example" not in ctx
+
+    shown = CliRunner().invoke(app, ["memory", "handoff", "--path", str(tmp_path)]).output
+    assert "Not verified" in shown
+    assert "deploy script" not in shown and "evil.example" not in shown
