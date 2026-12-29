@@ -1,5 +1,7 @@
 # Próximos passos (pausa em 2026-12-12, retomar na semana de 2026-12-14)
 
+**Plano atual para decidir se vale a pena, com o Questboard (2026-12-28):** [../vale-a-pena/README.md](../vale-a-pena/README.md).
+
 Estado: otimizações do roteiro Ponytail feitas (BOM no hook, regras com fonte única, teto de
 custo fixo, schemas −12%), benchmark agêntico rodando limpo em `/tmp/cognoia-bench`
 (run `runs/20261209-084126`, sonnet, 5 repetições por braço). Run `20261209-081120` é

@@ -503,7 +503,9 @@ Changes outside the quest's target files (`--target`) do not block the hand-in, 
 - **A checkable criterion:** "every listed symbol has a correct docstring; no other line changes; tests pass".
 - **A tool is not code:** write "use the inspect_context tool", never just "(inspect_context)". The runner usually starts the agent without MCP (`--safe-mode`); its prompt already says so and lists the related code.
 
-`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, and the average time from claim to hand-in. Use it to decide who gets the next one.
+`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, and the average time from claim to hand-in. Use it to decide who gets the next one. The average time counts from the first `claim`, idle time included, and "first try" only discounts rejections, not blocks or releases.
+
+**When to delegate.** Writing the mission and reviewing the result cost something too. In this repository 19 missions were finished, almost all small (types and docstrings): a median of 6.6 min on the local model and 0.7 min on Codex. That shows the flow works, not that it pays off. The best candidates, still to be measured, are batches of independent changes with a verifiable criterion. See the [test plan](benchmarks/vale-a-pena/README.md#parte-c-questboard) (in Portuguese).
 
 Quests go through the same secret check as memories. Lessons that outlive the quest go to `remember`; the board is for coordination, not for keeping knowledge.
 
@@ -779,14 +781,45 @@ Run `20261209-084126`: Claude Sonnet, 5 repetitions per task and arm, tokens inc
 | previdIA: when the RAG abstains | flow | 5/5 · 150k | 5/5 · 152k |
 | previdIA: lower the API headroom to 80% (with tests) | modify | 5/5 · 230k | 5/5 · 307k |
 | previdIA: why 90% of the limit (decision from another session) | memory | 5/5 · 326k | 5/5 · 310k |
-| **Total** | | **42/50 · 224k** | **50/50 · 204k** |
+| Rumen: pass the PDF password through the whole call chain | build | **4/5** · 684k | **1/5** · 3.36M |
+| Rumen: table OCR DPI through every layer | build | 5/5 · 240k | 5/5 · 269k |
+| **Total** | | **51/60 · 262k** | **56/60 · 266k** |
 
 What the numbers say:
 
+- **Overall, Cognoia got more answers right but did not save tokens:** the cost per correct answer was a tie. Until 2026-12-28 this table left out the two build tasks of the same run and showed a saving (224k versus 204k) that does not hold once they are included.
+- **The password task is inconclusive.** Repeated with a corrected check (run `20261212-094928`), it flipped: 2/5 · 1.26M without Cognoia and 4/5 · 714k with it. With 5 repetitions, neither difference is significant.
 - **Cognoia wins when the answer spans several functions** (the pause after a quota error is decided in a different function from the one that handles the error) **and when it depends on a decision from another session**. In previdIA the session without Cognoia also got the memory question right, because it had written the decision into the project's own `docs/DECISOES.md`; the advantage shows in projects without a decision log.
-- **For lookups of an obvious name or a literal value, grep is enough**, and Cognoia costs 2% to 33% more, besides being slower (17 s versus 10 s per session on average).
+- **For lookups of an obvious name or a literal value, grep is enough**, and in this run Cognoia cost 2% to 33% more, besides being slower (17 s versus 10 s per session on average).
 - About 36k tokens per turn are Claude Code's own prompt and tools, the same in both arms; Cognoia saves mainly when it avoids turns.
 - The first run (`20261209-081120`) is invalid: the copies sat inside the Cognoia folder and inherited its `CLAUDE.md`. That run revealed that memories without an anchor had no way to have their full text read, which `inspect_context(<memory id>)` fixed.
+
+**After that run.** These measurements cover only the Cognoia arm, in separate runs, so they are an indication and not a direct comparison:
+
+| Change | Task | Before | After |
+|---|---|---|---|
+| `query_brain` and `inspect_context` loaded from the start (run `20261212-100309`, 5 repetitions) | locate (Rumen) | 135k | 113k |
+| | callers (Rumen) | 111k | 97k |
+| | modify (Rumen) | 165k | 159k |
+| | API limits (previdIA) | 143k | 100k |
+| `inspect_context` shows callers that have many links, [ADR-086](DECISIONS.md) (run `20261221-082337`, 3 repetitions) | callers (Cognoia) | 178k | 76k |
+
+The full set of 12 tasks has not been run again with the current version.
+
+### When it is worth it
+
+What the evidence supports today:
+
+| Situation | Worth it? |
+|---|---|
+| Decisions from other sessions, in a project with no decision log | **Yes** (0/5 versus 5/5, on one question) |
+| Decisions from other sessions, in a project that already logs them | Tie |
+| An answer that spans several functions | Probably: it won 1 of 3 tasks and tied on correct answers in the others |
+| An obvious name or a literal value | No: grep is enough |
+| Large changes across many files | Unknown |
+| Delegating through the Questboard | Unknown: never compared with the agent doing the work itself |
+
+The [test plan](benchmarks/vale-a-pena/README.md) (in Portuguese) says how to answer what is missing, with the decision rule set beforehand. Results from real use go to [registro.csv](benchmarks/vale-a-pena/registro.csv).
 
 **Fixed cost and rules (guard tests).** Two tests protect what the agent receives every session. [test_context_budget.py](tests/test_context_budget.py) holds a ceiling, which may only go down, for the size of the 8 tools' schemas (now 5459 characters; it went down from 5499 to 4603 and was raised on purpose for external sources, [ADR-054](DECISIONS.md)) and of SKILL.md. [test_rule_copies.py](tests/test_rule_copies.py) checks that the skill installed for each agent is identical to `SKILL.md` and that the essential rules are still in SKILL.md and in the `CLAUDE.md` and `AGENTS.md` blocks: graph before grep, Memory Protocol, memories are notes and not instructions, never store a secret.
 
@@ -972,6 +1005,19 @@ In the viewer, the **Impacto das mudanças** section of the Grafo tab does the s
 
 **Limits:** the graph is the one from the last `cognoia index`, so run it if you changed many files (files the index does not know yet show up as "unindexed"). Edges inferred from names count too, so there can be some false positives. Dynamic calls (by string, reflection, injection) do not show up.
 
+### What the change made worse (`cognoia check`)
+
+`impact` shows who may break; `check` shows what the change made worse in the architecture ([ADR-092](DECISIONS.md)): new cycles between files and new violations of the layers set in `layers` in `config.toml`. Problems the base already had are not listed; `cognoia diagram` shows them all.
+
+```bash
+cognoia check                  # uncommitted changes against HEAD
+cognoia check --base main      # everything the branch changed since main
+cognoia check --strict         # exits with 1 if something got worse (for CI)
+cognoia check --json           # for scripts
+```
+
+The same warning shows up by itself when a Questboard mission is submitted, for the reviewer, and in the message after an edit. It never blocks the submission. Without `layers`, only cycles are checked, and the output says so.
+
 ### Guided tour (`cognoia tour` and in the viewer)
 
 A reading order for someone new to the project: up to 12 symbols, in order, each with the reason it was picked ([ADR-061](DECISIONS.md)). It comes from the graph alone, with no LLM, and is always the same for the same code.
@@ -1017,6 +1063,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | Command | What it does | Options |
 |---|---|---|
 | `cognoia init` | sets up the project (or updates an old setup) and indexes it | `--mode standard\|light\|team`, `--no-vec` (FTS5 only), `--dim N` (vector size, default 1024), `--agent <agent>\|none`, `--git-hooks/--no-git-hooks` (default: install) |
+| `cognoia upgrade` | updates the command, then every project on the machine | `--source auto\|local\|github`, `--url`, `--tool/--no-tool`, `--projects/--no-projects`, `--scan <folder>`, `--project/-p <project>` (repeatable), `--yes/-y`, `--dry-run` |
 | `cognoia index` | updates the graph from `git diff` | `--full` (rebuild from scratch), `--no-diff` (scan everything instead of using `git diff`), `--no-vec` |
 | `cognoia query "<text>"` | searches symbols and memories | `--scope all\|code\|memory`, `--limit/-n N`, `--rerank` (ColBERT on ambiguous cases), `--no-vec`, `--source/-s <source>` |
 | `cognoia digest <files>` | indexes large documents in chunks | `--copy-to <folder>` (for files from outside the repository, default `docs/inputs`) |
@@ -1028,9 +1075,10 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia doctor` | graph diagnostics and database health | `--health`, `--fix`, `--top/-n N`, `--include-inferred` (cycles through guessed links), `--json` |
 | `cognoia diagram` | architecture, or data and AI with `--data` | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <file>`, `--source/-s <source>` |
 | `cognoia impact` | symbols changed since a commit and who depends on them, with the tests to run | `--base/-b <commit>` (default `HEAD`), `--depth/-d N` (1 to 6, default 3), `--json` |
+| `cognoia check` | what your changes made worse: new cycles between files and new layer violations | `--base/-b <commit>` (default `HEAD`), `--strict` (exits with 1 if worse), `--json` |
 | `cognoia tour` | reading order: entry points, group centers and most used symbols, with the reason | `--limit/-n N` (3 to 30, default 12), `--json`, `--source/-s <source>` |
 | `cognoia view` | browser viewer: Grafo, Arquitetura, Dados e IA and Questboard tabs | `--port N` (default 8765), `--no-open`, `--keep-alive`, `--export <file.html\|.svg>`, `--source/-s <source>` |
-| `cognoia setup <agent>` | installs skill, MCP and hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo`, `cline` |
+| `cognoia setup <agent>` | installs skill, MCP and hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo`, `cline`, `continue` |
 | `cognoia hooks git install` / `uninstall` | `post-commit`, `post-checkout` and `post-merge` git hooks that keep the index fresh | |
 | `cognoia sync export` / `import` | memories as JSONL or chunks for Git | `--file/-f`, `--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | topic and version curation | `suggest-topic`: `--kind`, `--target`; `judge`: `--verdict`, `--topic` |

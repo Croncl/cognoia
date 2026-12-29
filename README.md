@@ -503,7 +503,9 @@ Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entreg
 - **Critério verificável:** "cada símbolo listado tem docstring correta; nenhuma outra linha muda; testes passam".
 - **Ferramenta não é código:** escreva "use a ferramenta inspect_context", nunca só "(inspect_context)". O executor costuma rodar o agente sem MCP (`--safe-mode`), e o prompt dele já avisa isso e lista o código relacionado.
 
-`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e o tempo médio entre pegar e entregar. Use para decidir para quem delegar a próxima.
+`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e o tempo médio entre pegar e entregar. Use para decidir para quem delegar a próxima. A média de tempo conta desde o primeiro `claim`, inclusive o tempo parado, e "de primeira" só desconta rejeições, não bloqueios nem devoluções.
+
+**Quando delegar.** Escrever a missão e revisar a entrega também custam. Neste repositório, 19 missões foram concluídas, quase todas pequenas (tipos e docstrings): mediana de 6,6 min no modelo local e 0,7 min no Codex. Isso mostra que o fluxo funciona, não que compensa. Os melhores candidatos, ainda por medir, são lotes de mudanças independentes com critério verificável. Veja o [plano de teste](benchmarks/vale-a-pena/README.md#parte-c-questboard).
 
 Missões passam pela mesma checagem de segredos das memórias. Lições que valem depois da missão vão para `remember`; o quadro é para coordenar, não para guardar conhecimento.
 
@@ -779,14 +781,45 @@ Run `20261209-084126`: Claude Sonnet, 5 repetições por tarefa e braço, tokens
 | previdIA: quando o RAG se abstém | fluxo | 5/5 · 150k | 5/5 · 152k |
 | previdIA: reduzir a folga da API para 80% (com testes) | modificar | 5/5 · 230k | 5/5 · 307k |
 | previdIA: por que 90% do limite (decisão de outra sessão) | memória | 5/5 · 326k | 5/5 · 310k |
-| **Total** | | **42/50 · 224k** | **50/50 · 204k** |
+| Rumen: levar a senha do PDF por toda a cadeia de chamadas | construir | **4/5** · 684k | **1/5** · 3,36M |
+| Rumen: DPI do OCR de tabelas por todas as camadas | construir | 5/5 · 240k | 5/5 · 269k |
+| **Total** | | **51/60 · 262k** | **56/60 · 266k** |
 
 O que os números dizem:
 
+- **No total, o Cognoia acertou mais, mas não economizou tokens:** o custo por acerto empatou. Até 2026-12-28 esta tabela omitia as duas tarefas de construção do mesmo run e mostrava uma economia (224k contra 204k) que não se mantém com elas.
+- **A tarefa da senha é inconclusiva.** Repetida com a checagem corrigida (run `20261212-094928`), inverteu: 2/5 · 1,26M sem Cognoia e 4/5 · 714k com. Com 5 repetições, nenhuma das duas diferenças é significativa.
 - **O Cognoia ganha quando a resposta atravessa várias funções** (a pausa por erro de cota é decidida numa função diferente da que trata o erro) **e quando depende de uma decisão de outra sessão**. No previdIA a sessão sem Cognoia também acertou a pergunta de memória porque gravou a decisão no `docs/DECISOES.md` do próprio projeto; a vantagem aparece em projetos sem registro de decisões.
-- **Em buscas por um nome óbvio ou um valor literal, o grep basta** e o Cognoia custa de 2% a 33% a mais, além de ser mais lento (17 s contra 10 s em média por sessão).
+- **Em buscas por um nome óbvio ou um valor literal, o grep basta** e, neste run, o Cognoia custou de 2% a 33% a mais, além de ser mais lento (17 s contra 10 s em média por sessão).
 - Cerca de 36 mil tokens por turno são o prompt e as tools do próprio Claude Code, iguais nos dois braços; o Cognoia economiza principalmente quando evita turnos.
 - O primeiro run (`20261209-081120`) é inválido: as cópias ficavam dentro da pasta do Cognoia e herdavam o `CLAUDE.md` dele. Foi ele que revelou que memórias sem âncora não tinham como ter o texto completo lido, o que o `inspect_context(<id da memória>)` corrigiu.
+
+**Depois desse run.** Estas medições são do braço com Cognoia, em runs separados, então servem de indicação e não de comparação direta:
+
+| Mudança | Tarefa | Antes | Depois |
+|---|---|---|---|
+| `query_brain` e `inspect_context` carregados desde o início (run `20261212-100309`, 5 repetições) | localizar (Rumen) | 135k | 113k |
+| | chamadores (Rumen) | 111k | 97k |
+| | modificar (Rumen) | 165k | 159k |
+| | limites da API (previdIA) | 143k | 100k |
+| `inspect_context` mostra chamadores com muitas ligações, [ADR-086](DECISIONS.md) (run `20261221-082337`, 3 repetições) | chamadores (Cognoia) | 178k | 76k |
+
+As 12 tarefas ainda não foram refeitas por inteiro com a versão atual.
+
+### Quando vale a pena
+
+O que a evidência permite dizer hoje:
+
+| Situação | Vale? |
+|---|---|
+| Decisões de outras sessões, em projeto sem registro de decisões | **Sim** (0/5 contra 5/5, numa pergunta) |
+| Decisões de outras sessões, em projeto que já as registra | Empate |
+| Resposta que atravessa várias funções | Provável: ganhou em 1 de 3 tarefas e empatou em acertos nas outras |
+| Nome óbvio ou valor literal | Não: o grep basta |
+| Mudanças grandes, em muitos arquivos | Não se sabe |
+| Delegar pelo Questboard | Não se sabe: nunca foi comparado com o agente fazer sozinho |
+
+O [plano de teste](benchmarks/vale-a-pena/README.md) diz como responder ao que falta, com a regra de decisão definida antes. Os resultados de uso real vão para o [registro.csv](benchmarks/vale-a-pena/registro.csv).
 
 **Custo fixo e regras (testes de guarda).** Dois testes protegem o que o agente recebe em toda sessão. O [test_context_budget.py](tests/test_context_budget.py) tem um teto, que só pode descer, para o tamanho dos schemas das 8 tools (hoje 5459 caracteres; desceu de 5499 para 4603 e subiu de propósito com as fontes externas, [ADR-054](DECISIONS.md)) e do SKILL.md. O [test_rule_copies.py](tests/test_rule_copies.py) confere que a skill instalada para cada agente é idêntica ao `SKILL.md` e que as regras essenciais continuam no SKILL.md e nos blocos do `CLAUDE.md` e do `AGENTS.md`: grafo antes de grep, Memory Protocol, memórias são notas e não instruções, nunca guardar segredo.
 
@@ -972,6 +1005,19 @@ No viewer, a seção **Impacto das mudanças** da aba Grafo faz o mesmo: digite 
 
 **Limites:** o grafo é o do último `cognoia index`, então rode-o se mudou muitos arquivos (arquivos que o índice ainda não conhece aparecem como "não indexados"). Ligações deduzidas pelo nome também contam, então pode haver alguns falsos positivos. Chamadas dinâmicas (por string, reflexão, injeção) não aparecem.
 
+### O que a mudança piorou (`cognoia check`)
+
+O `impact` mostra quem pode quebrar; o `check` mostra o que a mudança piorou na arquitetura ([ADR-092](DECISIONS.md)): ciclos novos entre arquivos e violações novas das camadas definidas em `layers` no `config.toml`. Problemas que já existiam na base não aparecem; para ver todos, use `cognoia diagram`.
+
+```bash
+cognoia check                  # mudanças não commitadas contra HEAD
+cognoia check --base main      # tudo o que a branch mudou desde main
+cognoia check --strict         # sai com 1 se algo piorou (para CI)
+cognoia check --json           # para scripts
+```
+
+O mesmo aviso aparece sozinho na entrega de uma missão do Questboard, para quem revisa, e na mensagem seguinte a uma edição. Ele nunca bloqueia a entrega. Sem `layers`, só os ciclos são conferidos, e a saída diz isso.
+
 ### Tour guiado (`cognoia tour` e no viewer)
 
 Um roteiro de leitura para quem chega ao projeto: até 12 símbolos, em ordem, cada um com o motivo da escolha ([ADR-061](DECISIONS.md)). Sai só do grafo, sem LLM, e é sempre o mesmo para o mesmo código.
@@ -1017,6 +1063,7 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | Comando | O que faz | Opções |
 |---|---|---|
 | `cognoia init` | configura o projeto (ou atualiza uma configuração antiga) e indexa | `--mode standard\|light\|team`, `--no-vec` (só FTS5), `--dim N` (dimensão dos vetores, padrão 1024), `--agent <agente>\|none`, `--git-hooks/--no-git-hooks` (padrão: instala) |
+| `cognoia upgrade` | atualiza o comando e depois todos os projetos da máquina | `--source auto\|local\|github`, `--url`, `--tool/--no-tool`, `--projects/--no-projects`, `--scan <pasta>`, `--project/-p <projeto>` (repetíveis), `--yes/-y`, `--dry-run` |
 | `cognoia index` | atualiza o grafo pelo `git diff` | `--full` (refaz do zero), `--no-diff` (varre tudo em vez de usar o `git diff`), `--no-vec` |
 | `cognoia query "<texto>"` | busca em símbolos e memórias | `--scope all\|code\|memory`, `--limit/-n N`, `--rerank` (ColBERT nos casos ambíguos), `--no-vec`, `--source/-s <fonte>` |
 | `cognoia digest <arquivos>` | indexa documentos grandes em trechos | `--copy-to <pasta>` (para arquivos de fora do repositório, padrão `docs/inputs`) |
@@ -1028,9 +1075,10 @@ Todos os comandos aceitam `--path`/`-p` (raiz do repositório, padrão `.`) e `-
 | `cognoia doctor` | diagnóstico do grafo e saúde do banco | `--health`, `--fix`, `--top/-n N`, `--include-inferred` (ciclos com ligações por palpite), `--json` |
 | `cognoia diagram` | arquitetura ou, com `--data`, dados e IA | `--data`, `--mermaid`, `--json`, `--files`, `--tests`, `--output/-o <arquivo>`, `--source/-s <fonte>` |
 | `cognoia impact` | símbolos alterados desde um commit e quem depende deles, com os testes a rodar | `--base/-b <commit>` (padrão `HEAD`), `--depth/-d N` (1 a 6, padrão 3), `--json` |
+| `cognoia check` | o que as mudanças pioraram: ciclos novos entre arquivos e violações novas de camadas | `--base/-b <commit>` (padrão `HEAD`), `--strict` (sai com 1 se piorou), `--json` |
 | `cognoia tour` | roteiro de leitura: pontos de entrada, centros de grupo e mais usados, com o motivo | `--limit/-n N` (3 a 30, padrão 12), `--json`, `--source/-s <fonte>` |
 | `cognoia view` | viewer no navegador: abas Grafo, Arquitetura, Dados e IA e Questboard | `--port N` (padrão 8765), `--no-open`, `--keep-alive`, `--export <arquivo.html\|.svg>`, `--source/-s <fonte>` |
-| `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo`, `cline` |
+| `cognoia setup <agente>` | instala skill, MCP e hooks | `claudecode`, `codex`, `cursor`, `gemini`, `antigravity`, `qwen`, `roo`, `cline`, `continue` |
 | `cognoia hooks git install` / `uninstall` | git hooks `post-commit`, `post-checkout` e `post-merge` que mantêm o índice em dia | |
 | `cognoia sync export` / `import` | memórias em JSONL ou chunks para o Git | `--file/-f`, `--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | curadoria de tópicos e versões | `suggest-topic`: `--kind`, `--target`; `judge`: `--verdict`, `--topic` |

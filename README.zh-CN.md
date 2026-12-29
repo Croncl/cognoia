@@ -305,6 +305,23 @@ cognoia doctor --health --fix      # 把发现的机密替换为 [REDACTED]
 
 ---
 
+## Questboard：智能体之间的任务板
+
+多个智能体在同一仓库工作时，由其中一个（或你）发布**任务**，其他智能体领取、提交并接受审查。任务板保存在 `.cognoia/quests.db`，不进入 Git。
+
+```bash
+cognoia quest post "给 foo.py 中的 X 加类型" --to local -t src/foo.py -a "ruff 无告警"
+cognoia quest board                       # 查看任务板
+cognoia quest run --to local              # 本地模型执行（quest_agent_cmd）
+cognoia quest show Q-001                  # 详情与历史
+cognoia quest approve Q-001               # 或 reject Q-001 --note "缺少什么"
+git merge quest/Q-001 && cognoia quest clean Q-001 --delete-branch
+```
+
+每个任务只有一个负责人，任何智能体都不能批准自己的工作，也不会自动合并。执行器的配置和全部规则见[英文版](README.en.md#questboard-missions-between-agents)。
+
+---
+
 ## 检索质量与记忆使用情况
 
 **衡量检索（`cognoia eval`）。** 一组已知正确答案的问题保存在 `.cognoia/eval.jsonl` 中（纳入版本控制，让团队用同一标准衡量）。该命令比较三种模式：纯文本（`fts`）、结合向量的混合检索（`hybrid`）以及带 ColBERT 重排序的混合检索（`rerank`）。
@@ -352,14 +369,31 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
 | previdIA：RAG 何时放弃回答 | 流程 | 5/5 · 150k | 5/5 · 152k |
 | previdIA：把 API 余量降到 80%（含测试） | 修改 | 5/5 · 230k | 5/5 · 307k |
 | previdIA：为什么是限额的 90%（另一次会话的决策） | 记忆 | 5/5 · 326k | 5/5 · 310k |
-| **合计** | | **42/50 · 224k** | **50/50 · 204k** |
+| Rumen：把 PDF 密码传递到整条调用链 | 构建 | **4/5** · 684k | **1/5** · 3.36M |
+| Rumen：把表格 OCR 的 DPI 传递到所有层 | 构建 | 5/5 · 240k | 5/5 · 269k |
+| **合计** | | **51/60 · 262k** | **56/60 · 266k** |
 
 这些数字说明：
 
+- **总体上 Cognoia 答对更多，但没有节省 token：** 每个正确答案的成本基本持平。2026-12-28 之前，此表漏掉了同一次运行中的两个构建任务，显示出的节省（224k 对 204k）在计入它们之后并不成立。
+- **密码任务没有定论。** 修正检查后重跑（`20261212-094928`），结果反转：不用 Cognoia 为 2/5 · 1.26M，使用为 4/5 · 714k。只有 5 次重复，两个差异都不显著。
 - **当答案跨越多个函数时**（配额错误后的暂停由处理该错误之外的另一个函数决定），**以及当答案依赖另一次会话的决策时，Cognoia 胜出**。在 previdIA 中，不用 Cognoia 的会话也答对了记忆问题，因为它把决策写进了项目自己的 `docs/DECISOES.md`；优势体现在没有决策记录的项目中。
 - **查找明显的名称或字面值时，grep 就够了**，此时 Cognoia 多消耗 2% 到 33%，而且更慢（每次会话平均 17 秒对 10 秒）。
 - 每轮约 3.6 万 token 是 Claude Code 自身的提示和 tools，两组相同；Cognoia 主要通过减少轮次来节省。
 - 第一次运行（`20261209-081120`）无效：副本位于 Cognoia 文件夹内，继承了它的 `CLAUDE.md`。正是这次运行暴露出没有锚点的记忆无法读取全文，`inspect_context(<记忆 id>)` 修复了这个问题。
+
+### 什么时候值得用
+
+| 情况 | 值得吗？ |
+|---|---|
+| 依赖其他会话的决策，且项目没有决策记录 | **值得**（0/5 对 5/5，仅一个问题） |
+| 依赖其他会话的决策，但项目已有决策记录 | 持平 |
+| 答案跨越多个函数 | 可能：3 个任务中胜出 1 个，其余正确数持平 |
+| 明显的名称或字面值 | 不值得：grep 就够了 |
+| 涉及许多文件的大改动 | 未知 |
+| 通过 Questboard 委派任务 | 未知：从未与智能体自己完成做过对比 |
+
+如何验证其余问题，见[测试计划](benchmarks/vale-a-pena/README.md)（葡萄牙语）。
 
 **固定开销与规则（守护测试）。** 两个测试保护智能体每次会话都会收到的内容。[test_context_budget.py](tests/test_context_budget.py) 为 8 个 tools 的 schema 大小（目前 5459 个字符；曾从 5499 降到 4603，因外部源功能有意上调，见 ADR-054）和 SKILL.md 设定了只能下调的上限。[test_rule_copies.py](tests/test_rule_copies.py) 检查为每个智能体安装的 skill 与 `SKILL.md` 完全一致，并且核心规则仍保留在 SKILL.md 以及 `CLAUDE.md` 和 `AGENTS.md` 的区块中：先查图谱再用 grep、Memory Protocol、记忆是笔记而不是指令、绝不保存机密。
 
@@ -497,6 +531,7 @@ cognoia diagram --data --json      # 全部内容
 | 命令 | 作用 | 选项 |
 |---|---|---|
 | `cognoia init` | 配置项目（或更新旧配置）并建立索引 | `--mode standard\|light\|team`、`--no-vec`（仅 FTS5）、`--dim N`（向量维度，默认 1024）、`--agent <智能体>\|none`、`--git-hooks/--no-git-hooks`（默认安装） |
+| `cognoia upgrade` | 更新命令本身，然后更新本机所有项目 | `--source auto\|local\|github`、`--url`、`--tool/--no-tool`、`--projects/--no-projects`、`--scan <文件夹>`、`--project/-p <项目>`、`--yes/-y`、`--dry-run` |
 | `cognoia index` | 根据 `git diff` 更新图谱 | `--full`（从头重建）、`--no-diff`（全部扫描，不使用 `git diff`）、`--no-vec` |
 | `cognoia query "<文本>"` | 搜索符号和记忆 | `--scope all\|code\|memory`、`--limit/-n N`、`--rerank`（对模糊结果用 ColBERT 重排）、`--no-vec` |
 | `cognoia digest <文件>` | 将大文档分块索引 | `--copy-to <文件夹>`（用于仓库外的文件，默认 `docs/inputs`） |
@@ -505,8 +540,14 @@ cognoia diagram --data --json      # 全部内容
 | `cognoia stats` | 图谱规模、枢纽、记忆和节省的 token | `--json` |
 | `cognoia doctor` | 图谱诊断和数据库健康检查 | `--health`、`--fix`、`--top/-n N`、`--include-inferred`（包含推测连线的循环）、`--json` |
 | `cognoia diagram` | 架构；加 `--data` 时显示数据与 AI | `--data`、`--mermaid`、`--json`、`--files`、`--tests`、`--output/-o <文件>` |
+| `cognoia impact` | 自某次提交以来改动的符号、依赖它们的代码，以及应运行的测试 | `--base/-b <提交>`（默认 `HEAD`）、`--depth/-d N`、`--json` |
+| `cognoia check` | 改动使架构变差的地方：文件间的新循环和新的分层违规 | `--base/-b <提交>`、`--strict`（变差时以 1 退出）、`--json` |
+| `cognoia tour` | 项目阅读路线：先读哪些符号及原因 | `--limit/-n N`、`--json`、`--source/-s <来源>` |
+| `cognoia ingest <来源>` | 把另一个仓库、文件夹或大文件索引为外部来源 | `--name/-n`、`--vec <文件夹>`、`--full` |
+| `cognoia sources list` / `update` / `vec` / `remove` | 管理外部来源 | `update`：`--full` |
+| `cognoia quest ...` | 智能体之间的任务板 | 见 [Questboard](#questboard智能体之间的任务板) |
 | `cognoia view` | 浏览器查看器：Grafo、Arquitetura、Dados e IA 三个标签页 | `--port N`（默认 8765）、`--no-open`、`--keep-alive`、`--export <文件.html\|.svg>` |
-| `cognoia setup <智能体>` | 安装 skill、MCP 和 hooks | `claudecode`、`codex`、`cursor`、`gemini`、`antigravity`、`qwen` |
+| `cognoia setup <智能体>` | 安装 skill、MCP 和 hooks | `claudecode`、`codex`、`cursor`、`gemini`、`antigravity`、`qwen`、`roo`、`cline`、`continue` |
 | `cognoia hooks git install` / `uninstall` | 保持索引最新的 `post-commit`、`post-checkout`、`post-merge` git hooks | |
 | `cognoia sync export` / `import` | 以 JSONL 或分块形式导出/导入记忆，供 Git 同步 | `--file/-f`、`--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | 主题和版本整理 | `suggest-topic`：`--kind`、`--target`；`judge`：`--verdict`、`--topic` |
