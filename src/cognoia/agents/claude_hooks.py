@@ -88,7 +88,7 @@ def _session_entry(state: dict[str, Any], session_id: str | None) -> dict[str, A
 HANDOFF_TOKEN_BUDGET = 300
 
 
-def context_notes(db: CognoiaDB, branch: str, header: str | None = None) -> tuple[str, list[str], bool]:
+def context_notes(db: CognoiaDB, branch: str, with_handoff: bool = True) -> tuple[str, list[str], bool]:
     """Global rules (if fewer than 5) and the latest handoff, framed as data; their ids; and
     whether a handoff is among them.
 
@@ -101,7 +101,7 @@ def context_notes(db: CognoiaDB, branch: str, header: str | None = None) -> tupl
         if m.scope == "global" and m.kind != SESSION_KIND
     ]
     globals_active, _ = split_by_trust(db, globals_active)
-    handoff = latest_session_summary(db, branch)
+    handoff = latest_session_summary(db, branch) if with_handoff else None
     if handoff is not None and not load_trust(db).is_trusted(handoff):
         handoff = None
     notes: list[str] = []
@@ -113,7 +113,7 @@ def context_notes(db: CognoiaDB, branch: str, header: str | None = None) -> tupl
     if handoff is not None:
         when = handoff.created_at[:16].replace("T", " ")
         notes.append(truncate_to_token_budget(
-            f"{header or 'Last session handoff'} ({when} UTC):\n{handoff.body}", HANDOFF_TOKEN_BUDGET))
+            f"Last session handoff ({when} UTC):\n{handoff.body}", HANDOFF_TOKEN_BUDGET))
         delivered.append(handoff.id)
     return (frame_as_data("\n".join(notes)) if notes else ""), delivered, handoff is not None
 
@@ -130,6 +130,8 @@ def handle_session_start(
     `startup` re-fired for the same `session_id` (editors do this when the MCP server
     reconnects), finds them still in the transcript and gets only the status line. `clear`
     and `compact` empty the context, so they get everything again and reset the recall dedupe.
+    After `compact` the handoff is left out (ADR-097): the client's summary already covers this
+    conversation, and the branch's latest handoff may be another agent's.
     """
     root = repo_root.resolve()
     cfg = load_config(root)
@@ -154,13 +156,15 @@ def handle_session_start(
     if deliver:
         entry["sent"] = []
         entry["context_sent"] = True
+        entry.pop("warned_context", None)
 
-    header = "Context restored after compaction — last handoff" if source == "compact" else None
     with CognoiaDB(root, config=cfg, enable_vec=False) as db:
         s = db.stats(branch=git_ctx.branch)
         if source in ("startup", "clear") and not already:
             pin_session(db, git_ctx.branch)
-        notes, delivered, has_handoff = context_notes(db, git_ctx.branch, header) if deliver else ("", [], False)
+        notes, delivered, has_handoff = (
+            context_notes(db, git_ctx.branch, with_handoff=source != "compact") if deliver else ("", [], False)
+        )
         _, unverified = split_by_trust(db, db.list_memories(statuses=["active", "stale", "needs_review"]))
         db.record_memory_events(delivered, "surfaced", "session_start")
     entry["sent"] = list(dict.fromkeys(entry.get("sent", []) + delivered))
@@ -382,12 +386,76 @@ def architecture_note(root: Path) -> str:
     return ARCHITECTURE_NOTE.format(findings="; ".join(fresh[:3]) + (f"; +{len(fresh) - 3}" if len(fresh) > 3 else ""))
 
 
+# The newest usage entry is within the last few messages; a tool result can be hundreds of KB.
+TRANSCRIPT_TAIL_BYTES = 2_000_000
+
+LONG_CONTEXT_HINT = (
+    "Cognoia: this conversation's context is about {k}k tokens, re-read on every step. Once, tell "
+    "the user in one line: if the next task is unrelated, a new conversation is cheaper (save a "
+    "handoff first with session_summary); if it continues this one, /compact shrinks it."
+)
+LONG_CONTEXT_NOTICE = (
+    "🧠 Cognoia: contexto em ~{k}k tokens. Tarefa sem relação com esta? Peça o handoff e abra uma "
+    "conversa nova. Mesma tarefa? /compact"
+)
+
+
+def context_tokens(transcript_path: str) -> int:
+    """Context size of the last answer in a Claude Code transcript; 0 when unknown.
+
+    A compaction after that answer makes the number stale, so it also reads as unknown.
+    """
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - TRANSCRIPT_TAIL_BYTES))
+            lines = fh.read().splitlines()
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("isSidechain"):
+            continue
+        if entry.get("subtype") == "compact_boundary":
+            return 0
+        usage = (entry.get("message") or {}).get("usage") if entry.get("type") == "assistant" else None
+        if usage:
+            keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+            if total := sum(usage.get(k) or 0 for k in keys):
+                return total
+    return 0
+
+
+def long_context_tokens(root: Path, transcript_path: str, session_id: str | None) -> int:
+    """The context size to warn about now, or 0.
+
+    Told when it passes `context_warn_tokens`, then each time it grows by another half of it.
+    """
+    limit = load_config(root).context_warn_tokens
+    if limit <= 0 or not transcript_path:
+        return 0
+    size = context_tokens(transcript_path)
+    if size < limit:
+        return 0
+    state = _load_session_state(root)
+    entry = _session_entry(state, session_id)
+    told = entry.get("warned_context") or 0
+    if told and size < told + limit // 2:
+        return 0
+    entry["warned_context"] = size
+    _save_session_state(root, state)
+    return size
+
+
 def handle_prompt_submit(
     repo_root: Path,
     prompt: str,
     *,
     embedder: EmbedderProtocol | None = None,
     session_id: str | None = None,
+    transcript_path: str = "",
 ) -> dict[str, Any]:
     """Recall for the prompt, plus the memory nudge when files changed without a memory.
 
@@ -409,6 +477,11 @@ def handle_prompt_submit(
     if len(prompt) >= LARGE_PASTE_CHARS:
         paste = LARGE_PASTE_HINT.format(tokens=estimate_tokens(prompt))
         nudge = f"{nudge}\n{paste}" if nudge else paste
+    size = long_context_tokens(root, transcript_path, session_id)
+    if size:
+        hint = LONG_CONTEXT_HINT.format(k=size // 1000)
+        nudge = f"{nudge}\n{hint}" if nudge else hint
+        res = {**res, "warning": LONG_CONTEXT_NOTICE.format(k=size // 1000)}
     if not nudge:
         return res
     text = f"{res['text']}\n{nudge}" if res["inject"] else nudge
@@ -676,12 +749,19 @@ def _dispatch_hook(repo_root: Path, event: str, raw_stdin: str) -> str:
 
     if event == "prompt-submit":
         prompt = str(payload.get("prompt") or payload.get("user_prompt") or "")
-        res = handle_prompt_submit(repo_root, prompt, session_id=_session_id(payload))
+        res = handle_prompt_submit(
+            repo_root,
+            prompt,
+            session_id=_session_id(payload),
+            transcript_path=str(payload.get("transcript_path") or ""),
+        )
         if not res["inject"]:
             return json.dumps({})
         notice = f"🧠 Cognoia: contexto do grafo injetado (~{res['tokens']} tokens)"
         if res.get("nudged"):
             notice += " + lembrete de memória"
+        if res.get("warning"):
+            notice = res["warning"]
         return _context_output("UserPromptSubmit", res["text"], notice)
 
     if event == "pre-tool-use":

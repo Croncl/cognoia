@@ -233,6 +233,17 @@ There is nothing to start by hand: Claude Code launches the MCP server and calls
 - The first one appears **at the start of every session** and also after a context compaction.
 - The second one appears when your prompt mentions symbols the graph recognizes with confidence.
 
+### Long conversation warning
+
+Claude Code re-reads the whole conversation on every step, so a large one makes everything after it more expensive. When the context passes 120k tokens, Cognoia says so on your next message (and asks the agent to repeat it in one line):
+
+- **The next task is unrelated to this one:** ask the agent to save the handoff and open a new conversation.
+- **It continues this one:** use `/compact`.
+
+The warning repeats for every further 60k tokens. To change the limit, or turn it off with `0`, set `context_warn_tokens` in `.cognoia/config.toml`. The size comes from the Claude Code transcript; other clients get no warning.
+
+After a compaction Cognoia sends the global rules again, but not the handoff: Claude's own summary already covers the conversation, and the branch's latest handoff may be another agent's.
+
 Tool calls (`query_brain`, `inspect_context`, `remember`, …) also show up in the chat like any other tool.
 
 **Quick checks:**
@@ -643,7 +654,7 @@ To avoid fragmentation (`auth`, `authentication`, `auth-module`…), use `sugges
 
 ### Session handoff
 
-`session_summary` writes an end-of-session summary with the goal, findings, completed work, next steps and relevant files. In Claude Code, the `SessionStart` hook injects the current branch's latest handoff at the start of the next session, including after a context compaction.
+`session_summary` writes an end-of-session summary with the goal, findings, completed work, next steps and relevant files. In Claude Code, the `SessionStart` hook injects the current branch's latest handoff at the start of the next session (not after a context compaction).
 
 ### Git worktrees
 

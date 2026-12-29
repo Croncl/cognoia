@@ -1131,3 +1131,9 @@
 - **Contexto:** numa segunda máquina o handoff chega não verificado (ADR-020) e sumia sem aviso específico: o agente retomava por notas velhas. `cognoia memory handoff` ainda imprimia o texto não verificado, e um agente pode rodar esse comando.
 - **Decisão:** o SessionStart diz que o handoff do branch está retido (só a data; o título é texto não confiável). `cognoia memory handoff` não mostra o título nem o corpo de um handoff não verificado; a leitura é pelo `cognoia memory review`.
 - **Não muda:** a confiança continua local e só humana. Assinatura de memórias com chave do usuário, para evitar aprovar de novo em cada máquina, é uma proposta ainda não aprovada.
+
+## ADR-097: sem handoff após compactar, e aviso de conversa longa (2026-12-29)
+
+- **Contexto:** depois de compactar, o resumo do cliente já cobre a conversa, e o handoff reinjetado era redundante; num caso real era de outro agente (há um por branch). Na análise de uso, 97% dos tokens eram releitura de cache e sessões longas concentravam o custo.
+- **Decisão:** o SessionStart de `compact` manda só as regras globais. O UserPromptSubmit lê o tamanho do contexto na transcrição e, acima de `context_warn_tokens` (120 mil; pico mediano de 148 mil em 22 sessões deste projeto), avisa o usuário e o agente; repete a cada metade do limite a mais.
+- **Limites:** o Cognoia não sabe se a próxima tarefa tem relação com a atual, então o aviso dá as duas saídas. A economia do aviso não foi medida.

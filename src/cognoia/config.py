@@ -74,6 +74,9 @@ class CognoiaConfig:
     # "deny_once" refuses the first such command of a session with instructions (advice alone
     # was ignored in real use), "advise" only suggests, "off" disables the guard.
     guard_mode: str = "advise"
+    # Claude Code re-reads the whole conversation on every step: past this context size the user
+    # is told that an unrelated task is cheaper in a new conversation (ADR-097). 0 turns it off.
+    context_warn_tokens: int = 120_000
     ignore_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_PATTERNS))
     # Optional architecture layers, top (may use everything below) to bottom. Each layer is a
     # list of gitignore-style patterns; a file belongs to the first layer that matches it and
@@ -310,6 +313,7 @@ def _config_from_raw(raw: dict) -> CognoiaConfig:
         token_budget_tool=int(raw.get("token_budget_tool", defaults.token_budget_tool)),
         recall_min_score=float(raw.get("recall_min_score", defaults.recall_min_score)),
         guard_mode=str(raw.get("guard_mode", defaults.guard_mode)),
+        context_warn_tokens=int(raw.get("context_warn_tokens", defaults.context_warn_tokens)),
         ignore_patterns=list(raw.get("ignore_patterns", defaults.ignore_patterns)),
         layers=_parse_layers(raw.get("layers", [])),
         worktree_shared_memory=bool(raw.get("worktree_shared_memory", defaults.worktree_shared_memory)),

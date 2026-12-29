@@ -233,6 +233,17 @@ Não é preciso iniciar nada manualmente: o Claude Code sobe o servidor MCP e ch
 - A primeira aparece **no início de cada sessão** e também depois de uma compactação de contexto.
 - A segunda aparece quando um prompt seu cita símbolos que o grafo reconhece com segurança.
 
+### Aviso de conversa longa
+
+O Claude Code relê a conversa inteira a cada passo, então uma conversa grande encarece tudo o que vem depois. Quando o contexto passa de 120 mil tokens, o Cognoia avisa na sua próxima mensagem (e pede ao agente que repita o aviso em uma linha):
+
+- **A próxima tarefa não tem relação com a atual:** peça ao agente para salvar o handoff e abra uma conversa nova.
+- **É a continuação desta:** use `/compact`.
+
+O aviso se repete a cada 60 mil tokens a mais. Para mudar o limite, ou desligar com `0`, use `context_warn_tokens` em `.cognoia/config.toml`. O tamanho vem da transcrição do Claude Code; em outros clientes não há aviso.
+
+Depois de uma compactação, o Cognoia reenvia as regras globais, mas não o handoff: o resumo do próprio Claude já cobre a conversa, e o handoff mais recente do branch pode ser de outro agente.
+
 Além disso, as chamadas às tools (`query_brain`, `inspect_context`, `remember`, …) aparecem no chat como qualquer outra tool.
 
 **Verificações rápidas:**
@@ -643,7 +654,7 @@ Para evitar fragmentação (`auth`, `authentication`, `auth-module`…), use `su
 
 ### Handoff de sessão
 
-`session_summary` grava um resumo de fim de sessão com objetivo, descobertas, trabalho concluído, próximos passos e arquivos relevantes. No Claude Code, o hook `SessionStart` injeta o último handoff da branch atual no início da sessão seguinte, inclusive depois de uma compactação de contexto.
+`session_summary` grava um resumo de fim de sessão com objetivo, descobertas, trabalho concluído, próximos passos e arquivos relevantes. No Claude Code, o hook `SessionStart` injeta o último handoff da branch atual no início da sessão seguinte (depois de uma compactação de contexto, não).
 
 ### Worktrees do Git
 

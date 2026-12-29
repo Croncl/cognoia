@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from test_live_refresh import _repo, _service
@@ -30,7 +31,9 @@ def test_handoff_once_per_session_and_again_after_compact(tmp_path: Path) -> Non
     assert "handoff" not in resumed["text"] and "handoff" not in resumed["notice"]
     assert "query_brain" not in resumed["text"]  # how-to line already in the transcript
     assert HANDOFF not in handle_session_start(tmp_path, "startup", "s1")["text"]  # re-fired
-    assert "Context restored after compaction" in handle_session_start(tmp_path, "compact", "s1")["text"]
+    compacted = handle_session_start(tmp_path, "compact", "s1")  # the client's summary covers it
+    assert "Finish the ingestion" not in compacted["text"] and "handoff" not in compacted["notice"]
+    assert "query_brain" in compacted["text"]
     assert HANDOFF in handle_session_start(tmp_path, "clear", "s1")["text"]
     assert HANDOFF in handle_session_start(tmp_path, "startup", "s2")["text"]  # new session
     # clients without a session id keep the old behaviour: every startup gets it
@@ -87,3 +90,43 @@ def test_recall_score_needs_more_overlap_for_long_prompts() -> None:
     long_prompt = ["invoice", "round", "deploy", "branch", "viewer", "config"]
     assert recall_score(hit, long_prompt) < 0.6  # 2 of 6: below the default minimum
     assert recall_score(hit, [*long_prompt, "total"]) >= 0.6  # 3 matches
+
+
+def _transcript(tmp_path: Path, *entries: dict) -> str:
+    path = tmp_path / "transcript.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    return str(path)
+
+
+def _turn(tokens: int, **extra: object) -> dict:
+    usage = {"input_tokens": 2, "cache_read_input_tokens": tokens - 2}
+    return {"type": "assistant", "message": {"usage": usage}, **extra}
+
+
+def test_long_context_warns_once_per_step(tmp_path: Path) -> None:
+    _repo(tmp_path)
+    handle_session_start(tmp_path, "startup", "s1")
+
+    def send(*entries: dict) -> str:
+        payload = {"session_id": "s1", "prompt": "ok", "transcript_path": _transcript(tmp_path, *entries)}
+        return dispatch_hook_stdin(tmp_path, "prompt-submit", json.dumps(payload))
+
+    assert send(_turn(90_000)) == "{}"
+    # a subagent's context is not this conversation's
+    assert send(_turn(90_000), _turn(500_000, isSidechain=True)) == "{}"
+    out = json.loads(send(_turn(130_000)))
+    assert "130k" in out["systemMessage"]
+    assert "session_summary" in out["hookSpecificOutput"]["additionalContext"]
+    assert send(_turn(150_000)) == "{}"  # already told
+    assert "190k" in send(_turn(190_000))  # much larger: told again
+    assert send(_turn(190_000), {"type": "system", "subtype": "compact_boundary"}) == "{}"
+    handle_session_start(tmp_path, "compact", "s1")
+    assert "125k" in send(_turn(125_000))
+
+
+def test_long_context_warning_can_be_turned_off(tmp_path: Path) -> None:
+    _repo(tmp_path)
+    (tmp_path / ".cognoia").mkdir(exist_ok=True)
+    (tmp_path / ".cognoia" / "config.toml").write_text("context_warn_tokens = 0\n", encoding="utf-8")
+    payload = {"prompt": "ok", "transcript_path": _transcript(tmp_path, _turn(500_000))}
+    assert dispatch_hook_stdin(tmp_path, "prompt-submit", json.dumps(payload)) == "{}"

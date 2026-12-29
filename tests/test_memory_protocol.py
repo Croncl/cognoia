@@ -126,7 +126,10 @@ def test_session_handoff_injected_at_session_start(tmp_path: Path) -> None:
 
     out = json.loads(dispatch_hook_stdin(tmp_path, "session-start", json.dumps({"source": "compact"})))
     ctx = out["hookSpecificOutput"]["additionalContext"]
-    assert "Context restored after compaction" in ctx and "open PR" in ctx and "Refactor auth" not in ctx
+    assert "open PR" not in ctx  # after a compaction the client's own summary covers it
+    out = json.loads(dispatch_hook_stdin(tmp_path, "session-start", json.dumps({"source": "clear"})))
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "open PR" in ctx and "Refactor auth" not in ctx
 
 
 def test_mcp_remember_protocol_and_memory_ops(tmp_path: Path) -> None:
