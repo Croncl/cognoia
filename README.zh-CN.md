@@ -11,7 +11,7 @@ Cognoia 是一个本地优先（local-first）的工具，帮助 AI 智能体减
 
 [![视频：62 秒了解 Cognoia](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
 
-▶ **[62 秒视频](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)**（葡萄牙语，MP4，15 MB）：Cognoia 保存什么、如何只取回所需的片段，以及代码变化时会发生什么。视频中的 0/5 对 5/5 只是两个关于过往决策的问题之一的结果；另一个问题在使用和不使用 Cognoia 时均为 5/5。
+▶ **[62 秒视频](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)**（葡萄牙语，MP4，15 MB）：Cognoia 保存什么、如何只取回所需的片段，以及代码变化时会发生什么。视频中的 0/5 对 5/5 只是两个关于过往决策的问题之一的结果；另一个问题在使用和不使用 Cognoia 时均为 5/5。 视频中的 0/5 对 5/5 是 12 月 9 日的结果，隔离重测后**不成立**（8/10 对 10/10，见 [README.en.md](README.en.md#battery-of-2026-12-29)）。
 
 ---
 
@@ -386,7 +386,7 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks.toml \
 
 | 情况 | 值得吗？ |
 |---|---|
-| 依赖其他会话的决策，且项目没有决策记录 | **值得**（0/5 对 5/5，仅一个问题） |
+| 依赖其他会话的决策，且项目没有决策记录 | 当智能体可以自己建文件时差别很小：8/10 对 10/10（仅一个问题，2026-12-29 隔离重测） |
 | 依赖其他会话的决策，但项目已有决策记录 | 持平 |
 | 答案跨越多个函数 | 可能：3 个任务中胜出 1 个，其余正确数持平 |
 | 明显的名称或字面值 | 不值得：grep 就够了 |

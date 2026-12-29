@@ -14,7 +14,7 @@ O Cognoia une em uma única ferramenta local-first ferramentas para agentes de I
 
 [![Vídeo: Cognoia explicado em 62 segundos](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
 
-▶ **[Vídeo de 62 s](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (MP4, 15 MB): o que o Cognoia guarda, como recupera só o trecho necessário e o que acontece quando o código muda. O placar 0/5 contra 5/5 é de uma das duas perguntas sobre decisões antigas; veja [todos os resultados](#resultados-do-benchmark).
+▶ **[Vídeo de 62 s](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (MP4, 15 MB): o que o Cognoia guarda, como recupera só o trecho necessário e o que acontece quando o código muda. O placar 0/5 contra 5/5 é de uma das duas perguntas sobre decisões antigas; esse placar é de 09/12 e **não se sustentou** ao refazer o teste isolado (8/10 contra 10/10). Veja [todos os resultados](#resultados-do-benchmark).
 
 ---
 
@@ -810,7 +810,7 @@ O que os números dizem:
 
 ### Bateria de 2026-12-29
 
-Runs `20261229-063328` (Rumen) e `20261229-063831` (previdIA): Claude Sonnet 5.6, esforço médio, 10 repetições por tarefa e braço. Contam 11 das 12 tarefas. A de memória no Rumen (PyMuPDF) ficou **inválida**: no braço sem Cognoia, as sessões alcançaram o comando `cognoia` e uma nota que um run anterior tinha deixado na memória real do projeto.
+Runs `20261229-063328` (Rumen) e `20261229-063831` (previdIA): Claude Sonnet 5.6, esforço médio, 10 repetições por tarefa e braço. A tabela traz 11 das 12 tarefas; a outra, de memória no Rumen, está logo abaixo.
 
 | Tipo (tarefas) | Sem Cognoia | Com Cognoia | Tokens/acerto | Custo/acerto | Tempo por sessão |
 |---|---|---|---|---|---|
@@ -824,6 +824,8 @@ Runs `20261229-063328` (Rumen) e `20261229-063831` (previdIA): Claude Sonnet 5.6
 - **Pela regra do plano (15% em tokens ou 20 pontos em acertos), todos os tipos são inconclusivos.** O Cognoia não economizou tokens no total, saiu 10% mais barato e foi mais lento.
 - **A vantagem em perguntas de fluxo do run de 09/12 não se repetiu:** o braço sem Cognoia acertou 40 de 40.
 
+**Memória no Rumen (PyMuPDF), refeita isolada:** 8/10 sem Cognoia e 10/10 com. Nas primeiras tentativas o braço sem Cognoia alcançou o comando `cognoia` e uma nota que um run anterior tinha deixado na memória real do projeto; ambos foram retirados. Sem eles, o agente criou sozinho um `CLAUDE.md` para guardar a decisão. Os tokens desta tarefa não se comparam: o braço de controle gasta procurando o comando que o `CLAUDE.md` do usuário manda usar. O 0/5 do run de 09/12, na mesma pergunta, provavelmente saiu do mesmo vazamento (a decisão foi salva fora da cópia) e não deve ser citado.
+
 **Retomada de trabalho interrompido** (piloto, run `20261229-063911`): a sessão 2 continua o que a 1 começou, com uma regra dita só na conversa. Só o código: 1/5 (mais um estouro de tempo). Com um `NOTAS.md`: 6/6, 787k tokens por acerto. Com Cognoia: 6/6, 657k. São 2 cenários: valida o teste, não decide.
 
 ### Quando vale a pena
@@ -832,7 +834,7 @@ O que a evidência permite dizer hoje:
 
 | Situação | Vale? |
 |---|---|
-| Decisões de outras sessões, em projeto sem registro de decisões | **Sim** (0/5 contra 5/5, numa pergunta) |
+| Decisões de outras sessões, em projeto sem registro de decisões | Pouca diferença quando o agente pode criar um arquivo: 8/10 contra 10/10, numa pergunta |
 | Decisões de outras sessões, em projeto que já as registra | Empate |
 | Resposta que atravessa várias funções | Empate em acertos na bateria de 29/12 (40/40 nos dois) |
 | Nome óbvio ou valor literal | Não: o grep basta |

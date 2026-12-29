@@ -14,7 +14,7 @@ Cognoia combines, in a single local-first tool, tools that help AI agents redo l
 
 [![Video: Cognoia explained in 62 seconds](assets/video-capa.jpg)](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)
 
-▶ **[62-second video](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (in Portuguese, MP4, 15 MB): what Cognoia stores, how it retrieves only the part needed, and what happens when the code changes. The 0/5 versus 5/5 score is from one of the two questions about past decisions; see [all the results](#benchmark-results).
+▶ **[62-second video](https://github.com/Croncl/cognoia/releases/download/video-explicativo/cognoia-explicado.mp4)** (in Portuguese, MP4, 15 MB): what Cognoia stores, how it retrieves only the part needed, and what happens when the code changes. The 0/5 versus 5/5 score is from one of the two questions about past decisions; see [all the results](#benchmark-results). The 0/5 score in the video is from 12-09 and **did not hold** when the test was run again in isolation (8/10 versus 10/10).
 
 ---
 
@@ -810,7 +810,7 @@ What the numbers say:
 
 ### Battery of 2026-12-29
 
-Runs `20261229-063328` (Rumen) and `20261229-063831` (previdIA): Claude Sonnet 5.6, medium effort, 10 repetitions per task and arm. 11 of the 12 tasks count. The Rumen memory task (PyMuPDF) is **invalid**: in the arm without Cognoia, sessions reached the `cognoia` command and a note that an earlier run had left in the project's real memory.
+Runs `20261229-063328` (Rumen) and `20261229-063831` (previdIA): Claude Sonnet 5.6, medium effort, 10 repetitions per task and arm. The table holds 11 of the 12 tasks; the other one, a Rumen memory task, is right below.
 
 | Kind (tasks) | Without Cognoia | With Cognoia | Tokens/correct | Cost/correct | Time per session |
 |---|---|---|---|---|---|
@@ -824,6 +824,8 @@ Runs `20261229-063328` (Rumen) and `20261229-063831` (previdIA): Claude Sonnet 5
 - **Under the plan's rule (15% in tokens or 20 points in correct answers), every kind is inconclusive.** Cognoia did not save tokens overall, was 10% cheaper and was slower.
 - **The advantage on flow questions from the 12-09 run did not reproduce:** the arm without Cognoia got 40 of 40.
 
+**Rumen memory task (PyMuPDF), run again in isolation:** 8/10 without Cognoia and 10/10 with it. In the first attempts the arm without Cognoia reached the `cognoia` command and a note that an earlier run had left in the project's real memory; both were removed. Without them, the agent created a `CLAUDE.md` by itself to keep the decision. Tokens do not compare on this task: the control arm spends them looking for the command that the user's `CLAUDE.md` says to use. The 0/5 of the 12-09 run, on the same question, probably came from the same leak (the decision was saved outside the copy) and should not be quoted.
+
 **Resuming interrupted work** (pilot, run `20261229-063911`): session 2 continues what session 1 started, under a rule said only in the conversation. Code only: 1/5 (plus one timeout). With a `NOTAS.md`: 6/6, 787k tokens per correct answer. With Cognoia: 6/6, 657k. These are 2 scenarios: they validate the test and decide nothing.
 
 ### When it is worth it
@@ -832,7 +834,7 @@ What the evidence supports today:
 
 | Situation | Worth it? |
 |---|---|
-| Decisions from other sessions, in a project with no decision log | **Yes** (0/5 versus 5/5, on one question) |
+| Decisions from other sessions, in a project with no decision log | Little difference when the agent may create a file: 8/10 versus 10/10, on one question |
 | Decisions from other sessions, in a project that already logs them | Tie |
 | An answer that spans several functions | Tie on correct answers in the 12-29 battery (40/40 in both) |
 | An obvious name or a literal value | No: grep is enough |

@@ -146,7 +146,7 @@ Resultados da parte A ficam em `../agentic/runs/<data>/summary.md`. Quando uma p
 
 **Parte D** (piloto): só código 1/5 e um estouro de tempo; `NOTAS.md` 6/6 e 787k; Cognoia 6/6 e 657k tokens por acerto. O teste separa os braços; falta rodar mais cenários para decidir contra `NOTAS.md`.
 
-**Invalidado:** `rumen-recall-repair`. O braço sem Cognoia usava o comando `cognoia` (o `CLAUDE.md` do usuário manda usar) e, depois de corrigido, lia uma nota deixada na memória real do Rumen por um run de 09/12. As sessões retiradas estão em `results.excluded.jsonl`.
+**`rumen-recall-repair`, refeita isolada:** 8/10 sem e 10/10 com. As primeiras tentativas vazavam (comando `cognoia` e uma nota de 09/12 na memória real do Rumen, já apagada) e estão em `results.excluded.jsonl`. Os tokens dessa tarefa não se comparam. O 0/5 de 09/12 provavelmente saiu do mesmo vazamento.
 
 **Próximas melhorias, a medir:**
 

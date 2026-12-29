@@ -6,13 +6,13 @@ tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is b
 Tokens count cache reads too, so they do not depend on run order. usd does: the first
 session of a part pays to write the prompt cache, the next ones read it cheaply.
 
-**`rumen-recall-repair` é inválida** (o braço sem Cognoia alcançou memória que não devia); o total abaixo a inclui. Os números válidos estão no [README](../../../../README.md#bateria-de-2026-12-29).
+Em `rumen-recall-repair` os tokens não se comparam: ao salvar a decisão, o braço sem Cognoia gasta procurando o comando `cognoia`, que o `CLAUDE.md` do usuário manda usar.
 
 ### All tasks
 
 | | runs | correct | tok/correct | tok mean | tok sd | usd/correct | tools mean | sec mean |
 |---|---|---|---|---|---|---|---|---|
-| baseline | 70 | 62/70 | 329516 | 291857 | 237053 | 0.1871 | 5.1 | 27.8 |
+| baseline | 70 | 67/70 | 302902 | 289920 | 236934 | 0.1699 | 5.0 | 27.3 |
 | cognoia | 70 | 70/70 | 286026 | 286026 | 287120 | 0.1515 | 5.4 | 34.9 |
 
 ### rumen-locate-repair
@@ -47,7 +47,7 @@ session of a part pays to write the prompt cache, the next ones read it cheaply.
 
 | | runs | correct | tok/correct | tok mean | tok sd | usd/correct | tools mean | sec mean |
 |---|---|---|---|---|---|---|---|---|
-| baseline | 10 | 3/10 | 1314344 | 394303 | 63425 | 0.191 | 1.5 | 7.9 |
+| baseline | 10 | 8/10 | 475933 | 380747 | 80653 | 0.0442 | 0.4 | 3.9 |
 | cognoia | 10 | 10/10 | 240560 | 240560 | 13069 | 0.0493 | 2 | 9.6 |
 
 ### rumen-build-senha
