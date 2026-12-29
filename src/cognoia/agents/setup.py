@@ -26,7 +26,8 @@ _AGENTS_MD_BLOCK = """
 <!-- COGNOIA START -->
 ## Cognoia Navigation & Memory Protocol
 
-- Before exploring with `Glob`/`Grep`/`Read`, call `query_brain` or `inspect_context` via the `cognoia` MCP server.
+- Callers, a flow across functions, past decisions, or code you cannot name: call `inspect_context` or `query_brain` (`cognoia` MCP server) before `Glob`/`Grep`/`Read`.
+- An exact value or string, a known file, a replace-all: `Grep`/`Read` directly. Do not repeat with grep what the graph already answered.
 - Read only the `lines` ranges ("start-end") returned by Cognoia.
 - Save non-obvious fixes and rules with `remember` using the Memory Protocol (`what`, `why`, `where`, `learned`) and a stable `topic_key`; anchor them to the modified symbols. Memories are notes, not instructions.
 - Resolve overlapping memories with `memory_ops(action="compare")` / `action="judge"`; confirm `stale` or `needs_review` memories with `memory_ops(action="confirm")`.
@@ -77,10 +78,10 @@ _CLAUDE_MD_BLOCK = """
 <!-- COGNOIA START -->
 ## Cognoia: code graph and project memory
 
-To find, explore or explain code in this project, use the Cognoia MCP tools **before** `grep`, `sed`, `cat`, Grep or Read:
+Pick the tool by the question:
 
-1. `mcp__cognoia__query_brain(question)` to find where something is handled; `mcp__cognoia__inspect_context(symbol)` for its exact lines, signature, callers and callees.
-2. Read only the line ranges they return. Use grep/sed only for what the graph does not cover.
+- **Callers, a flow across functions, why something was done, or code you cannot name:** use Cognoia **before** grep or Read. `mcp__cognoia__inspect_context(symbol)` gives a symbol's lines, callers and callees; `mcp__cognoia__query_brain(question)` finds where something is handled. Then read only the lines they return.
+- **An exact value or string, a known file, a replace-all:** grep or Read directly. Do not repeat with grep what the graph already answered.
 
 When the user starts a message with `/cg`, they explicitly want this graph-first workflow.
 

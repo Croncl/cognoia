@@ -1,12 +1,13 @@
 ---
 name: cognoia
-description: Use whenever you need to find, explore or explain code in this repository (where something is, how it works, who calls it, why it was done) — query the Cognoia graph and memory before grep/sed/cat or reading files, then read only the lines it returns. Also use it before architectural changes, to save knowledge with the Memory Protocol, and to write a session handoff before finishing long work.
+description: Use to explore or explain code in this repository (who calls something, how a flow works, where something is handled, why) — query the graph and memory before grep. Also before architectural changes, to save memories and the session handoff.
 ---
 
 # Cognoia Rules
 
 ## 1. Navigate with the graph, not with file dumps
-- **Before `Glob`/`Grep`/`Read`**: call `query_brain` or `inspect_context` to locate files, symbol line ranges, and the rules already known about them.
+- **Callers, a flow across functions, why something was done, or code you cannot name**: call `inspect_context` (a symbol) or `query_brain` (a question) before `Glob`/`Grep`/`Read`.
+- **An exact value or string, a known file, a replace-all**: `Grep`/`Read` directly; do not re-check graph answers with grep.
 - **Read only the slice you need**: use the `lines` ("start-end") returned by the graph. `query_brain` gives one line per hit; `inspect_context(id)` gives callers/callees, memory bodies and, for a doc/PDF chunk, its text (`token_budget` for more).
 - **Blast radius / cycles / coupling**: `graph_overview(mode="diagnostics")`.
 - **Something looks wrong with Cognoia itself** (missing results, search drift, after `git pull`): `graph_overview(mode="health")` or `cognoia doctor --health`.

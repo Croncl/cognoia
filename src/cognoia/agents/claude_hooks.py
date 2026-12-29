@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import time
 from pathlib import Path
 from typing import Any
@@ -171,9 +172,9 @@ def handle_session_start(
     lines = [f"[Cognoia] branch={git_ctx.branch} nodes={s['nodes']} active_memories={s['memories_active']}"]
     if deliver:  # the how-to line is already in the transcript on a resume
         lines.append(
-            "To explore or explain code, ask the graph before grep/sed/cat: mcp__cognoia__query_brain "
-            "(where/how something works) and mcp__cognoia__inspect_context (symbol lines, callers), "
-            "then read only those lines."
+            "Callers, flows across functions, past decisions, or code you cannot name: ask the graph before "
+            "grep (mcp__cognoia__inspect_context for a symbol, mcp__cognoia__query_brain for a question). "
+            "An exact value or a known file: grep/Read directly."
         )
     if s["memories_stale"] > 0:
         lines.append(
@@ -523,6 +524,44 @@ _SEGMENTS = re.compile(r"\s*(?:;|&&|\|\||\n)\s*")
 DENY_COOLDOWN_SECONDS = 2 * 3600
 
 
+# A value, not a name: an assignment, a quote or call with a number, or words with a number or path.
+_EXACT_VALUE = re.compile(r"""=|["']|\(\d|\s\d|/\w+\s""")
+
+
+def _search_pattern(segment: str) -> str | None:
+    """The pattern of a grep/rg command, or None when the command is something else."""
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return None
+    if words[:2] == ["git", "grep"]:
+        words = words[1:]
+    if not words or words[0] not in ("grep", "rg", "ag", "ack"):
+        return None
+    return next((w for w in words[1:] if not w.startswith("-")), None)
+
+
+def is_exact_value_search(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """A search for a literal value (`overlap=100`), which grep answers in one step (ADR-097).
+
+    Every exploring part of a shell line must be one: a dump next to it still gets the advice.
+    """
+    if tool_name == "Grep":
+        return bool(_EXACT_VALUE.search(str(tool_input.get("pattern") or "")))
+    if tool_name != "Bash":
+        return False
+    command = str(tool_input.get("command") or "").split("<<", 1)[0]
+    found = False
+    for segment in _SEGMENTS.split(command):
+        if not looks_like_code_exploration(segment):
+            continue
+        # The whole segment, not its first pipe part: the pattern itself may hold a `|`.
+        if not _EXACT_VALUE.search(_search_pattern(segment.strip().lstrip("(")) or ""):
+            return False
+        found = True
+    return found
+
+
 def looks_like_code_exploration(command: str) -> bool:
     """Shell commands that search or dump source code (what the graph answers cheaper).
 
@@ -564,6 +603,7 @@ def handle_pre_tool_use(
     exploring = tool_name in ("Glob", "Grep") or (
         tool_name == "Bash" and looks_like_code_exploration(str(tool_input.get("command") or ""))
     )
+    exploring = exploring and not is_exact_value_search(tool_name, tool_input)
     mode = load_config(root).guard_mode
     if exploring and not graph_queried and mode != "off":
         # Real use showed advice attached to the tool result is ignored: the agent kept
