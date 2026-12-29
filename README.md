@@ -512,7 +512,7 @@ Mudanças fora dos arquivos-alvo da missão (`--target`) não bloqueiam a entreg
 - **Critério verificável:** "cada símbolo listado tem docstring correta; nenhuma outra linha muda; testes passam".
 - **Ferramenta não é código:** escreva "use a ferramenta inspect_context", nunca só "(inspect_context)". O executor costuma rodar o agente sem MCP (`--safe-mode`), e o prompt dele já avisa isso e lista o código relacionado.
 
-`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e o tempo médio entre pegar e entregar. Use para decidir para quem delegar a próxima. A média de tempo conta desde o primeiro `claim`, inclusive o tempo parado, e "de primeira" só desconta rejeições, não bloqueios nem devoluções.
+`cognoia quest stats` mostra, por agente, quantas missões terminou, quantas de primeira, quantas vezes foi rejeitado e a mediana do tempo entre pegar e entregar; abaixo da tabela, quantas missões do quadro foram canceladas. Use para decidir para quem delegar a próxima. "De primeira" é a missão concluída sem nenhuma rejeição, bloqueio ou devolução. O tempo conta desde o primeiro `claim` de quem concluiu até a entrega aprovada, inclusive o tempo parado; por isso a mediana, que uma ou outra missão parada quase não move.
 
 **Quando delegar.** Escrever a missão e revisar a entrega também custam. Neste repositório, 19 missões foram concluídas, quase todas pequenas (tipos e docstrings): mediana de 6,6 min no modelo local e 0,7 min no Codex. Isso mostra que o fluxo funciona, não que compensa. Os melhores candidatos, ainda por medir, são lotes de mudanças independentes com critério verificável. Veja o [plano de teste](benchmarks/vale-a-pena/README.md#parte-c-questboard).
 

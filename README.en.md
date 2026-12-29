@@ -512,7 +512,7 @@ Changes outside the quest's target files (`--target`) do not block the hand-in, 
 - **A checkable criterion:** "every listed symbol has a correct docstring; no other line changes; tests pass".
 - **A tool is not code:** write "use the inspect_context tool", never just "(inspect_context)". The runner usually starts the agent without MCP (`--safe-mode`); its prompt already says so and lists the related code.
 
-`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, and the average time from claim to hand-in. Use it to decide who gets the next one. The average time counts from the first `claim`, idle time included, and "first try" only discounts rejections, not blocks or releases.
+`cognoia quest stats` shows, per agent, how many quests it finished, how many on the first try, how often it was sent back, and the median time from claim to hand-in; below the table, how many quests on the board were cancelled. Use it to decide who gets the next one. "First try" is a finished quest with no rejection, block or release. The time counts from the finisher's first `claim` to the approved hand-in, idle time included, hence the median, which a stalled quest or two barely moves.
 
 **When to delegate.** Writing the mission and reviewing the result cost something too. In this repository 19 missions were finished, almost all small (types and docstrings): a median of 6.6 min on the local model and 0.7 min on Codex. That shows the flow works, not that it pays off. The best candidates, still to be measured, are batches of independent changes with a verifiable criterion. See the [test plan](benchmarks/vale-a-pena/README.md#parte-c-questboard) (in Portuguese).
 

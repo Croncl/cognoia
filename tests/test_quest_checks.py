@@ -113,7 +113,55 @@ def test_cli_submit_refuses_and_stats_count_first_tries(tmp_path: Path) -> None:
         rows = {s.agent: s for s in agent_stats(b)}
     assert (rows["codex"].done, rows["codex"].first_try, rows["codex"].rejects) == (1, 0, 1)
     assert (rows["ms-deepseek"].done, rows["ms-deepseek"].first_try) == (1, 1)
-    assert rows["ms-deepseek"].avg_minutes is not None
+    assert rows["ms-deepseek"].median_minutes is not None
 
     res = runner.invoke(app, ["quest", "stats", "--path", str(root)])
     assert res.exit_code == 0 and "ms-deepseek" in res.output and "0/1" in res.output
+    assert "median min" in res.output and "avg min" not in res.output and "cancelled: 0" in res.output
+
+
+@pytest.mark.parametrize("setback", ["release", "block", "reject+block"])
+def test_a_quest_with_a_setback_is_not_a_first_try(tmp_path: Path, setback: str) -> None:
+    with QuestBoard(_repo(tmp_path)) as b:
+        qid = b.post("Docstring in charge", actor="claude-code").id  # for anyone
+        b.claim(qid, actor="codex")
+        if setback == "release":
+            b.release(qid, actor="codex")
+        elif setback == "block":
+            b.block(qid, actor="codex", note="waits for a key")
+            b.reopen(qid, actor="human")
+        else:
+            for _ in range(3):
+                b.submit(qid, actor="codex", result="done")
+                b.reject(qid, actor="claude-code", note="not yet")
+            b.reopen(qid, actor="human")
+        # Whoever finishes it, the quest did not go through on the first try.
+        b.claim(qid, actor="ms-deepseek")
+        b.submit(qid, actor="ms-deepseek", result="done")
+        b.approve(qid, actor="claude-code")
+        rows = {s.agent: s for s in agent_stats(b)}
+    assert (rows["ms-deepseek"].done, rows["ms-deepseek"].first_try) == (1, 0)
+
+
+def test_the_time_is_the_median_so_a_stalled_quest_does_not_drag_it(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    with QuestBoard(root) as b:
+        for minutes in (2, 4, 1440):
+            qid = _claimed(b)
+            b.submit(qid, actor="codex", result="done")
+            b.approve(qid, actor="claude-code")
+            b.conn.execute("UPDATE quest_events SET at = ? WHERE seq = ? AND event = 'claim'",
+                           ("2026-01-01T00:00:00+00:00", int(qid[2:])))
+            at = f"2026-01-{1 + minutes // 1440:02d}T00:{minutes % 1440:02d}:00+00:00"
+            b.conn.execute("UPDATE quest_events SET at = ? WHERE seq = ? AND event = 'submit'", (at, int(qid[2:])))
+        (row,) = agent_stats(b)
+    assert row.median_minutes == 4
+
+
+def test_stats_show_the_cancelled_quests_even_when_none_was_taken(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    with QuestBoard(root) as b:
+        q = b.post("Dropped", actor="claude-code")
+        b.cancel(q.id, actor="claude-code")
+    res = runner.invoke(app, ["quest", "stats", "--path", str(root)])
+    assert res.exit_code == 0 and "cancelled: 1" in res.output

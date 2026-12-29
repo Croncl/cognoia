@@ -9,15 +9,16 @@ that the branch brings in (ADR-092), do not stop the hand-in, but the reviewer r
 in the result.
 
 `agent_stats` is the scoreboard used to decide who gets the next quest: how many each agent
-finished, how many on the first try, how often it was sent back and how long it took.
+finished, how many on the first try, how often it was sent back and how long it typically takes.
 """
 
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 from cognoia.ast_engine.detect import classify_file
 from cognoia.config import main_worktree_root
@@ -25,6 +26,8 @@ from cognoia.fault import log_error
 from cognoia.quests.board import Quest, QuestBoard, QuestError
 
 CHECK_TAG = "[submit check]"
+# Events that take a quest off the straight path from claim to approval.
+SETBACKS = frozenset({"reject", "reject+block", "block", "release"})
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -116,16 +119,16 @@ class AgentStats:
 
     agent: str
     done: int = 0
-    first_try: int = 0       # done without being sent back
+    first_try: int = 0       # done with no rejection, block or release
     rejects: int = 0         # times a reviewer sent its work back
     blocked: int = 0         # quests it holds that are blocked now
     in_progress: int = 0     # claimed or in review now
-    minutes: float = 0.0     # total claim -> last submit, over the quests it finished
+    minutes: list[float] = field(default_factory=list)  # claim -> last submit, per finished quest
 
     @property
-    def avg_minutes(self) -> float | None:
-        """Average minutes from claim to the hand-in that was approved."""
-        return self.minutes / self.done if self.done else None
+    def median_minutes(self) -> float | None:
+        """Median minutes from claim to the hand-in that was approved."""
+        return median(self.minutes) if self.minutes else None
 
 
 def _ts(text: str) -> datetime | None:
@@ -143,15 +146,14 @@ def agent_stats(board: QuestBoard) -> list[AgentStats]:
             continue
         s = stats.setdefault(q.holder, AgentStats(q.holder))
         events = board.events(q.id)
-        rejects = sum(1 for e in events if e["event"] == "reject")
-        s.rejects += rejects
+        s.rejects += sum(1 for e in events if e["event"] == "reject")
         if q.status == "done":
             s.done += 1
-            s.first_try += rejects == 0
+            s.first_try += not any(e["event"] in SETBACKS for e in events)
             claims = [_ts(e["at"]) for e in events if e["event"] == "claim" and e["actor"] == q.holder]
             submits = [_ts(e["at"]) for e in events if e["event"] == "submit"]
             if claims and submits and claims[0] and submits[-1]:
-                s.minutes += (submits[-1] - claims[0]).total_seconds() / 60
+                s.minutes.append((submits[-1] - claims[0]).total_seconds() / 60)
         elif q.status == "blocked":
             s.blocked += 1
         elif q.status in ("claimed", "review"):

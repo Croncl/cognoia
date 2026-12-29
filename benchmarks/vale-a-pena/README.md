@@ -55,11 +55,11 @@ Meta: 40 tarefas, cerca de 20 por braço, em pelo menos 2 projetos. Compare por 
 
 ## Parte C: Questboard
 
-O custo de uma missão inclui **escrever a missão e revisar a entrega**, não só a execução. Por isso o `cognoia quest stats` não basta. Ele também:
+O custo de uma missão inclui **escrever a missão e revisar a entrega**, não só a execução. Por isso o `cognoia quest stats` não basta: ele não mostra tokens nem quem fez a tarefa no fim. O que ele mostra:
 
-- conta como "de primeira" uma missão que foi bloqueada ou devolvida ao quadro, desde que não tenha sido rejeitada (Q-001 e Q-002);
-- calcula o tempo desde o primeiro `claim`: a média do `local` é 73 min, mas a mediana é 6,6 min, porque duas missões ficaram paradas de um dia para o outro;
-- não mostra as canceladas (4 de 23), nem tokens, nem quem fez a tarefa no fim.
+- "de primeira" é a missão concluída sem rejeição, bloqueio ou devolução ao quadro;
+- o tempo é a mediana, do primeiro `claim` à entrega aprovada, para que missões paradas de um dia para o outro não puxem o número;
+- as canceladas aparecem abaixo da tabela.
 
 **Desenho:** a mesma tarefa, a partir do mesmo commit, em até três braços:
 
