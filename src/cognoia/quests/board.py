@@ -486,6 +486,9 @@ def board_summary(board: QuestBoard, actor: str, limit: int = 12) -> dict[str, A
     blocked = [q.brief() for q in live if q.status == "blocked"]
     if blocked:
         out["blocked"] = blocked
+    elif not (mine or ready or review):
+        # Said in words: small models retry three empty lists until their agent stops them.
+        out["note"] = "Nothing for you to do; do not call the board again. Tell the user."
     return out
 
 

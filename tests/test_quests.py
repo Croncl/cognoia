@@ -16,7 +16,7 @@ from cognoia.agents.mcp_server import create_mcp_server
 from cognoia.cli import app
 from cognoia.config import CognoiaConfig, save_config
 from cognoia.memory_engine.safety import SecretDetectedError
-from cognoia.quests.board import MAX_ATTEMPTS, QuestBoard, QuestError, quest_action
+from cognoia.quests.board import MAX_ATTEMPTS, QuestBoard, QuestError, board_summary, quest_action
 
 runner = CliRunner()
 
@@ -193,3 +193,14 @@ def test_session_start_shows_what_waits_on_the_board(tmp_path: Path, monkeypatch
     line = quest_digest(root)
     assert line.startswith("QUESTS: 1 yours (Q-003); 1 ready for qwen-1 (Q-001)") and "Q-002" not in line
     assert line in handle_session_start(root)["text"]
+
+
+def test_empty_board_says_there_is_nothing_to_do(tmp_path: Path) -> None:
+    """A small model called `board` six times in a row on three empty lists (Cline, 2026-12-29)."""
+    with QuestBoard(tmp_path) as board:
+        empty = board_summary(board, "cline")
+        board.post("Add a filter", actor="claude-code")
+        busy = board_summary(board, "cline")
+
+    assert "do not call" in empty["note"]
+    assert "note" not in busy
