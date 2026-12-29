@@ -292,7 +292,9 @@ class Stop(Exception):
 
 
 def _checked(out: dict) -> dict:
-    if out["tokens"] == 0:
+    # The limit can also cut a session half way: tokens were spent, the "answer" is the notice.
+    cut = out.get("is_error") and "hit your" in str(out.get("answer", ""))
+    if out["tokens"] == 0 or cut:
         why = (out.get("answer") or out.get("stderr") or f"exit {out['exit']}").strip()[:300]
         raise Stop(why)
     return out

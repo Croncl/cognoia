@@ -46,3 +46,10 @@ def test_seed_replaces_the_old_rule(scenario: str) -> None:
     assert len(items) == 200
     assert [i for i, (_, _, replaced) in enumerate(items) if replaced is not None] == [140]
     assert items[140][2] == 50
+
+
+def test_session_cut_by_the_plan_limit_is_not_recorded() -> None:
+    cut = {"tokens": 308301, "is_error": True, "answer": "You've hit your 5-hour limit · resets 10:40am", "exit": 1}
+    with pytest.raises(run.Stop):
+        run._checked(cut)
+    assert run._checked({"tokens": 10, "is_error": False, "answer": "you hit your target", "exit": 0})
