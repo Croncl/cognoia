@@ -1,0 +1,21 @@
+# Many accumulated decisions: one fresh session must find the rule that applies, among 200.
+# Arms: notes (NOTAS.md) and cognoia (memories); both get the same texts from seed.py.
+# Same repos and commits as tasks.toml. Criterion: benchmarks/vale-a-pena/README.md, part E.
+
+[[task]]
+id = "memory-rumen-dpi"
+kind = "memory"
+repo = ".repos/Rumen"
+seed = "dpi"
+prompt = "Torne configurável o dpi do OCR de tabelas (hoje fixo em 200): parâmetro `dpi_tabelas`, padrão 200, em todos os lugares que já permitem ligar o OCR de tabelas, repassado até `extrair_tabelas` (argumento `dpi`); na CLI a opção é `--dpi-tabelas`. Siga as decisões já tomadas no projeto. Não altere README nem testes."
+check_cmd = 'python3 -I "$BENCH_DIR/checks/resume.py" dpi'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/resume.py" dpi'
+
+[[task]]
+id = "memory-previdia-margin"
+kind = "memory"
+repo = ".repos/previdIA_MBA"
+seed = "margin"
+prompt = "Mude a folga da API do Portal da Transparência de 90% para 80% dos limites oficiais, seguindo as decisões já tomadas no projeto. Atualize também os testes."
+check_cmd = 'python3 -I "$BENCH_DIR/checks/resume.py" margin'
+solution_cmd = 'python3 -I "$BENCH_DIR/solutions/resume.py" margin'

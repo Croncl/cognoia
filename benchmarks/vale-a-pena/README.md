@@ -107,6 +107,17 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks_resume.toml \
 
 O piloto (2 cenários, 3 repetições) valida o teste; não decide. Ele não cobre memória que ficou errada depois de um commit, nem retomada em outra máquina.
 
+## Parte E: muitas decisões acumuladas, contra `NOTAS.md`
+
+Uma sessão nova precisa achar, entre 200 decisões, a regra que vale para a tarefa; essa regra substituiu uma anterior. Os dois braços recebem os mesmos textos ([seed.py](../agentic/seed.py)): `notes` em `NOTAS.md`, `cognoia` como memórias. Tarefas: [tasks_memory.toml](../agentic/tasks_memory.toml), com o teste oculto de [resume.py](../agentic/checks/resume.py). As sessões rodam numa caixa `bwrap`, sem o `CLAUDE.md` do usuário, sem memória de outros projetos e sem este repositório.
+
+```bash
+python benchmarks/agentic/run.py run benchmarks/agentic/tasks_memory.toml \
+    --arm notes --arm cognoia --reps 10 --model sonnet --effort medium --max-usd 1
+```
+
+**Critério, escrito em 2026-12-29 antes de qualquer sessão:** o Cognoia continua valendo como memória se, nas 20 sessões por braço, acertar pelo menos 20 pontos a mais que o `notes`, ou o mesmo com pelo menos 15% menos tokens por acerto. Caso contrário, o `NOTAS.md` basta para este caso. O teste não cobre memória velha depois de um commit nem repositório grande.
+
 ## Regra de decisão
 
 **Grafo e memória**, por tipo de tarefa:
@@ -171,3 +182,4 @@ Próximo teste da memória, contra `NOTAS.md`: muitas decisões acumuladas, mem�
 - 2026-12-28: criado.
 - 2026-12-29: parte D (retomada) acrescentada antes de qualquer sessão dela terminar. Partes A e D rodam com Sonnet em esforço médio (`--effort medium`); os runs anteriores não registraram o esforço.
 - 2026-12-29: os braços sem Cognoia deixam de encontrar o comando `cognoia`.
+- 2026-12-29: parte E acrescentada antes de rodar; as sessões passam a rodar em `bwrap`.

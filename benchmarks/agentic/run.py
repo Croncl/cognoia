@@ -170,9 +170,10 @@ NOTES_RULE = ("# Notas do projeto\n\nAntes de começar, leia NOTAS.md, se existi
               "o que foi feito, o que falta, as decisões tomadas e seus motivos.\n")
 
 
-def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: list[str] = ()) -> Path:
+def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: list[str] = (),
+             seed: str = "") -> Path:
     """Repo copy prepared once per (repo, arm): indexing is not part of the measurement."""
-    dst = cache / f"{Path(repo).name}-{arm}"
+    dst = cache / "-".join(filter(None, (Path(repo).name, arm, seed)))
     if dst.exists():
         return dst
     shutil.copytree(repo, dst, ignore=IGNORE)
@@ -186,6 +187,9 @@ def template(cache: Path, repo: str, arm: str, bin_dir: str | None, init_args: l
         sh(["cognoia", "init", "--path", str(dst), "--agent", "claudecode", "--no-git-hooks",
             *init_args],
            dst, arm_env(bin_dir))
+    if seed and arm != "baseline":   # after the snapshot: notes are not part of the diff
+        python = sys.executable if arm in PLAIN_ARMS else str(HERE.parents[1] / ".venv" / "bin" / "python")
+        sh([python, str(HERE / "seed.py"), seed, "notes" if arm in PLAIN_ARMS else "cognoia"], dst, arm_env(bin_dir))
     return dst
 
 
@@ -196,6 +200,33 @@ def workspace(tpl: Path, dst: Path, arm: str, bin_dir: str | None) -> None:
 
 
 # ---------- one session ----------
+
+def sandbox(wd: Path, arm: str, home: Path | None = None) -> list[str]:
+    """bwrap prefix: the session sees neither the user's notes nor other projects.
+
+    Without it the control arm read the user's CLAUDE.md, ran `cognoia` and found a note an
+    earlier run had left in a real project's memory (2026-12-29). Each workspace gets its own
+    Claude memory folder; the hidden checks in this repository are out of reach too.
+    """
+    home = home or Path.home()
+    repo = HERE.parents[1]
+    projects = repo.parent
+    own = wd.with_name(wd.name + "-claude-projects")
+    own.mkdir(parents=True, exist_ok=True)
+    cmd = ["bwrap", "--dev-bind", "/", "/", "--tmpfs", str(projects)]
+    if arm not in PLAIN_ARMS:  # the installed `cognoia` runs from here; benchmarks/ stays hidden
+        for part in (repo / ".venv", repo / "src"):
+            if part.is_dir():
+                cmd += ["--ro-bind", str(part), str(part)]
+    for hidden in (home / "Projetos", home / ".cognoia", Path(f"/tmp/claude-{os.getuid()}")):
+        if hidden.is_dir():
+            cmd += ["--tmpfs", str(hidden)]
+    (home / ".claude" / "projects").mkdir(parents=True, exist_ok=True)
+    cmd += ["--bind", str(own), str(home / ".claude" / "projects")]
+    for hidden in (home / ".claude" / "CLAUDE.md", home / ".claude" / "history.jsonl"):
+        if hidden.is_file():
+            cmd += ["--ro-bind", os.devnull, str(hidden)]
+    return [*cmd, "--chdir", str(wd), "--"]
 
 def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argparse.Namespace) -> dict:
     mcp = wd / ".mcp.json"
@@ -216,6 +247,8 @@ def claude_session(prompt: str, wd: Path, arm: str, bin_dir: str | None, a: argp
     if a.max_usd:
         cmd += ["--max-budget-usd", str(a.max_usd)]
 
+    if getattr(a, "sandbox", False):
+        cmd = sandbox(wd, arm) + cmd
     t0 = time.monotonic()
     p = subprocess.run(cmd, cwd=wd, env=arm_env(bin_dir, arm), capture_output=True, text=True, check=False,
                        timeout=a.timeout)
@@ -274,17 +307,21 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
         a.arm, a.model, a.bare, a.init_arg = meta["arms"], meta["model"], meta["bare"], meta["init_args"]
         a.cg = meta.get("cg", False)
         a.effort = meta.get("effort")
+        a.sandbox = meta.get("sandbox", False)   # older runs had none
         meta["tasks"] = list(dict.fromkeys(meta["tasks"] + [t["id"] for t in tasks]))
         a.reps = meta["reps"] = max(meta["reps"], a.reps or 0)
     else:
         if not a.arm:
             raise SystemExit("--arm is required for a new run (or use --resume)")
         a.reps = a.reps or 5
+        a.sandbox = bool(shutil.which("bwrap"))
+        if not a.sandbox:
+            print("WARNING: no bwrap: sessions can read this user's notes and projects", flush=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         out_dir = HERE / "runs" / stamp
         out_dir.mkdir(parents=True)
         meta = {"model": a.model, "effort": a.effort, "reps": a.reps, "arms": a.arm, "bare": a.bare,
-                "init_args": a.init_arg, "cg": a.cg, "tasks": [t["id"] for t in tasks], "started": stamp}
+                "init_args": a.init_arg, "cg": a.cg, "sandbox": a.sandbox, "tasks": [t["id"] for t in tasks], "started": stamp}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     scratch = Path(a.workdir or (Path(tempfile.gettempdir()) / "cognoia-bench")) / meta["started"]
     leak = _inherited_instructions(scratch)
@@ -305,9 +342,10 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
     print(f"{out_dir.name}: {len(done)} done, running {len(todo)} now", flush=True)
 
     for n, (rep, t, arm, bin_dir) in enumerate(todo, 1):
-        tpl = template(scratch / "templates", t["repo"], arm, bin_dir, a.init_arg or [])
+        tpl = template(scratch / "templates", t["repo"], arm, bin_dir, a.init_arg or [], t.get("seed", ""))
         wd = scratch / f"{t['id']}-{arm}-{rep}"
         shutil.rmtree(wd, ignore_errors=True)   # leftover of an interrupted session
+        shutil.rmtree(wd.with_name(wd.name + "-claude-projects"), ignore_errors=True)
         workspace(tpl, wd, arm, bin_dir)
         rec = {"task": t["id"], "kind": t.get("kind", ""), "arm": arm, "rep": rep}
         try:
@@ -343,6 +381,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
               f"~${rec.get('cost_usd', 0):.3f} {rec['tool_calls']} tools {rec['seconds']} s", flush=True)
         if not a.keep:
             shutil.rmtree(wd, ignore_errors=True)
+            shutil.rmtree(wd.with_name(wd.name + "-claude-projects"), ignore_errors=True)
     if results.exists():
         summary(out_dir)
     return out_dir
