@@ -1,0 +1,17 @@
+{
+  "model": "sonnet",
+  "effort": "medium",
+  "reps": 10,
+  "arms": [
+    "notes",
+    "cognoia"
+  ],
+  "bare": false,
+  "init_args": null,
+  "cg": false,
+  "sandbox": true,
+  "tasks": [
+    "memory-rumen-dpi"
+  ],
+  "started": "20261229-145330"
+}

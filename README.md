@@ -10,7 +10,7 @@ O Cognoia une em uma única ferramenta local-first ferramentas para agentes de I
 - **Documentos sob demanda** — Markdown, texto, RST e PDF viram trechos de ~600 tokens ligados ao código que citam; o agente busca só o trecho que importa em vez de ler o manual inteiro (`cognoia digest`).
 - **Memória Persistente Versionada** — registro local de decisões arquiteturais, correções de bugs, armadilhas e regras de negócio, com versionamento temporal (`supersedes_id`), agrupamento por tópico (`topic_key`), filtro por confiança e detecção automática de obsolescência ancorada no Git (`stale` vs `needs_review`).
 
-**O que foi medido até agora:** o ganho claro é lembrar, numa sessão nova, o que foi decidido em outra. Na busca de código, o benchmark não mostrou economia de tokens. Veja [quando vale a pena](#quando-vale-a-pena).
+**O que foi medido até agora:** o ganho claro é lembrar, numa sessão nova, o que foi decidido em outra; com muitas decisões acumuladas, gastando menos que um `NOTAS.md`. Na busca de código, o benchmark não mostrou economia de tokens. Veja [quando vale a pena](#quando-vale-a-pena).
 
 ---
 
@@ -824,6 +824,15 @@ Runs `20261229-063328` (Rumen) e `20261229-063831` (previdIA): Claude Sonnet 5.6
 
 **Retomada de trabalho interrompido** (piloto, run `20261229-063911`): a sessão 2 continua o que a 1 começou, com uma regra dita só na conversa. Só o código: 1/5 (mais um estouro de tempo). Com um `NOTAS.md`: 6/6, 787k tokens por acerto. Com Cognoia: 6/6, 657k. São 2 cenários: valida o teste, não decide.
 
+**Muitas decisões acumuladas** (runs `20261229-145330` e `20261229-145333`): uma sessão nova precisa achar, entre 200 decisões, a regra que vale para a tarefa, que substituiu uma anterior. Os dois braços recebem os mesmos textos; 10 repetições em 2 cenários.
+
+| | Acertos | Tokens/acerto | Custo/acerto | Tempo |
+|---|---|---|---|---|
+| `NOTAS.md` (32 KB) | 20/20 | 470k | US$ 0,26 | 45 s |
+| Cognoia | 20/20 | 321k (−32%) | US$ 0,16 (−36%) | 51 s |
+
+Passa no critério escrito antes (mesmo acerto, pelo menos 15% menos tokens). Ressalvas: são 2 cenários; as 200 decisões são geradas por um modelo de texto; o agente leu o `NOTAS.md` inteiro, e um arquivo organizado por assunto pode reduzir a diferença. A vantagem depende do tamanho das notas.
+
 ### Quando vale a pena
 
 O que a evidência permite dizer hoje:
@@ -836,6 +845,7 @@ O que a evidência permite dizer hoje:
 | Nome óbvio ou valor literal | Não: o grep basta |
 | Mudanças grandes, em muitos arquivos | Empate (19/20 contra 20/20, mesmos tokens) |
 | Retomar trabalho interrompido | Melhor que não ter nada; contra um `NOTAS.md`, ainda não se sabe |
+| Muitas decisões acumuladas | **Sim**, contra um `NOTAS.md` de 200 entradas: mesmos acertos, 32% menos tokens (2 cenários) |
 | Delegar pelo Questboard | Não se sabe: nunca foi comparado com o agente fazer sozinho |
 
 **Como usar para gastar menos.** Na análise das sessões reais do autor, quase todos os tokens eram releitura do histórico, concentrada nas sessões longas. Daí a recomendação, ainda não medida como mudança de hábito: uma sessão por assunto, encerrada com o handoff (`session_summary`) antes de o histórico crescer demais, e um modelo mais barato no trabalho rotineiro. Se você só precisa retomar uma tarefa, um `NOTAS.md` também resolveu no piloto.

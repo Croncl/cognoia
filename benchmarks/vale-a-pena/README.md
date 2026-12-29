@@ -118,6 +118,10 @@ python benchmarks/agentic/run.py run benchmarks/agentic/tasks_memory.toml \
 
 **Critério, escrito em 2026-12-29 antes de qualquer sessão:** o Cognoia continua valendo como memória se, nas 20 sessões por braço, acertar pelo menos 20 pontos a mais que o `notes`, ou o mesmo com pelo menos 15% menos tokens por acerto. Caso contrário, o `NOTAS.md` basta para este caso. O teste não cobre memória velha depois de um commit nem repositório grande.
 
+### Resultado (2026-12-29)
+
+Runs `20261229-145330` e `20261229-145333`: 20/20 nos dois braços; tokens por acerto 470k (`notes`) contra 321k (`cognoia`), −32%; custo −36%; tempo 45 s contra 51 s. **O critério foi atendido: o Cognoia continua valendo como memória** para muitas decisões acumuladas. Limites: 2 cenários, decisões geradas por modelo de texto, `NOTAS.md` de 32 KB lido inteiro.
+
 ## Regra de decisão
 
 **Grafo e memória**, por tipo de tarefa:

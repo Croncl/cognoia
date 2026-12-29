@@ -10,7 +10,7 @@ Cognoia combines, in a single local-first tool, tools that help AI agents redo l
 - **Documents on demand**: Markdown, text, RST and PDF become ~600-token chunks linked to the code they mention; the agent fetches only the chunk that matters instead of reading the whole manual (`cognoia digest`).
 - **Versioned persistent memory**: a local record of architectural decisions, bug fixes, pitfalls and business rules, with temporal versioning (`supersedes_id`), topic grouping (`topic_key`), confidence filtering and automatic staleness detection anchored in Git (`stale` vs `needs_review`).
 
-**What has been measured so far:** the clear gain is remembering, in a new session, what was decided in another one. On code search, the benchmark showed no token saving. See [when it is worth it](#when-it-is-worth-it).
+**What has been measured so far:** the clear gain is remembering, in a new session, what was decided in another one; with many accumulated decisions, at a lower cost than a `NOTAS.md`. On code search, the benchmark showed no token saving. See [when it is worth it](#when-it-is-worth-it).
 
 ---
 
@@ -824,6 +824,15 @@ Runs `20261229-063328` (Rumen) and `20261229-063831` (previdIA): Claude Sonnet 5
 
 **Resuming interrupted work** (pilot, run `20261229-063911`): session 2 continues what session 1 started, under a rule said only in the conversation. Code only: 1/5 (plus one timeout). With a `NOTAS.md`: 6/6, 787k tokens per correct answer. With Cognoia: 6/6, 657k. These are 2 scenarios: they validate the test and decide nothing.
 
+**Many accumulated decisions** (runs `20261229-145330` and `20261229-145333`): a new session must find, among 200 decisions, the rule that applies to the task, which replaced an older one. Both arms get the same texts; 10 repetitions on 2 scenarios.
+
+| | Correct | Tokens/correct | Cost/correct | Time |
+|---|---|---|---|---|
+| `NOTAS.md` (32 KB) | 20/20 | 470k | US$ 0.26 | 45 s |
+| Cognoia | 20/20 | 321k (−32%) | US$ 0.16 (−36%) | 51 s |
+
+It passes the criterion written beforehand (same accuracy, at least 15% fewer tokens). Caveats: there are only 2 scenarios; the 200 decisions are generated from a text template; the agent read the whole `NOTAS.md`, and a file organised by subject may narrow the gap. The advantage depends on how large the notes are.
+
 ### When it is worth it
 
 What the evidence supports today:
@@ -836,6 +845,7 @@ What the evidence supports today:
 | An obvious name or a literal value | No: grep is enough |
 | Large changes across many files | Tie (19/20 versus 20/20, same tokens) |
 | Resuming interrupted work | Better than nothing; against a `NOTAS.md`, not known yet |
+| Many accumulated decisions | **Yes**, against a 200-entry `NOTAS.md`: same accuracy, 32% fewer tokens (2 scenarios) |
 | Delegating through the Questboard | Unknown: never compared with the agent doing the work itself |
 
 **How to use it to spend less.** In an analysis of the author's real sessions, almost all tokens were history being read again, mostly in long sessions. Hence the advice, not yet measured as a change of habit: one session per subject, closed with the handoff (`session_summary`) before the history grows too large, and a cheaper model for routine work. If all you need is to resume a task, a `NOTAS.md` also did it in the pilot.
