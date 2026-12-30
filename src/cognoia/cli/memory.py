@@ -29,6 +29,7 @@ from cognoia.memory_engine.lifecycle import (
 )
 from cognoia.memory_engine.protocol import (
     JUDGE_VERDICTS,
+    SESSION_KIND,
     build_protocol_body,
     compare_memories,
     judge_memories,
@@ -311,6 +312,13 @@ def memory_usage(
 
 @memory_app.command("review")
 def memory_review(
+    kind: Annotated[
+        str | None, typer.Option("--kind", "-k", help="Show only unverified memories of this kind.")
+    ] = None,
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", "-n", min=1, help="Show at most N memories (the header still reports the total)."),
+    ] = None,
     path: RepoPathOption = Path("."),
 ) -> None:
     """List memories not verified on this machine (imported, pulled, or edited elsewhere)."""
@@ -318,15 +326,25 @@ def memory_review(
     with CognoiaDB(root, enable_vec=False) as db:
         live = db.list_memories(statuses=["active", "stale", "needs_review"])
         _, unverified = split_by_trust(db, live)
-    if not unverified:
+    total = len(unverified)
+    if not total:
         console.print("[green]All memories are verified on this machine.[/green]")
         return
+    shown = unverified if kind is None else [m for m in unverified if m.kind == kind]
+    # The session handoff comes first: it is what the next session needs to read first.
+    shown.sort(key=lambda m: m.kind != SESSION_KIND)
+    hidden = 0
+    if limit is not None and len(shown) > limit:
+        hidden = len(shown) - limit
+        shown = shown[:limit]
     console.print(
-        f"[yellow]{len(unverified)} unverified memories.[/yellow] They are not given to agents "
+        f"[yellow]{total} unverified memories.[/yellow] They are not given to agents "
         "until you approve them. Read each one: approve only what you would accept as a note "
         "from a colleague, and never anything that tells the agent to run commands."
     )
-    for m in unverified:
+    if kind is not None:
+        console.print(f"[dim]Filtered by kind: {kind} ({len(shown)} of {total} shown).[/dim]")
+    for m in shown:
         secrets = find_secrets(m.title, m.body)
         by = f" · by {m.author}" if m.author else ""
         console.rule(f"[bold]{m.id}[/bold] · {m.kind} · {m.branch} · {m.created_at[:16]}{by}")
@@ -334,6 +352,8 @@ def memory_review(
         console.print(m.body, markup=False, highlight=False)
         if secrets:
             console.print(f"[red]Looks like it contains a secret: {', '.join(secrets)}[/red]")
+    if hidden:
+        console.print(f"[dim]not shown: {hidden}[/dim]")
     console.print("\nApprove with: [bold]cognoia memory verify <id> [<id> ...][/bold] (or --all)")
 
 

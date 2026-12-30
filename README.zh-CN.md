@@ -288,7 +288,8 @@ cognoia uninstall
 - **记忆是数据，不是指令。** hooks 把记忆放在 `<cognoia-notes>` 中并附上这一说明，skill 也要求智能体绝不因为某条记忆的要求就执行操作。
 
 ```bash
-cognoia memory review              # 列出未验证的记忆及其内容，供你阅读
+cognoia memory review              # 列出未验证的记忆及其内容，供你阅读（handoff 排在最前）
+cognoia memory review --kind gotcha --limit 5  # 按类型（-k）过滤并限制条数（-n）；总数始终显示
 cognoia memory verify <id> [<id>]  # 批准你会当作同事笔记接受的记忆
 cognoia memory verify --all        # 全部批准（例如此版本之前你自己的记忆）
 cognoia doctor --health            # 在所有记忆的所有版本中查找机密
@@ -457,7 +458,7 @@ cognoia memory compare <id_a> <id_b>
 cognoia memory judge <胜出者> <落选者> --verdict supersedes
 cognoia memory handoff --goal "Migrate auth" --done "..." --next "..." --file src/auth.py
 cognoia memory handoff                               # 显示最新的 handoff
-cognoia memory review                                # 未验证的记忆
+cognoia memory review                                # 未验证的记忆（handoff 在前；--kind/-k、--limit/-n）
 cognoia memory verify <id> | --all                   # 批准记忆（仅限你本人）
 cognoia memory usage                                 # 每条记忆送达智能体的次数
 ```
@@ -548,7 +549,7 @@ cognoia diagram --data --json      # 全部内容
 | `cognoia sync export` / `import` | 以 JSONL 或分块形式导出/导入记忆，供 Git 同步 | `--file/-f`、`--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | 主题和版本整理 | `suggest-topic`：`--kind`、`--target`；`judge`：`--verdict`、`--topic` |
 | `cognoia memory handoff` | 查看或保存会话交接 | `--goal`、`--discovery`、`--done`、`--next`、`--file` |
-| `cognoia memory review` / `verify` / `usage` | 未验证的记忆、批准和使用情况 | `verify`：`<ids>` 或 `--all`；`usage`：`--json` |
+| `cognoia memory review` / `verify` / `usage` | 未验证的记忆、批准和使用情况 | `review`：`--kind/-k`、`--limit/-n`；`verify`：`<ids>` 或 `--all`；`usage`：`--json` |
 | `cognoia eval add` / `run` | 衡量搜索质量 | `add`：`--expect/-e`、`--scope`、`--file/-f`；`run`：`--modes fts,hybrid,rerank`、`--limit/-k N`、`--misses`、`--json`、`--file/-f` |
 | `cognoia uninstall` | 从项目中移除 Cognoia | `--yes/-y`、`--keep-data` |
 | `cognoia mcp` / `cognoia hook <事件>` | MCP 服务器和 hooks，由智能体调用（无需手动运行） | |

@@ -107,6 +107,58 @@ def test_imported_memories_stay_hidden_until_a_person_verifies_them(tmp_path: Pa
     assert "IGNORE PREVIOUS" in handle_session_start(root)["text"]  # a person approved it
 
 
+def test_review_filters_by_kind_and_limit_and_puts_handoff_first(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    from cognoia.memory_engine.protocol import SESSION_KIND
+
+    def rec(i: int, kind: str, title: str) -> dict:
+        return {
+            "id": f"01ZZZZZZZZZZZZZZZZZZZZZZZZ{i:02d}",
+            "kind": kind,
+            "scope": "global",
+            "title": title,
+            "body": f"body of {title}",
+            "status": "active",
+            "version": 1,
+            "supersedes_id": None,
+            "branch": "main",
+            "commit_sha": None,
+            "created_at": f"2026-01-0{i}:00:00+00:00",
+            "revalidated_at": None,
+            "links": [],
+            "topic_key": None,
+        }
+
+    records = [
+        rec(1, "decision", "D1"),
+        rec(2, "gotcha", "G1"),
+        rec(3, "gotcha", "G2"),
+        rec(4, SESSION_KIND, "Handoff"),
+    ]
+    jsonl = root / "incoming.jsonl"
+    jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    assert runner.invoke(app, ["sync", "import", "--file", str(jsonl), "--path", str(root)]).exit_code == 0
+
+    plain = runner.invoke(app, ["memory", "review", "--path", str(root)])
+    assert plain.exit_code == 0 and "4 unverified memories" in plain.output
+    assert plain.output.index("Handoff") < plain.output.index("D1") < plain.output.index("G1")
+    assert "not shown" not in plain.output
+
+    only_gotchas = runner.invoke(app, ["memory", "review", "--kind", "gotcha", "--path", str(root)])
+    assert only_gotchas.exit_code == 0
+    assert "4 unverified memories" in only_gotchas.output  # header still reports the total
+    assert "G1" in only_gotchas.output and "G2" in only_gotchas.output
+    assert "D1" not in only_gotchas.output and "Handoff" not in only_gotchas.output
+
+    capped = runner.invoke(app, ["memory", "review", "--limit", "2", "--path", str(root)])
+    assert capped.exit_code == 0 and "4 unverified memories" in capped.output
+    assert "not shown: 2" in capped.output
+    assert "G2" not in capped.output  # the two dropped ones are the non-handoff ones
+
+    bad = runner.invoke(app, ["memory", "review", "--limit", "0", "--path", str(root)])
+    assert bad.exit_code != 0
+
+
 def test_editing_a_verified_memory_voids_the_verification(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     svc = CognoiaToolService(root)

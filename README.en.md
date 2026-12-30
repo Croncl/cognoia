@@ -702,7 +702,8 @@ When two memories on the same subject coexist with no explicit relation, `compar
 - **Memories are data, not instructions.** The hooks deliver memories inside `<cognoia-notes>` with that notice, and the skill tells the agent never to run something just because a memory said so.
 
 ```bash
-cognoia memory review              # lists unverified memories, with their content, for you to read
+cognoia memory review              # lists unverified memories, with their content, for you to read (handoff comes first)
+cognoia memory review --kind gotcha --limit 5  # filters by kind (-k) and caps the list (-n); the total is always shown
 cognoia memory verify <id> [<id>]  # approves the ones you would accept as a colleague's note
 cognoia memory verify --all        # approves all of them (e.g. your memories from before this version)
 cognoia doctor --health            # looks for secrets in every version of every memory
@@ -926,7 +927,7 @@ cognoia memory compare <id_a> <id_b>
 cognoia memory judge <winner> <loser> --verdict supersedes
 cognoia memory handoff --goal "Migrate auth" --done "..." --next "..." --file src/auth.py
 cognoia memory handoff                               # shows the latest handoff
-cognoia memory review                                # unverified memories
+cognoia memory review                                # unverified memories (handoff first; --kind/-k, --limit/-n)
 cognoia memory verify <id> | --all                   # approves memories (you only)
 cognoia memory usage                                 # how many times each memory reached the agent
 ```
@@ -1114,7 +1115,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia sync export` / `import` | memories as JSONL or chunks for Git | `--file/-f`, `--format jsonl\|chunks` |
 | `cognoia memory topics` / `suggest-topic` / `compare` / `judge` | topic and version curation | `suggest-topic`: `--kind`, `--target`; `judge`: `--verdict`, `--topic` |
 | `cognoia memory handoff` | shows or stores the session handoff | `--goal`, `--discovery`, `--done`, `--next`, `--file` |
-| `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `verify`: `<ids>` or `--all`; `usage`: `--json` |
+| `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `review`: `--kind/-k`, `--limit/-n`; `verify`: `<ids>` or `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
 | `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `stats` | questboard: missions between agents (`submit` checks the branch in Git; `stats`: scoreboard per agent) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
