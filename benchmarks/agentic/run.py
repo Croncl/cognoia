@@ -6,7 +6,7 @@ Main metric: tokens per correct answer. Also cost, turns, tool calls, time.
     python benchmarks/agentic/run.py run tasks.toml \\
         --arm baseline --arm cognoia --reps 5 --model sonnet --max-usd 1
     python benchmarks/agentic/run.py run tasks.toml --resume runs/<stamp> [--only rumen-] [--max-sessions 4]
-    python benchmarks/agentic/run.py summary runs/<stamp>
+    python benchmarks/agentic/run.py summary runs/<stamp> [runs/<stamp> ...]   # one dir as before; several summed, no summary.md
     python benchmarks/agentic/run.py regrade tasks.toml runs/<stamp>   # after fixing expect/reject
     # /cg with and without `effort: low`: two arms, the old command from a venv of an older commit
     python benchmarks/agentic/run.py run tasks.toml --cg --arm cg-low --arm cg-default=/path/venv/bin \\
@@ -387,7 +387,7 @@ def run(tasks: list[dict], a: argparse.Namespace) -> Path:
             shutil.rmtree(wd, ignore_errors=True)
             shutil.rmtree(wd.with_name(wd.name + "-claude-projects"), ignore_errors=True)
     if results.exists():
-        summary(out_dir)
+        summary([out_dir])
     return out_dir
 
 
@@ -437,17 +437,27 @@ def regrade(tasks: list[dict], out_dir: Path) -> int:
     shutil.copyfile(path, path.with_suffix(".jsonl.bak"))
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
     print(f"{changed} of {len(recs)} answers changed grade")
-    summary(out_dir)
+    summary([out_dir])
     return 0
 
 
-def summary(out_dir: Path) -> None:
-    recs = [json.loads(line) for line in (out_dir / "results.jsonl").read_text().splitlines() if line]
-    meta = json.loads((out_dir / "meta.json").read_text())
+def summary(out_dirs: list[Path]) -> None:
+    """Print the summary of one or more run dirs. With a single dir it also writes
+    `summary.md` there, as before; with several, results are summed into one printed
+    summary and no summary.md is written anywhere."""
+    recs: list[dict] = []
+    metas = []
+    for d in out_dirs:
+        metas.append(json.loads((d / "meta.json").read_text()))
+        recs += [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines() if line]
+    meta = metas[0]
+    timeouts = [t for m in metas for t in m.get("timeouts", [])]
     by_arm: dict[str, list[dict]] = {}
     for r in recs:
         by_arm.setdefault(r["arm"], []).append(r)
-    md = [f"# Agentic benchmark {meta['started']}", "",
+    title = (f"# Agentic benchmark {meta['started']}" if len(out_dirs) == 1
+             else "# Agentic benchmark " + " + ".join(str(d) for d in out_dirs))
+    md = [title, "",
           (f"model={meta['model']} ({', '.join(sorted({r['model_id'] for r in recs if r.get('model_id')})) or '?'}) "
            f"effort={meta.get('effort') or 'default'} reps={meta['reps']} bare={meta['bare']} "
            f"arms={', '.join(meta['arms'])}"), "",
@@ -455,13 +465,14 @@ def summary(out_dir: Path) -> None:
           "Tokens count cache reads too, so they do not depend on run order. usd does: the first",
           "session of a part pays to write the prompt cache, the next ones read it cheaply.", "",
           _table("All tasks", by_arm)]
-    if meta.get("timeouts"):
+    if timeouts:
         md.insert(3, "Sessions that hit --timeout, not counted above: "
-                  + ", ".join(f"{t} {arm} rep{rep}" for t, arm, rep in meta["timeouts"]) + "\n")
+                  + ", ".join(f"{t} {arm} rep{rep}" for t, arm, rep in timeouts) + "\n")
     for task in dict.fromkeys(r["task"] for r in recs):
         md.append(_table(task, {arm: [r for r in rs if r["task"] == task] for arm, rs in by_arm.items()}))
     text = "\n".join(md)
-    (out_dir / "summary.md").write_text(text, encoding="utf-8")
+    if len(out_dirs) == 1:
+        (out_dirs[0] / "summary.md").write_text(text, encoding="utf-8")
     print("\n" + text)
 
 
@@ -488,15 +499,15 @@ def main() -> int:
                    help="Cognoia arms get the question as `/cg <question>` (the command `cognoia setup` writes; "
                         "for locate/flow questions, not build/modify)")
     r.add_argument("--init-arg", action="append", help="extra `cognoia init` arg, e.g. --init-arg=--no-vec")
-    s = sub.add_parser("summary")
-    s.add_argument("run_dir", type=Path)
+    s = sub.add_parser("summary", help="one dir as before; several dirs are summed, no summary.md written")
+    s.add_argument("run_dirs", type=Path, nargs="+", help="run dir(s) to summarize")
     g = sub.add_parser("regrade", help="grade stored answers again after fixing a task's patterns")
     g.add_argument("tasks", type=Path)
     g.add_argument("run_dir", type=Path)
     a = ap.parse_args()
 
     if a.cmd == "summary":
-        summary(a.run_dir)
+        summary(a.run_dirs)
         return 0
     tasks = load_tasks(a.tasks)
     if a.cmd == "regrade":
