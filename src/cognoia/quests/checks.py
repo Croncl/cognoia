@@ -35,6 +35,18 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
+def unmerged(board: QuestBoard) -> list[Quest]:
+    """Approved quests whose branch is not in the main checkout yet: approving never merges, and
+    a new quest starts from the main checkout without that work (ADR-098)."""
+    done = [q for q in board.list(("done",)) if q.branch]
+    if not done:
+        return []
+    main = main_worktree_root(board.repo_root) or board.repo_root
+    out = _git(main, "for-each-ref", "--no-merged=HEAD", "--format=%(refname:short)", "refs/heads").stdout
+    names = set(out.splitlines())
+    return [q for q in done if q.branch in names]
+
+
 def _target_paths(targets: list[str]) -> list[str]:
     """Files or folders a quest is about: graph node ids (`path::Symbol`) count as their file."""
     return [t.split("::", 1)[0].rstrip("/") for t in targets if t.strip()]

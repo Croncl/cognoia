@@ -1137,3 +1137,23 @@
 - **Contexto:** depois de compactar, o resumo do cliente já cobre a conversa, e o handoff reinjetado era redundante; num caso real era de outro agente (há um por branch). Na análise de uso, 97% dos tokens eram releitura de cache e sessões longas concentravam o custo.
 - **Decisão:** o SessionStart de `compact` manda só as regras globais. O UserPromptSubmit lê o tamanho do contexto na transcrição e, acima de `context_warn_tokens` (120 mil; pico mediano de 148 mil em 22 sessões deste projeto), avisa o usuário e o agente; repete a cada metade do limite a mais.
 - **Limites:** o Cognoia não sabe se a próxima tarefa tem relação com a atual, então o aviso dá as duas saídas. A economia do aviso não foi medida.
+
+## ADR-098: revisão cruzada sem interface, revisor por missão e sandbox (2026-12-31)
+
+- **Contexto:** o usuário quer dois Clines sem interface (um pela API do OpenRouter, um com modelo local), cada um revisando o outro, com Codex e Antigravity também como executores, e o Claude Code como orquestrador que revisa só o complexo. Faltavam o revisor automático, a escolha do revisor e uma barreira além da worktree.
+- **Quem revisa:** coluna `reviewer` na missão. Quem posta decide: `--complex` (o líder, `quest_lead`), `--reviewer`, ou nada, e então vale o `reviewed_by` do executor que fez. O quadro recusa parecer de quem não é o revisor, o líder ou `human`. Sem revisor definido, vale a regra antiga (qualquer um, menos o autor). Trocar depois: `quest reviewer`; o autor não pode.
+- **`quest run --review`:** o runner decide o que não pede julgamento e só então chama o modelo.
+  - Testes refeitos num checkout limpo do commit entregue. Falhou: rejeita com a saída. Falha também no commit de origem, ou não há testes: líder.
+  - `reviews = "small"` (padrão): limites de arquivos e linhas, só nos alvos, sem tocar em teste existente nem em configuração. Fora disso, passa ao próximo revisor indicado ou ao líder.
+  - Parecer com código sorteado por revisão. Ausente, duplo, com saída diferente de zero ou tempo esgotado: continua em `review`; após 2 falhas no mesmo commit, passa adiante. Cada passagem tira um nome da lista, então termina.
+  - O revisor roda no commit de **origem**, só para leitura: no commit entregue, um `.clinerules` do autor viraria instrução.
+  - Aprovar não mescla. `quest board` lista as aprovadas fora do HEAD. Um squash não é reconhecido pelo Git e continua na lista até apagar a branch.
+- **Sandbox (`quests/sandbox.py`, bubblewrap):** o nome do agente é autodeclarado (`COGNOIA_AGENT`, `--as`), então um executor que aprova as próprias ações poderia assinar a revisão como outro. Dentro do sandbox o quadro não existe, o `.git` é só leitura (inclusive o arquivo `.git` da worktree, que poderia apontar o git do runner para outro lugar), a pasta pessoal, os outros discos e `/run` somem, e só um conjunto fixo de variáveis passa. Testes rodam sem rede. Obrigatório para revisar; opcional para executar, porque comandos já configurados dependem da pasta pessoal.
+- **O Cline nunca usa Claude (regra do usuário):** o padrão do Cline 3.0.77 é `anthropic/claude-sonnet-5.5`. O runner recusa, antes do `claim`, `cline` sem `-P`/`-m`, com nome de modelo ou provedor Claude, ou com roteador `auto`. O usuário escolhe o modelo: `{model}` recebe `model` ou `--model`, sem valor padrão. Limite: um gateway que esconda um Claude atrás de outro nome não é detectado.
+- **Antigravity:** `--no-server`, porque o `agy` pode se ligar a um servidor já aberto, que roda fora do sandbox.
+- **Rejeitado:**
+  - confiar só na recusa do autor (a identidade é autodeclarada);
+  - `cline --plan` como garantia de só leitura (a documentação não diz o que ele bloqueia);
+  - parecer em arquivo (o revisor precisaria de escrita);
+  - campo "complexidade" à parte (só servia para escolher o revisor).
+- **Limites:** a rede continua aberta para o agente, que pode enviar o que lê, inclusive a própria chave. Projetos cujos testes precisam de rede ou Docker acabam com o líder. O sandbox é só Linux.

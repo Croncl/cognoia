@@ -29,8 +29,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cognoia.config import CognoiaConfig, cognoia_dir, load_config, main_worktree_root
+from cognoia.config import (
+    CognoiaConfig,
+    QuestAgent,
+    cognoia_dir,
+    load_config,
+    main_worktree_root,
+    user_config_path,
+)
 from cognoia.memory_engine.safety import find_secrets, redact_secrets
+from cognoia.quests import sandbox
 from cognoia.quests.board import Quest, QuestBoard, QuestError, recipients
 from cognoia.quests.locks import machine_slot
 
@@ -47,6 +55,10 @@ RESULT_MAX_CHARS = 6000
 
 class RunnerError(RuntimeError):
     """The runner cannot start (no agent command, not a git repository...)."""
+
+
+class RunnerConfigError(RunnerError):
+    """The configuration has to change first: waiting (`--watch`) would not help."""
 
 
 @dataclass
@@ -217,11 +229,73 @@ def model_of(cmd: str) -> str:
     except ValueError:
         return ""
     for i, arg in enumerate(argv):
-        if arg in ("-m", "--model") and i + 1 < len(argv):
-            return argv[i + 1]
-        if arg.startswith("--model="):
+        found = argv[i + 1] if arg in ("-m", "--model") and i + 1 < len(argv) else (
+            arg.split("=", 1)[1] if arg.startswith("--model=") else "")
+        if found:
+            return "" if found == "{model}" else found
+    return ""
+
+
+_CLAUDE = re.compile(r"claude|anthropic|sonnet|opus|haiku|fable", re.IGNORECASE)
+
+
+def _flag_value(argv: list[str], *names: str) -> str:
+    for i, arg in enumerate(argv):
+        if arg in names:
+            return argv[i + 1] if i + 1 < len(argv) else ""
+        if arg.split("=", 1)[0] in names and "=" in arg:
             return arg.split("=", 1)[1]
     return ""
+
+
+def refuse_claude_in_cline(cmd: str, label: str = "") -> None:
+    """Cline never runs a Claude model here: Claude takes part through Claude Code (ADR-098).
+
+    Cline's own defaults are the `cline` provider with a Claude model, so a command that leaves
+    either out is refused too, and so are routers that pick the model by themselves."""
+    try:
+        argv = shlex.split(cmd)
+    except ValueError as exc:
+        raise RunnerError(f"cannot read the agent command: {exc}") from exc
+    if not any(re.fullmatch(r"cline(@.*)?", Path(a).name) for a in argv):
+        return
+    provider, model = _flag_value(argv, "-P", "--provider"), _flag_value(argv, "-m", "--model")
+    if not provider or not model:
+        raise RunnerConfigError("a Cline command must name its provider and model (-P ... -m ...): "
+                          "Cline's default model is a Claude one, and Cline never uses Claude")
+    if _CLAUDE.search(f"{provider} {model} {label}") or re.search(r"(^|/)auto(:|$)", model):
+        raise RunnerConfigError(f"Cline never uses Claude, and {provider} {model} is or may pick a Claude model")
+
+
+def with_model(cmd: str, model: str) -> str:
+    """`{model}` in a command is the model the user chose: the entry's `model` or `--model`."""
+    if "{model}" not in cmd:
+        return cmd
+    if not model:
+        raise RunnerConfigError("no model chosen: pass --model <id>, or fill in `model` in this runner's "
+                                f"[quest_agents] entry ({user_config_path()})")
+    return cmd.replace("{model}", shlex.quote(model))
+
+
+def check_agent(named: QuestAgent | None, cmd: str) -> None:
+    """Refuse a command that must not run, before any quest is claimed."""
+    refuse_claude_in_cline(cmd, named.model if named else "")
+    if named and named.sandbox and not sandbox.available():
+        raise RunnerConfigError("this agent has sandbox = true and bubblewrap (bwrap) is not installed")
+
+
+def sandboxed(argv: list[str], env: dict[str, str], agent: QuestAgent | None, *, main: Path,
+              worktree: Path, writable: bool = True, tests: bool = False) -> tuple[list[str], dict[str, str]]:
+    """(argv, env) for the agent, or for the tests of what it did; unchanged without `sandbox`.
+    Tests get neither the network nor the agent's folders and variables."""
+    if agent is None or not agent.sandbox:
+        return argv, {**env, **(agent.env if agent and not tests else {})}
+    return (
+        sandbox.wrap(argv, main=main, worktree=worktree, writable=writable, network=not tests,
+                     read_dirs=() if tests else agent.read_dirs,
+                     write_dirs=() if tests else agent.write_dirs),
+        sandbox.clean_env(env, None if tests else agent.env),
+    )
 
 
 def started_label(program: str, model: str) -> str:
@@ -282,8 +356,14 @@ def _run(argv: list[str], cwd: Path, *, timeout_s: float, stdin: str | None, env
             path.unlink(missing_ok=True)
 
 
-def _shell(cmd: str, cwd: Path, *, timeout_s: float, env: dict[str, str]) -> tuple[int | None, str]:
-    return _run(["sh", "-c", cmd], cwd, timeout_s=timeout_s, stdin=None, env=env)
+def run_tests(cmd: str, worktree: Path, *, main: Path, agent: QuestAgent | None,
+              timeout_s: float) -> tuple[int | None, str]:
+    """The project's tests in a worktree, isolated like the agent that wrote the code."""
+    # The project's own tests must not run as the agent: COGNOIA_AGENT would make every
+    # "as human" step in them act as `local` (test_cli_round_trip failed that way).
+    env = {k: v for k, v in os.environ.items() if k not in ("COGNOIA_AGENT", "COGNOIA_QUEST")}
+    argv, env = sandboxed(["sh", "-c", cmd], env, agent, main=main, worktree=worktree, tests=True)
+    return _run(argv, worktree, timeout_s=timeout_s, stdin=None, env=env)
 
 
 def next_quest(board: QuestBoard, actor: str, target: str) -> Quest | None:
@@ -323,6 +403,7 @@ def run_quest(
     timeout_min: float | None = None,
     context_tokens: int | None = None,
     qid: str | None = None,
+    model: str = "",
     echo: Callable[[str], None] = lambda _m: None,
 ) -> RunOutcome | None:
     """Do one quest end to end. None when nothing is waiting for this runner.
@@ -335,7 +416,7 @@ def run_quest(
     with machine_slot(group, holder=f"{actor} in {main.name}", echo=echo):
         return _run_quest_unlocked(
             repo_root, actor=actor, target=target, agent_cmd=agent_cmd, test_cmd=test_cmd,
-            timeout_min=timeout_min, context_tokens=context_tokens, qid=qid, echo=echo,
+            timeout_min=timeout_min, context_tokens=context_tokens, qid=qid, model=model, echo=echo,
         )
 
 
@@ -349,6 +430,7 @@ def _run_quest_unlocked(
     timeout_min: float | None = None,
     context_tokens: int | None = None,
     qid: str | None = None,
+    model: str = "",
     echo: Callable[[str], None] = lambda _m: None,
 ) -> RunOutcome | None:
     """Do one quest end to end. None when nothing is waiting for this runner."""
@@ -362,12 +444,15 @@ def _run_quest_unlocked(
     timeout_s = 60 * (timeout_min if timeout_min is not None else cfg.quest_timeout_min)
     window = context_tokens if context_tokens is not None else (
         named.context_tokens if named else cfg.quest_context_tokens)
-    model = (named.model if named and named.cmd == agent_cmd else "") or model_of(agent_cmd)
+    label = "" if model else named.model if named and named.cmd == agent_cmd else ""
+    agent_cmd = with_model(agent_cmd, model or (named.model if named else ""))
+    model = label or model_of(agent_cmd) or model
     if not agent_cmd.strip():
         raise RunnerError(
             "no agent command: set quest_agent_cmd in .cognoia/config.toml "
             '(e.g. "qwen --yolo -p {prompt}") or pass --agent'
         )
+    check_agent(named, agent_cmd)
     if _git(main, "rev-parse", "--is-inside-work-tree", check=False).returncode != 0:
         raise RunnerError(f"{main} is not a git repository")
 
@@ -395,6 +480,8 @@ def _run_quest_unlocked(
                                 limit=3 if 0 < window <= 32768 else 6)
         prompt = build_prompt(quest, board=board, branch=branch, context=context, test_cmd=test_cmd,
                               context_tokens=window, worktree=worktree)
+        if named and named.sandbox:
+            prompt += "You are in a sandbox where Git is read-only: do not commit, the runner does it.\n"
         prompt_file = cognoia_dir(main) / "worktrees" / f"{quest.id}.prompt.md"
         prompt_file.write_text(prompt, encoding="utf-8")
         argv, stdin = agent_argv(agent_cmd, prompt, prompt_file)
@@ -405,6 +492,8 @@ def _run_quest_unlocked(
         echo(f"{quest.id} running {argv[0]} (timeout {timeout_s / 60:.0f} min)")
         started = time.monotonic()
         agent_log = prompt_file.with_suffix("").with_suffix(".log")
+        program = argv[0]
+        argv, env = sandboxed(argv, env, named, main=main, worktree=worktree)
         agent_exit, agent_out = _run(argv, worktree, timeout_s=timeout_s, stdin=stdin, env=env, log=agent_log)
         minutes = (time.monotonic() - started) / 60
 
@@ -414,7 +503,7 @@ def _run_quest_unlocked(
                  "commit", "-q", "--no-verify", "-m", f"{quest.id}: {quest.title}")
         changed = [ln for ln in _git(worktree, "diff", "--name-only", f"{base}..HEAD").stdout.splitlines() if ln]
         stat = _git(worktree, "diff", "--stat", f"{base}..HEAD").stdout.strip()
-        agent_line = f"agent `{argv[0]}` exit {'timeout' if agent_exit is None else agent_exit}, {minutes:.1f} min"
+        agent_line = f"agent `{program}` exit {'timeout' if agent_exit is None else agent_exit}, {minutes:.1f} min"
 
         if not changed:
             note = _safe(f"runner: the agent changed nothing ({agent_line}); full output in {agent_log}.\n"
@@ -426,10 +515,7 @@ def _run_quest_unlocked(
         tests_exit, tests_out = (None, "")
         if test_cmd.strip():
             echo(f"{quest.id} testing: {test_cmd}")
-            # The project's own tests must not run as the agent: COGNOIA_AGENT would make every
-            # "as human" step in them act as `local` (test_cli_round_trip failed that way).
-            test_env = {k: v for k, v in env.items() if k not in ("COGNOIA_AGENT", "COGNOIA_QUEST")}
-            tests_exit, tests_out = _shell(test_cmd, worktree, timeout_s=timeout_s, env=test_env)
+            tests_exit, tests_out = run_tests(test_cmd, worktree, main=main, agent=named, timeout_s=timeout_s)
         tests_line = ("tests: not configured (quest_test_cmd)" if not test_cmd.strip() else
                       f"tests `{test_cmd}`: " + ("passed" if tests_exit == 0 else
                                                  "TIMEOUT" if tests_exit is None else f"FAILED (exit {tests_exit})"))

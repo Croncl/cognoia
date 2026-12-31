@@ -45,6 +45,21 @@ class QuestAgent:
     # Runners with the same group never run at once on this machine, in any project (ADR-084),
     # e.g. "gpu" for every runner whose model runs locally. Empty: no limit.
     exclusive: str = ""
+    # Cross review (ADR-098): who reviews what this runner did, names separated by commas;
+    # empty: anyone, as before. A quest's own `reviewer` wins over this.
+    reviewed_by: str = ""
+    # What it may approve in `quest run --review`: "small" (within the limits below, on the
+    # quest's targets, no existing test or project configuration touched) or "any".
+    reviews: str = "small"
+    review_max_files: int = 5
+    review_max_lines: int = 200
+    # Run it and the tests in bubblewrap: only the worktree and `write_dirs` are writable, the
+    # home and other disks are hidden except `read_dirs`. Required for reviewing.
+    sandbox: bool = False
+    read_dirs: list[str] = field(default_factory=list)
+    write_dirs: list[str] = field(default_factory=list)
+    # Extra environment variables. Not for keys: those stay in the agent's own configuration.
+    env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -105,6 +120,8 @@ class CognoiaConfig:
     quest_agents: dict[str, QuestAgent] = field(default_factory=dict)
     # Machine-wide slot group of the default runner (quest_agent_cmd), as `exclusive` above.
     quest_exclusive: str = ""
+    # Reviews the quests posted with --complex and those an automatic reviewer may not decide.
+    quest_lead: str = "claude-code"
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
@@ -234,6 +251,7 @@ def memory_chunks_dir(repo_root: Path) -> Path:
 # describe this machine (its agents, models and GPU), not a project. Tables merge by name.
 USER_KEYS = (
     "questboard", "quest_agent_cmd", "quest_timeout_min", "quest_context_tokens", "quest_exclusive",
+    "quest_lead",
     "review_memories_from", "setup_agents", "quest_roles", "quest_agents",
 )
 _MERGED_TABLES = ("quest_roles", "quest_agents")
@@ -323,6 +341,7 @@ def _config_from_raw(raw: dict) -> CognoiaConfig:
         quest_timeout_min=int(raw.get("quest_timeout_min", defaults.quest_timeout_min)),
         quest_context_tokens=int(raw.get("quest_context_tokens", defaults.quest_context_tokens)),
         quest_exclusive=str(raw.get("quest_exclusive", defaults.quest_exclusive)),
+        quest_lead=str(raw.get("quest_lead", "")).strip() or defaults.quest_lead,
         review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
         if isinstance(raw.get("review_memories_from"), list)
         else [],
@@ -334,6 +353,14 @@ def _config_from_raw(raw: dict) -> CognoiaConfig:
         else {},
         quest_agents=_parse_quest_agents(raw.get("quest_agents")),
     )
+
+
+def _str_list(raw: object) -> list[str]:
+    return [str(v) for v in raw] if isinstance(raw, list) else []
+
+
+def _str_dict(raw: object) -> dict[str, str]:
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
 def _parse_quest_agents(raw: object) -> dict[str, QuestAgent]:
@@ -348,7 +375,15 @@ def _parse_quest_agents(raw: object) -> dict[str, QuestAgent]:
             agents[str(name)] = QuestAgent(cmd=str(entry["cmd"]),
                                            context_tokens=int(entry.get("context_tokens", 0)),
                                            model=str(entry.get("model", "")),
-                                           exclusive=str(entry.get("exclusive", "")))
+                                           exclusive=str(entry.get("exclusive", "")),
+                                           reviewed_by=str(entry.get("reviewed_by", "")),
+                                           reviews="any" if entry.get("reviews") == "any" else "small",
+                                           review_max_files=int(entry.get("review_max_files", 5)),
+                                           review_max_lines=int(entry.get("review_max_lines", 200)),
+                                           sandbox=bool(entry.get("sandbox", False)),
+                                           read_dirs=_str_list(entry.get("read_dirs")),
+                                           write_dirs=_str_list(entry.get("write_dirs")),
+                                           env=_str_dict(entry.get("env")))
     return agents
 
 

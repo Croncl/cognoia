@@ -15,6 +15,8 @@ Lifecycle::
 Rules enforced here, the same for every agent:
 - a claim is one UPDATE guarded by the current status, so two agents never hold one quest;
 - only the holder submits; nobody approves or rejects their own work;
+- a quest with a reviewer (its own, or the holder's `reviewed_by`) is decided only by that
+  reviewer, the lead (`quest_lead`) or a person (ADR-098);
 - a claim has a lease (default 2 h): a forgotten one goes back to the board by itself;
 - `to` names who may take the quest: an agent (`qwen-1`), a role (`executor`) or `local`
   (the headless runner); empty means anyone.
@@ -57,6 +59,7 @@ CREATE TABLE IF NOT EXISTS quests (
     targets      TEXT NOT NULL DEFAULT '[]', -- graph node ids or files (JSON list)
     branch       TEXT,                       -- where the work lives, set on submit
     result       TEXT,
+    reviewer     TEXT NOT NULL DEFAULT '',   -- who reviews it; '' = the holder's reviewed_by
     created_by   TEXT NOT NULL,
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
@@ -129,6 +132,7 @@ class Quest:
     created_by: str
     created_at: str
     updated_at: str
+    reviewer: str = ""
 
     @property
     def id(self) -> str:
@@ -159,6 +163,8 @@ class Quest:
                 out[key] = getattr(self, key)
         if self.targets:
             out["targets"] = self.targets
+        if self.reviewer:
+            out["reviewer"] = self.reviewer
         if self.attempts:
             out["attempts"] = self.attempts
         out["created_by"] = self.created_by
@@ -184,6 +190,7 @@ def _row_to_quest(r: sqlite3.Row) -> Quest:
         created_by=r["created_by"],
         created_at=r["created_at"],
         updated_at=r["updated_at"],
+        reviewer=r["reviewer"],
     )
 
 
@@ -200,6 +207,8 @@ class QuestBoard:
         self.repo_root = repo_root
         cfg = load_config(repo_root)
         self.roles: dict[str, str] = dict(cfg.quest_roles)
+        self.lead: str = cfg.quest_lead
+        self.reviewed_by = {name: a.reviewed_by for name, a in cfg.quest_agents.items()}
         self.path = shared_data_dir(repo_root) / QUESTS_FILE
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path), isolation_level=None)  # explicit BEGINs
@@ -208,6 +217,17 @@ class QuestBoard:
         self.conn.execute("PRAGMA busy_timeout = 5000;")
         self.conn.execute("PRAGMA foreign_keys = ON;")
         self.conn.executescript(_SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Boards created before ADR-098 have no `reviewer` column."""
+        if any(r["name"] == "reviewer" for r in self.conn.execute("PRAGMA table_info(quests)")):
+            return
+        try:
+            self.conn.execute("ALTER TABLE quests ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as exc:  # another process added it first
+            if "duplicate column" not in str(exc):
+                raise
 
     def close(self) -> None:
         """Close the board's SQLite connection."""
@@ -270,6 +290,17 @@ class QuestBoard:
             if (q.status == "open" or q.lease_expired) and self.may_take(q, actor)
         ]
 
+    def reviewers(self, quest: Quest) -> list[str]:
+        """Who is to review a quest: its own `reviewer`, else its holder's `reviewed_by`, never
+        the holder; the lead when only the holder was named. Empty: anyone else."""
+        names = recipients(quest.reviewer) or recipients(self.reviewed_by.get(quest.holder or ""))
+        return [n for n in names if n != quest.holder] or ([self.lead] if names else [])
+
+    def review_is_for(self, quest: Quest, actor: str) -> bool:
+        """Whether the quest waits for this actor's review."""
+        names = self.reviewers(quest)
+        return quest.holder != actor and (not names or actor in names or self.role_of(actor) in names)
+
     # -- writing -----------------------------------------------------------------------------
 
     def _log(self, seq: int, actor: str, event: str, note: str = "") -> None:
@@ -289,6 +320,7 @@ class QuestBoard:
         priority: int = 2,
         parent: str | None = None,
         targets: list[str] | None = None,
+        reviewer: str = "",
     ) -> Quest:
         """Validate and store a new quest, then return its record."""
         if not title.strip():
@@ -304,10 +336,10 @@ class QuestBoard:
         try:
             cur = self.conn.execute(
                 """INSERT INTO quests(title, body, accept, to_who, priority, parent_seq, targets,
-                                      created_by, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      reviewer, created_by, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (title.strip(), body, accept, ",".join(recipients(to)), priority, parent_seq,
-                 json.dumps(list(targets or [])), actor, now, now),
+                 json.dumps(list(targets or [])), ",".join(recipients(reviewer)), actor, now, now),
             )
             seq = int(cur.lastrowid or 0)
             self._log(seq, actor, "post", ",".join(recipients(to)))
@@ -412,7 +444,26 @@ class QuestBoard:
         def check(q: Quest) -> None:
             if q.holder == actor:
                 raise QuestError(f"{actor} did {q.id}; someone else must review it")
+            lead = self.lead in (actor, self.role_of(actor))
+            if not (actor == HUMAN or lead or self.review_is_for(q, actor)):
+                raise QuestError(f"{q.id} is to be reviewed by {' or '.join(self.reviewers(q))}, not {actor}")
         return check
+
+    def set_reviewer(self, qid: str | int, *, actor: str, reviewer: str, note: str = "") -> Quest:
+        """Say who reviews a live quest; whoever did it cannot choose."""
+        names = ",".join(recipients(reviewer))
+        if not names:
+            raise QuestError("name a reviewer")
+        ensure_no_secrets(note)
+
+        def check(q: Quest) -> None:
+            if q.holder == actor:
+                raise QuestError(f"{actor} did {q.id}; someone else chooses its reviewer")
+        return self._move(
+            qid, actor, "reviewer", sets={"reviewer": names},
+            where="status IN ('open', 'claimed', 'review', 'blocked')",
+            note=f"{names}: {note}" if note else names, check=check,
+        )
 
     def approve(self, qid: str | int, *, actor: str, note: str = "") -> Quest:
         """Approve a submitted quest and return it in the done state."""
@@ -476,7 +527,7 @@ def board_summary(board: QuestBoard, actor: str, limit: int = 12) -> dict[str, A
     live = board.list(LIVE)
     mine = [q for q in live if q.holder == actor and q.status == "claimed"]
     ready = [q for q in board.ready_for(actor)][:limit]
-    review = [q for q in live if q.status == "review" and q.holder != actor][:limit]
+    review = [q for q in live if q.status == "review" and board.review_is_for(q, actor)][:limit]
     out: dict[str, Any] = {"actor": actor}
     if board.role_of(actor):
         out["role"] = board.role_of(actor)
@@ -505,9 +556,9 @@ def quest_digest(repo_root: Path, actor: str | None = None) -> str:
                 return ""
             mine = [q.id for q in live if q.holder == actor and q.status == "claimed"]
             ready = [q.id for q in board.ready_for(actor)]
+            review = sum(1 for q in live if q.status == "review" and board.review_is_for(q, actor))
     except sqlite3.Error:
         return ""
-    review = sum(1 for q in live if q.status == "review" and q.holder != actor)
     blocked = sum(1 for q in live if q.status == "blocked")
     parts = [f"{len(mine)} yours ({', '.join(mine[:3])})" if mine else "",
              f"{len(ready)} ready for {actor} ({', '.join(ready[:3])})" if ready else "",
@@ -533,6 +584,7 @@ def quest_action(
     targets: list[str] | None = None,
     note: str = "",
     branch: str = "",
+    reviewer: str = "",
 ) -> dict[str, Any]:
     """Single entry point for the MCP tool (one schema for the whole board)."""
     with QuestBoard(repo_root) as board:
@@ -544,7 +596,8 @@ def quest_action(
                 return {**q.full(), "events": board.events(id)[-10:]}
             if action == "post":
                 q = board.post(title, actor=actor, body=body, accept=accept, to=to,
-                               priority=priority, parent=parent or None, targets=targets)
+                               priority=priority, parent=parent or None, targets=targets,
+                               reviewer=reviewer)
             elif action == "claim":
                 q = board.claim(id or None, actor=actor)
             elif action == "note":

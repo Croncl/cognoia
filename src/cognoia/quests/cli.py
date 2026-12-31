@@ -56,13 +56,19 @@ def post(
     priority: Annotated[int, typer.Option("--priority", "-P", help="0 (highest) to 4.")] = 2,
     parent: Annotated[str | None, typer.Option("--parent", help="Parent quest id (sub-mission).")] = None,
     target: Annotated[list[str] | None, typer.Option("--target", "-t", help="Graph node id or file (repeatable).")] = None,
+    complex_: Annotated[bool, typer.Option("--complex", help="Leave the review to the lead (quest_lead, default claude-code).")] = False,
+    reviewer: Annotated[str, typer.Option("--reviewer", help="Who reviews it (default: the reviewed_by of whoever does it).")] = "",
     as_: AsOpt = None,
     path: PathOpt = Path("."),
 ) -> None:
     """Post a new quest on the board."""
     actor = as_ or resolve_actor()
+    if complex_ and reviewer:
+        console.print("[red]use --complex or --reviewer, not both[/red]")
+        raise typer.Exit(1)
     q = _run(path, lambda b: b.post(title, actor=actor, body=body, accept=accept, to=to,
-                                     priority=priority, parent=parent, targets=target))
+                                     priority=priority, parent=parent, targets=target,
+                                     reviewer=b.lead if complex_ else reviewer))
     _done(q, "posted")
 
 
@@ -73,21 +79,28 @@ def board(
     path: PathOpt = Path("."),
 ) -> None:
     """Show the board."""
+    from cognoia.quests.checks import unmerged
+
     with _board(path) as b:
         quests = b.list(STATUSES if all_ else LIVE)
+        reviewers = {q.seq: ", ".join(b.reviewers(q)) for q in quests}
+        to_merge = unmerged(b)
     if as_json:
         typer.echo(json.dumps([q.full() for q in quests], ensure_ascii=False, indent=1))
         return
+    if to_merge:
+        console.print("Approved, not merged: " + ", ".join(f"{q.id} ({q.branch})" for q in to_merge)
+                      + ". Merged another way (squash)? `quest clean <id> --delete-branch`")
     if not quests:
         console.print("The board is empty. Post one with `cognoia quest post \"...\" --accept \"...\"`.")
         return
     tbl = Table(title="Questboard")
-    for col in ("id", "P", "status", "to", "holder", "title"):
+    for col in ("id", "P", "status", "to", "holder", "reviewer", "title"):
         tbl.add_column(col)
     for q in quests:
         status = q.status + (" (lease expired)" if q.lease_expired else "")
         tbl.add_row(q.id, str(q.priority), f"[{_STATUS_STYLE.get(q.status, '')}]{status}[/]",
-                    q.to or "-", q.holder or "-", q.title)
+                    q.to or "-", q.holder or "-", reviewers[q.seq] or "-", q.title)
     console.print(tbl)
 
 
@@ -97,11 +110,12 @@ def show(qid: Annotated[str, typer.Argument(help="Quest id (Q-007 or 7).")], pat
     with _board(path) as b:
         try:
             q, events = b.get(qid), b.events(qid)
+            reviewers = ", ".join(b.reviewers(q))
         except QuestError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
     console.print(f"[bold]{q.id}[/bold] [{_STATUS_STYLE.get(q.status, '')}]{q.status}[/]  P{q.priority}  {q.title}")
-    for label, value in (("to", q.to), ("holder", q.holder), ("lease until", q.lease_until), ("parent", q.parent),
+    for label, value in (("to", q.to), ("holder", q.holder), ("reviewer", reviewers), ("lease until", q.lease_until), ("parent", q.parent),
                          ("branch", q.branch), ("targets", ", ".join(q.targets)), ("posted by", q.created_by)):
         if value:
             console.print(f"  {label}: {value}")
@@ -207,6 +221,19 @@ for _name, _verb, _method in (
     _simple(_name, _verb, _method)
 
 
+@quest_app.command("reviewer")
+def reviewer(
+    qid: Annotated[str, typer.Argument(help="Quest id.")],
+    who: Annotated[str, typer.Argument(help="Agent, or several separated by commas.")],
+    note: Annotated[str, typer.Option("--note", "-n", help="Why.")] = "",
+    as_: AsOpt = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Change who reviews a quest."""
+    actor = as_ or resolve_actor()
+    _done(_run(path, lambda b: b.set_reviewer(qid, actor=actor, reviewer=who, note=note)), f"reviewer {who}")
+
+
 @quest_app.command("run")
 def run(
     qid: Annotated[str | None, typer.Argument(help="Quest id; omit to take the next one posted to --to.")] = None,
@@ -217,6 +244,8 @@ def run(
     context: Annotated[int | None, typer.Option("--context", help="Model context window in tokens (default: the agent's context_tokens or quest_context_tokens; 0 = not set).")] = None,
     once: Annotated[bool, typer.Option("--once", help="Do at most one quest.")] = False,
     watch: Annotated[bool, typer.Option("--watch", help="Keep waiting for new quests.")] = False,
+    model: Annotated[str, typer.Option("--model", help="Model for {model} in the agent command (default: the entry's model).")] = "",
+    review: Annotated[bool, typer.Option("--review", help="Also review what others did, before taking quests of its own (never merges).")] = False,
     interval: Annotated[int, typer.Option("--interval", help="Seconds between checks with --watch.")] = 60,
     as_: AsOpt = None,
     path: PathOpt = Path("."),
@@ -225,21 +254,32 @@ def run(
     import time
 
     from cognoia.cli._common import resolve_root
-    from cognoia.quests.runner import RunnerError, run_quest
+    from cognoia.quests.review import run_review
+    from cognoia.quests.runner import RunnerConfigError, RunnerError, run_quest
 
     root = resolve_root(path)
     actor = as_ or (resolve_actor() if resolve_actor() != "human" else to)
+    if review and (agent is not None or context is not None):
+        console.print("--review uses the runner entry of the config: not with --agent or --context", style="red")
+        raise typer.Exit(1)
     done = 0
     while True:
+        outcome = None
         try:
-            outcome = run_quest(root, actor=actor, target=to, agent_cmd=agent, test_cmd=test,
-                                timeout_min=timeout, context_tokens=context, qid=qid, echo=console.print)
+            if review:
+                outcome = run_review(root, actor=actor, target=to, test_cmd=test, timeout_min=timeout,
+                                     qid=qid, model=model, echo=console.print)
+            if outcome is None and not (review and qid):
+                outcome = run_quest(root, actor=actor, target=to, agent_cmd=agent, test_cmd=test,
+                                    timeout_min=timeout, context_tokens=context, qid=qid, model=model,
+                                    echo=console.print)
         except (RunnerError, QuestError, ValueError) as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(1) from exc
+            console.print(str(exc), style="red", markup=False)
+            if not watch or qid or once or isinstance(exc, RunnerConfigError):
+                raise typer.Exit(1) from exc
         if outcome is not None:
             done += 1
-            style = "yellow" if outcome.status == "review" else "red"
+            style = {"review": "yellow", "done": "green"}.get(outcome.status, "red")
             console.print(f"[{style}]{outcome.quest} -> {outcome.status}[/] ({outcome.branch})")
         if qid or once:
             break

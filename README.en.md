@@ -85,7 +85,7 @@ setup_agents = ["claudecode", "codex", "qwen", "roo", "continue"]  # init sets t
 cmd = "codex exec --sandbox workspace-write -"
 ```
 
-Only these machine keys count there (`questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `review_memories_from`, `setup_agents`, `quest_roles`, `quest_agents`). `quest_test_cmd` stays in each project. The agents' local files (`.mcp.json`, `.codex/config.toml`, etc.) go into the project's `.gitignore`.
+Only these machine keys count there (`questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `quest_lead`, `review_memories_from`, `setup_agents`, `quest_roles`, `quest_agents`). `quest_test_cmd` stays in each project. The agents' local files (`.mcp.json`, `.codex/config.toml`, etc.) go into the project's `.gitignore`.
 
 Step by step, if you prefer:
 
@@ -574,7 +574,7 @@ cmd = "qwen --yolo --safe-mode --auth-type openai -m local/qwen4-35b-a3b --opena
 exclusive = "gpu"                  # waits for the default runner to finish, and the other way round
 ```
 
-**Roo Code and Cline take quests too**, through their chat, since they have no headless mode. `cognoia setup roo` registers the MCP server in `.roo/mcp.json` with `COGNOIA_AGENT=roo` and writes the quest workflow to `.roo/rules/cognoia.md`. `cognoia setup cline` does the same with `COGNOIA_AGENT=cline`, in `.clinerules/cognoia.md` and Cline's global MCP file. Post with `--to roo` (or `--to cline`) and ask in the chat: "take the next quest". It claims, works in its own worktree (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), commits and submits for review. Continue works the same way: `cognoia setup continue` writes `.continue/mcpServers/cognoia.yaml` (with `COGNOIA_AGENT=continue`) and `.continue/rules/cognoia.md`; post with `--to continue` and ask in Agent mode.
+**Roo Code and Cline take quests through their chat too.** Cline also has a headless CLI, used in [cross review](#cross-review-one-runner-reviews-the-other-adr-098). `cognoia setup roo` registers the MCP server in `.roo/mcp.json` with `COGNOIA_AGENT=roo` and writes the quest workflow to `.roo/rules/cognoia.md`. `cognoia setup cline` does the same with `COGNOIA_AGENT=cline`, in `.clinerules/cognoia.md` and Cline's global MCP file. Post with `--to roo` (or `--to cline`) and ask in the chat: "take the next quest". It claims, works in its own worktree (`.cognoia/worktrees/Q-NNN`, branch `quest/Q-NNN`), commits and submits for review. Continue works the same way: `cognoia setup continue` writes `.continue/mcpServers/cognoia.yaml` (with `COGNOIA_AGENT=continue`) and `.continue/rules/cognoia.md`; post with `--to continue` and ask in Agent mode.
 
 ```toml
 [quest_agents.codex]
@@ -596,11 +596,83 @@ Real test: Qwen Code with `qwen3.5-4b` on Ollama fixed an `add()` that subtracte
 
 Caveats:
 
-- **The worktree isolates Git, not the machine.** With `--yolo` the agent runs commands with your permissions. Use the agent's sandbox (`qwen --sandbox`, Docker) when the quest comes from someone you do not trust.
+- **The worktree isolates Git, not the machine.** With `--yolo` the agent runs commands with your permissions. Use `sandbox = true` in the runner's entry (below) or the agent's sandbox (`qwen --sandbox`, Docker) when the quest comes from someone you do not trust.
 - **Never committed:** `__pycache__`, `.venv`, `node_modules` and other caches, plus `.env`, `*.pem` and `*.key`, even without a `.gitignore`.
 - **More than one runner:** give each one a name (`--as local-2`) and map it to the role in `[quest_roles]` (`local-2 = "local"`).
 - **More than one local model:** add one `[quest_agents]` entry per model (say `local-9b`, with `-m` pointing at the Ollama model) and post to whichever fits, comma-separated: `quest post ... --to local-27b,local-9b`. Either one may take it. With `local-9b = "local"` in `[quest_roles]`, `quest run --as local-9b --to local` also takes the `--to local` quests, running `local-9b`'s command. On a small GPU, one medium model at a time: the gain is having options, not running several at once.
 - **Editor chat vs. runner:** the Codex and Qwen chats act as `codex` and `qwen` (`cognoia setup` writes `COGNOIA_AGENT`; redo the setup and restart the chat on older installs). If a `quest run --to codex` runner is running, it and the chat compete for the same quests: the claim is atomic, whoever comes first gets it.
+
+### Cross review: one runner reviews the other (ADR-098)
+
+With `quest run --review`, a runner also reviews what the others handed in, before taking quests of its own. Whoever posts decides who reviews: by default the `reviewed_by` of the agent that did the quest, with `--complex` the lead (`quest_lead`), or `--reviewer <name>`. Only the named reviewer, the lead or you (`human`) can decide. **Approving never merges**: `quest board` lists the approved quests not merged yet.
+
+```toml
+quest_lead = "claude-code"          # reviews the quests posted with --complex
+
+[quest_agents.cline-cloud]
+cmd = "cline --data-dir /home/you/.local/share/cognoia/cline-cloud -P openrouter -m {model} -y"
+model = "the OpenRouter model id you choose"
+reviewed_by = "cline-local"
+reviews = "any"
+sandbox = true
+write_dirs = ["~/.local/share/cognoia/cline-cloud"]
+env = { CLINE_TRUST_WORKSPACE = "1" }
+
+[quest_agents.cline-local]
+cmd = "cline --data-dir /home/you/.local/share/cognoia/cline-local -P ollama -m {model} -y"
+model = "the name in `ollama list` you choose"
+context_tokens = 32768
+exclusive = "gpu"
+reviewed_by = "cline-cloud"
+reviews = "small"                   # what it may approve, see below
+sandbox = true
+write_dirs = ["~/.local/share/cognoia/cline-local"]
+env = { CLINE_TRUST_WORKSPACE = "1" }
+```
+
+```bash
+cline auth --data-dir ~/.local/share/cognoia/cline-cloud     # the key stays only here, in Cline's config
+cognoia quest run --to cline-cloud --review --watch          # one terminal each
+cognoia quest run --to cline-local --review --watch          # 
+
+cognoia quest post "..." -t src/x.py -a "..." --to cline-local              # reviewed by the other Cline
+cognoia quest post "..." -t src/x.py -a "..." --to cline-cloud --complex    # reviewed by Claude
+cognoia quest reviewer Q-012 claude-code                                     # change the reviewer later
+```
+
+Before asking the model, the runner runs the tests again, on a clean checkout of the submitted commit:
+
+| Situation | What happens |
+|---|---|
+| tests fail | the quest goes back to its author with the output, without spending the model |
+| tests already failed before, or there is no `quest_test_cmd` | it passes to the next named reviewer or to the lead |
+| change beyond what the reviewer may decide | same |
+| verdict missing, ambiguous, failed or timed out | stays in `review`; on the 2nd failure on one commit it passes on |
+
+- **What a reviewer may approve.** `reviews = "small"` (the default) takes up to 5 files and 200 lines (`review_max_files`, `review_max_lines`), only inside the quest's `--target` files (required), without touching existing tests, dependencies, CI or configuration. `reviews = "any"` lifts those limits. Either way, the diff has to fit in half of `context_tokens`.
+- **Instructions in the diff do not count.** The reviewer runs read-only on the commit the work started from, so rules (`.clinerules`, `AGENTS.md`) created by the branch are not loaded. The verdict carries a code drawn for each review. This lowers the risk; a small model can still judge wrongly.
+- **Cline never uses Claude.** Cline's default model is a Claude one, so a `cline` command without `-P` and `-m`, with a Claude/Anthropic model or provider, or with `openrouter/auto`, is refused before claiming a quest. `{model}` in the command takes the entry's `model` or `quest run --model`.
+
+**Sandbox (`sandbox = true`, Linux only, needs `bwrap`).** The agent writes only to the worktree and `write_dirs`. The home, other disks, `/run` (Docker) and the rest of the main checkout, with the board and `.env`, are not visible, except tool folders and `read_dirs`. Your shell's variables are not passed (use `env`, never for keys). Tests run without network. It is required for `--review` and optional otherwise. Limit: the agent needs the network to reach its model, so it can still send out what it can read, its own key included. Use a separate key with a spending limit.
+
+Other runners, with the credentials already in their folders:
+
+```toml
+[quest_agents.codex]
+cmd = "codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -"  # the sandbox is Cognoia's
+reviewed_by = "cline-cloud,cline-local"
+sandbox = true
+read_dirs = ["~/.codex/config.toml"]     # protects this file inside the writable folder
+write_dirs = ["~/.codex"]
+
+[quest_agents.antigravity]
+# --no-server: without it, agy may use a server that runs outside the sandbox
+cmd = "/home/you/.gemini/bin/agy --no-server --dangerously-skip-permissions -p {prompt}"
+reviewed_by = "cline-cloud,cline-local"
+sandbox = true
+read_dirs = ["~/.gemini/bin", "~/.gemini/config"]
+write_dirs = ["~/.gemini"]
+```
 
 ## Languages
 
@@ -1128,8 +1200,8 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `verify`: `<ids>` or `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
-| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `stats` | questboard: missions between agents (`submit` checks the branch in Git; `stats`: scoreboard per agent) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`; `board`: `--all`, `--json`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
-| `cognoia quest run` / `clean` | runner: an agent CLI does the `--to local` quests (or `--to codex` etc., with `[quest_agents]`), each in its own worktree | `run [ID]`: `--to`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
+| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `reviewer` / `stats` | questboard: missions between agents (`submit` checks the branch in Git; `stats`: scoreboard per agent) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`, `--complex`, `--reviewer`; `board`: `--all`, `--json`; `reviewer ID <name>`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
+| `cognoia quest run` / `clean` | runner: an agent CLI does the `--to local` quests (or `--to codex` etc., with `[quest_agents]`), each in its own worktree | `run [ID]`: `--to`, `--review` (reviews what others did), `--model`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | removes Cognoia from the project | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <event>` | MCP server and hooks, called by the agents (no need to run them by hand) | |
 

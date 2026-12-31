@@ -248,14 +248,16 @@ def _register_quest_tool(mcp: Any, repo_root: Path, tolerant: Any) -> None:
         priority: int = 2,
         note: str = "",
         branch: str = "",
+        reviewer: str = "",
     ) -> dict[str, Any]:
-        """Questboard shared by the agents of this repo. action: board (yours, ready, to
-        review) | show | post (title, body, accept criteria, to agent/role/local, priority
-        0-4) | claim (id, or best ready) | note | submit (note=result, branch) | approve |
-        reject (note) | release | block (note) | cancel. Never review your own quest."""
+        """Questboard of this repo. action: board | show | post (title, body, accept
+        criteria, to agent/role, priority 0-4, reviewer: yourself if complex) | claim |
+        note | submit (note=result, branch) | approve | reject (note) | release |
+        block (note) | cancel. Never review your own."""
         return quest_action(
             repo_root, action, actor=resolve_actor(_client_name()), id=id, title=title,
             body=body, accept=accept, to=to, priority=priority, note=note, branch=branch,
+            reviewer=reviewer,
         )
 
 
