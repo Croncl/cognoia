@@ -619,6 +619,23 @@ cline auth --data-dir ~/.local/share/cognoia/cline-local --provider ollama --api
 
 Depois preencha `model` de `cline-nuvem` e `cline-local` em `~/.config/cognoia/config.toml` (ou passe `--model` ao rodar).
 
+**Modelo local no llama.cpp (llama-server ou strata), sem Ollama.** O Cline o acessa como `openai-compatible`. São duas mudanças: o cadastro na pasta do `cline-local`, com o servidor já rodando,
+
+```bash
+cline auth --data-dir ~/.local/share/cognoia/cline-local --provider openai-compatible \
+  --baseurl http://127.0.0.1:8080/v1 --modelid <modelo> --apikey <chave do servidor>
+```
+
+e a entrada em `~/.config/cognoia/config.toml`, onde o `-P ollama` do `quest setup` vira `-P openai-compatible`:
+
+```toml
+[quest_agents.cline-local]
+cmd = "cline --data-dir /home/voce/.local/share/cognoia/cline-local -P openai-compatible -m {model} -y"
+model = "<modelo>"        # o nome que o servidor lista em /v1/models
+```
+
+Mantenha as outras linhas que a entrada já tem. O llama-server precisa estar rodando quando houver missão, e, se trocar o modelo do servidor, troque o `model` também.
+
 **2. Uma vez por projeto:** rode `cognoia quest setup` nele. Grava os tipos de missão (`[quest_types]`) no `.cognoia/config.toml` e as regras de delegação num bloco do `CLAUDE.md`. Para mudar ou criar um tipo: `cognoia quest setup --type blender=cline-nuvem`. Defina também o `quest_test_cmd`.
 
 **3. Sempre que for trabalhar:** abra um terminal para cada executor que quiser usar, na pasta do projeto. Eles ficam esperando missões; `Ctrl+C` encerra.

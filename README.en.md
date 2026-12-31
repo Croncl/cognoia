@@ -619,6 +619,23 @@ cline auth --data-dir ~/.local/share/cognoia/cline-local --provider ollama --api
 
 Then fill in `model` for `cline-nuvem` and `cline-local` in `~/.config/cognoia/config.toml` (or pass `--model` when running).
 
+**Local model on llama.cpp (llama-server or strata), without Ollama.** Cline reaches it as `openai-compatible`. Two changes: the setup of the `cline-local` folder, with the server already running,
+
+```bash
+cline auth --data-dir ~/.local/share/cognoia/cline-local --provider openai-compatible \
+  --baseurl http://127.0.0.1:8080/v1 --modelid <model> --apikey <server key>
+```
+
+and the entry in `~/.config/cognoia/config.toml`, where the `-P ollama` written by `quest setup` becomes `-P openai-compatible`:
+
+```toml
+[quest_agents.cline-local]
+cmd = "cline --data-dir /home/you/.local/share/cognoia/cline-local -P openai-compatible -m {model} -y"
+model = "<model>"         # the name the server lists at /v1/models
+```
+
+Keep the other lines the entry already has. llama-server must be running when there is a quest, and if you change the server's model, change `model` too.
+
 **2. Once per project:** run `cognoia quest setup` in it. It writes the mission types (`[quest_types]`) to `.cognoia/config.toml` and the delegation rules to a block of `CLAUDE.md`. To change or add a type: `cognoia quest setup --type blender=cline-nuvem`. Set `quest_test_cmd` too.
 
 **3. Every time you work:** open one terminal per runner you want, in the project folder. They wait for quests; `Ctrl+C` stops them.
