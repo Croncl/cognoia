@@ -444,26 +444,40 @@ def regrade(tasks: list[dict], out_dir: Path) -> int:
 def summary(out_dir: Path) -> None:
     recs = [json.loads(line) for line in (out_dir / "results.jsonl").read_text().splitlines() if line]
     meta = json.loads((out_dir / "meta.json").read_text())
+    invalid = meta.get("invalid", {})
+    invalid_ids = set(invalid.keys())
     by_arm: dict[str, list[dict]] = {}
     for r in recs:
         by_arm.setdefault(r["arm"], []).append(r)
     md = [f"# Agentic benchmark {meta['started']}", "",
           (f"model={meta['model']} ({', '.join(sorted({r['model_id'] for r in recs if r.get('model_id')})) or '?'}) "
-           f"effort={meta.get('effort') or 'default'} reps={meta['reps']} bare={meta['bare']} "
-           f"arms={', '.join(meta['arms'])}"), "",
+           f"effort={meta.get('effort') or 'default'} reps={meta['reps']} bare={meta['bare']} "),
           "tok/correct = all tokens spent (incl. failed runs) / correct answers. Lower is better.",
           "Tokens count cache reads too, so they do not depend on run order. usd does: the first",
-          "session of a part pays to write the prompt cache, the next ones read it cheaply.", "",
-          _table("All tasks", by_arm)]
+          "session of a part pays to write the prompt cache, the next ones read it cheaply.", ""]
+
+    # "All tasks" ignora as tarefas declaradas como inválidas em meta.json["invalid"]
+    if invalid_ids:
+        by_arm_all = {arm: [r for r in rs if r["task"] not in invalid_ids] for arm, rs in by_arm.items()}
+        md.append(_table("All tasks", by_arm_all))
+        md.append("")
+        md.append("### Tarefas inválidas")
+        for task_id, motivo in invalid.items():
+            md.append(f"- **{task_id}**: {motivo}")
+        md.append("")
+    else:
+        md.append(_table("All tasks", by_arm))
+
     if meta.get("timeouts"):
         md.insert(3, "Sessions that hit --timeout, not counted above: "
                   + ", ".join(f"{t} {arm} rep{rep}" for t, arm, rep in meta["timeouts"]) + "\n")
     for task in dict.fromkeys(r["task"] for r in recs):
+        if task in invalid_ids:
+            md.append(f"**Inválida: {invalid[task]}**")
         md.append(_table(task, {arm: [r for r in rs if r["task"] == task] for arm, rs in by_arm.items()}))
     text = "\n".join(md)
     (out_dir / "summary.md").write_text(text, encoding="utf-8")
     print("\n" + text)
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
