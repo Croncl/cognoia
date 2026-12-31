@@ -15,8 +15,9 @@ Lifecycle::
 Rules enforced here, the same for every agent:
 - a claim is one UPDATE guarded by the current status, so two agents never hold one quest;
 - only the holder submits; nobody approves or rejects their own work;
-- a quest with a reviewer (its own, or the holder's `reviewed_by`) is decided only by that
-  reviewer, the lead (`quest_lead`) or a person (ADR-098);
+- a quest with a reviewer is decided only by that reviewer, the lead (`quest_lead`) or a person.
+  Without one of its own, what a headless runner did waits for the lead, or for the runner's
+  `reviewed_by` when `quest_cross_review` is on (ADR-098, ADR-099);
 - a claim has a lease (default 2 h): a forgotten one goes back to the board by itself;
 - `to` names who may take the quest: an agent (`qwen-1`), a role (`executor`) or `local`
   (the headless runner); empty means anyone.
@@ -208,7 +209,11 @@ class QuestBoard:
         cfg = load_config(repo_root)
         self.roles: dict[str, str] = dict(cfg.quest_roles)
         self.lead: str = cfg.quest_lead
-        self.reviewed_by = {name: a.reviewed_by for name, a in cfg.quest_agents.items()}
+        self.reviewed_by = {
+            name: a.reviewed_by if cfg.quest_cross_review else self.lead
+            for name, a in cfg.quest_agents.items()
+        }
+        self.types: dict[str, str] = dict(cfg.quest_types)
         self.path = shared_data_dir(repo_root) / QUESTS_FILE
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path), isolation_level=None)  # explicit BEGINs
@@ -291,8 +296,9 @@ class QuestBoard:
         ]
 
     def reviewers(self, quest: Quest) -> list[str]:
-        """Who is to review a quest: its own `reviewer`, else its holder's `reviewed_by`, never
-        the holder; the lead when only the holder was named. Empty: anyone else."""
+        """Who is to review a quest: its own `reviewer`, else what the holder's runner entry says
+        (the lead, or `reviewed_by` with cross review), never the holder; the lead when only the
+        holder was named. Empty: anyone else."""
         names = recipients(quest.reviewer) or recipients(self.reviewed_by.get(quest.holder or ""))
         return [n for n in names if n != quest.holder] or ([self.lead] if names else [])
 
@@ -328,6 +334,7 @@ class QuestBoard:
         ensure_no_secrets(title, body, accept)
         if not 0 <= priority <= 4:
             raise QuestError("priority goes from 0 (highest) to 4")
+        to = self.types.get(to.strip(), to)  # a mission type names who does it
         parent_seq = parse_id(parent) if parent else None
         if parent_seq is not None:
             self.get(parent_seq)
@@ -494,6 +501,16 @@ class QuestBoard:
             note=note, check=self._holder_only(actor),
         )
 
+    def hand_over(self, qid: str | int, *, actor: str, to: str, note: str) -> Quest:
+        """The holder's runner failed: open the quest again, for another runner."""
+        ensure_no_secrets(note)
+        return self._move(
+            qid, actor, "fallback",
+            sets={"status": "open", "holder": None, "lease_until": None, "to_who": to},
+            where="status = 'claimed' AND holder = ?", where_params=(actor,),
+            note=note, check=self._holder_only(actor),
+        )
+
     def block(self, qid: str | int, *, actor: str, note: str) -> Quest:
         """Block an open, claimed, or review quest with a required note."""
         if not note.strip():
@@ -595,9 +612,13 @@ def quest_action(
                 q = board.get(id)
                 return {**q.full(), "events": board.events(id)[-10:]}
             if action == "post":
+                from cognoia.quests.checks import uncommitted_warning
+
                 q = board.post(title, actor=actor, body=body, accept=accept, to=to,
                                priority=priority, parent=parent or None, targets=targets,
                                reviewer=reviewer)
+                if warning := uncommitted_warning(repo_root):
+                    return {**q.full(), "warnings": [warning]}
             elif action == "claim":
                 q = board.claim(id or None, actor=actor)
             elif action == "note":

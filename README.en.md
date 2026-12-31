@@ -85,7 +85,7 @@ setup_agents = ["claudecode", "codex", "qwen", "roo", "continue"]  # init sets t
 cmd = "codex exec --sandbox workspace-write -"
 ```
 
-Only these machine keys count there (`questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `quest_lead`, `review_memories_from`, `setup_agents`, `quest_roles`, `quest_agents`). `quest_test_cmd` stays in each project. The agents' local files (`.mcp.json`, `.codex/config.toml`, etc.) go into the project's `.gitignore`.
+Only these machine keys count there (`questboard`, `quest_agent_cmd`, `quest_timeout_min`, `quest_context_tokens`, `quest_exclusive`, `quest_lead`, `quest_cross_review`, `review_memories_from`, `setup_agents`, `quest_roles`, `quest_agents`). `quest_test_cmd` stays in each project. The agents' local files (`.mcp.json`, `.codex/config.toml`, etc.) go into the project's `.gitignore`.
 
 Step by step, if you prefer:
 
@@ -121,6 +121,8 @@ cognoia quest show Q-007
 cognoia quest approve Q-007 --note "ok"     # or: cognoia quest reject Q-007 --note "what is missing"
 git merge quest/Q-007 && cognoia quest clean Q-007 --delete-branch
 ```
+
+To delegate from Claude Code to Cline terminals, follow the [step by step](#delegating-from-claude-code-to-cline-terminals-step-by-step).
 
 To add a new headless runner, add `[quest_agents.<name>]` with its `cmd` to `.cognoia/config.toml` and run `cognoia quest run --to <name>`. For a chat agent, `cognoia setup <agent>` is enough. Details in [Questboard](#questboard-missions-between-agents).
 
@@ -602,12 +604,82 @@ Caveats:
 - **More than one local model:** add one `[quest_agents]` entry per model (say `local-9b`, with `-m` pointing at the Ollama model) and post to whichever fits, comma-separated: `quest post ... --to local-27b,local-9b`. Either one may take it. With `local-9b = "local"` in `[quest_roles]`, `quest run --as local-9b --to local` also takes the `--to local` quests, running `local-9b`'s command. On a small GPU, one medium model at a time: the gain is having options, not running several at once.
 - **Editor chat vs. runner:** the Codex and Qwen chats act as `codex` and `qwen` (`cognoia setup` writes `COGNOIA_AGENT`; redo the setup and restart the chat on older installs). If a `quest run --to codex` runner is running, it and the chat compete for the same quests: the claim is atomic, whoever comes first gets it.
 
+### Delegating from Claude Code to Cline terminals (step by step)
+
+Claude Code plans and reviews; each Cline runs in a terminal of its own and does the quests.
+
+**1. Once per machine:** install the Cline CLI (`npm i -g cline`), set up the runners and give them the key.
+
+```bash
+cd /path/to/project
+cognoia quest setup                                          # creates the runners, if there are none
+cline auth --data-dir ~/.local/share/cognoia/cline-nuvem     # OpenRouter key (serves the paid and the free one)
+cline auth --data-dir ~/.local/share/cognoia/cline-local --provider ollama --apikey ollama --modelid <model>
+```
+
+Then fill in `model` for `cline-nuvem` and `cline-local` in `~/.config/cognoia/config.toml` (or pass `--model` when running).
+
+**2. Once per project:** run `cognoia quest setup` in it. It writes the mission types (`[quest_types]`) to `.cognoia/config.toml` and the delegation rules to a block of `CLAUDE.md`. To change or add a type: `cognoia quest setup --type blender=cline-nuvem`. Set `quest_test_cmd` too.
+
+**3. Every time you work:** open one terminal per runner you want, in the project folder. They wait for quests; `Ctrl+C` stops them.
+
+```bash
+# terminal 1: local model (code)
+cognoia quest run --to cline-local --watch
+
+# terminal 2: paid cloud (heavy tasks)
+cognoia quest run --to cline-nuvem --watch
+
+# terminal 3, optional: free models
+cognoia quest run --to cline-gratis --watch
+
+# another model, this time only
+cognoia quest run --to cline-nuvem --watch --model z-ai/glm-5.3:free
+```
+
+**4. Ask in the Claude Code chat**, opened in the project (start a new conversation after `quest setup`):
+
+> Split this task into quests and delegate them to the Cline runners.
+
+Claude posts the quests; the matching terminal takes each within a minute. Without the chat, post them yourself:
+
+```bash
+cognoia quest post "Annotate charge()'s return" --type codigo -t billing.py -a "ruff clean"
+cognoia quest post "Generate the 3D scene" --type pesada -a "the script runs without errors"
+```
+
+**5. Review and integrate.** Ask "review the submitted quests" (Claude does not watch the board by itself) or do it in the terminal:
+
+```bash
+cognoia quest board                          # what awaits review
+cognoia quest show Q-007                     # result, tests and the agent's output
+git diff main...quest/Q-007                  # what changed
+cognoia quest approve Q-007                  # or: reject Q-007 -n "what is missing"
+git merge quest/Q-007 && cognoia quest clean Q-007 --delete-branch    # merging is yours
+```
+
+The runner only commits on branch `quest/Q-NNN`; push and merge are yours. It starts from the last commit: it does not see uncommitted work (`post` and `run` warn about it).
+
+**If something does not move**
+
+| Symptom | What to do |
+|---|---|
+| the quest stays `open` | the terminal of its recipient is not running |
+| `no model chosen` | fill in `model` or pass `--model` |
+| `Rate limit exceeded: free-models-per-day` | the day's free quota is over; with a `fallback` the quest passes to another runner |
+| `blocked` | the agent changed nothing; see `cognoia quest show` and the log in `.cognoia/worktrees/Q-NNN.log` |
+
+**Passing on failures.** `fallback = "cline-local"` in a runner's entry sends the quest to that runner when the agent ends with an error (quota, unknown model, crash), with what was already done. A timeout does not count, and no runner gets back a quest it already failed. It is off by default. `timeout_min` in an entry gives a runner its own limit.
+
+**Heavy tasks.** With a cloud model, only the model runs elsewhere: Blender and rendering use your computer. Set `exclusive = "gpu"` on the runner that receives them, so it does not compete for memory with the local model. In the sandbox the GPU is not visible (CPU rendering only) and programs installed in your home need to be in `read_dirs`; not tested with Blender.
+
 ### Cross review: one runner reviews the other (ADR-098)
 
-With `quest run --review`, a runner also reviews what the others handed in, before taking quests of its own. Whoever posts decides who reviews: by default the `reviewed_by` of the agent that did the quest, with `--complex` the lead (`quest_lead`), or `--reviewer <name>`. Only the named reviewer, the lead or you (`human`) can decide. **Approving never merges**: `quest board` lists the approved quests not merged yet.
+It is optional and **off** by default: the lead (Claude Code) reviews everything the runners do. Turn it on with `quest_cross_review = true` and use `quest run --review`: a runner then also reviews what the others handed in, before taking quests of its own. Whoever posts decides who reviews: with the option on, the `reviewed_by` of the agent that did the quest; with `--complex`, the lead (`quest_lead`), or `--reviewer <name>`. Only the named reviewer, the lead or you (`human`) can decide. **Approving never merges**: `quest board` lists the approved quests not merged yet.
 
 ```toml
 quest_lead = "claude-code"          # reviews the quests posted with --complex
+quest_cross_review = true           # without it, the lead reviews everything
 
 [quest_agents.cline-cloud]
 cmd = "cline --data-dir /home/you/.local/share/cognoia/cline-cloud -P openrouter -m {model} -y"
@@ -1200,7 +1272,7 @@ Every command accepts `--path`/`-p` (repository root, default `.`) and `--help`.
 | `cognoia memory review` / `verify` / `usage` | unverified memories, approval and usage | `verify`: `<ids>` or `--all`; `usage`: `--json` |
 | `cognoia eval add` / `run` | measures search quality | `add`: `--expect/-e`, `--scope`, `--file/-f`; `run`: `--modes fts,hybrid,rerank`, `--limit/-k N`, `--misses`, `--json`, `--file/-f` |
 | `cognoia eval generate` | writes eval questions with a local LLM (Ollama) | `--code/-n N`, `--memories/-m N`, `--model`, `--lang pt\|en`, `--seed`, `--out/-o`, `--append` |
-| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `reviewer` / `stats` | questboard: missions between agents (`submit` checks the branch in Git; `stats`: scoreboard per agent) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`, `--complex`, `--reviewer`; `board`: `--all`, `--json`; `reviewer ID <name>`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
+| `cognoia quest post` / `board` / `show` / `claim` / `submit` / `approve` / `reject` / `release` / `block` / `reopen` / `cancel` / `note` / `reviewer` / `setup` / `stats` | questboard: missions between agents (`submit` checks the branch in Git; `stats`: scoreboard per agent) | `post`: `--body/-b`, `--accept/-a`, `--to`, `--priority/-P 0-4`, `--parent`, `--target/-t`, `--type`, `--complex`, `--reviewer`; `setup`: `--type name=agent`; `board`: `--all`, `--json`; `reviewer ID <name>`; `submit`: `--result/-r`, `--branch`; the others: `--note/-n`; all: `--as <agent>` |
 | `cognoia quest run` / `clean` | runner: an agent CLI does the `--to local` quests (or `--to codex` etc., with `[quest_agents]`), each in its own worktree | `run [ID]`: `--to`, `--review` (reviews what others did), `--model`, `--agent`, `--test`, `--timeout`, `--context`, `--once`, `--watch`, `--interval`, `--as`; `clean ID`: `--delete-branch` |
 | `cognoia uninstall` | removes Cognoia from the project | `--yes/-y`, `--keep-data` |
 | `cognoia mcp` / `cognoia hook <event>` | MCP server and hooks, called by the agents (no need to run them by hand) | |

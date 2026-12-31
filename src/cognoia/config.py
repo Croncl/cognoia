@@ -60,6 +60,10 @@ class QuestAgent:
     write_dirs: list[str] = field(default_factory=list)
     # Extra environment variables. Not for keys: those stay in the agent's own configuration.
     env: dict[str, str] = field(default_factory=dict)
+    # Runner that takes over when this agent ends with an error (quota, bad model, crash), with
+    # whatever was already done (ADR-099). Empty: the quest goes on as usual.
+    fallback: str = ""
+    timeout_min: int = 0  # 0: quest_timeout_min
 
 
 @dataclass
@@ -122,6 +126,12 @@ class CognoiaConfig:
     quest_exclusive: str = ""
     # Reviews the quests posted with --complex and those an automatic reviewer may not decide.
     quest_lead: str = "claude-code"
+    # Cross review (ADR-099): off, the lead reviews what the headless runners do; on, each
+    # runner's `reviewed_by` does.
+    quest_cross_review: bool = False
+    # Mission types of this project -> who does them, e.g. {codigo = "cline-local"}: `quest post
+    # --type codigo`, or `to="codigo"`.
+    quest_types: dict[str, str] = field(default_factory=dict)
     # Memories saved by these agents (COGNOIA_AGENT or MCP client name) start unverified and
     # wait for `cognoia memory review`, e.g. ["local"] for the headless runner (ADR-075).
     review_memories_from: list[str] = field(default_factory=list)
@@ -251,7 +261,7 @@ def memory_chunks_dir(repo_root: Path) -> Path:
 # describe this machine (its agents, models and GPU), not a project. Tables merge by name.
 USER_KEYS = (
     "questboard", "quest_agent_cmd", "quest_timeout_min", "quest_context_tokens", "quest_exclusive",
-    "quest_lead",
+    "quest_lead", "quest_cross_review",
     "review_memories_from", "setup_agents", "quest_roles", "quest_agents",
 )
 _MERGED_TABLES = ("quest_roles", "quest_agents")
@@ -342,6 +352,8 @@ def _config_from_raw(raw: dict) -> CognoiaConfig:
         quest_context_tokens=int(raw.get("quest_context_tokens", defaults.quest_context_tokens)),
         quest_exclusive=str(raw.get("quest_exclusive", defaults.quest_exclusive)),
         quest_lead=str(raw.get("quest_lead", "")).strip() or defaults.quest_lead,
+        quest_cross_review=bool(raw.get("quest_cross_review", defaults.quest_cross_review)),
+        quest_types=_str_dict(raw.get("quest_types")),
         review_memories_from=[str(a) for a in raw.get("review_memories_from", [])]
         if isinstance(raw.get("review_memories_from"), list)
         else [],
@@ -383,7 +395,9 @@ def _parse_quest_agents(raw: object) -> dict[str, QuestAgent]:
                                            sandbox=bool(entry.get("sandbox", False)),
                                            read_dirs=_str_list(entry.get("read_dirs")),
                                            write_dirs=_str_list(entry.get("write_dirs")),
-                                           env=_str_dict(entry.get("env")))
+                                           env=_str_dict(entry.get("env")),
+                                           fallback=str(entry.get("fallback", "")),
+                                           timeout_min=int(entry.get("timeout_min", 0)))
     return agents
 
 
@@ -415,6 +429,8 @@ def save_config(repo_root: Path, cfg: CognoiaConfig) -> Path:
             if not data[key]:
                 data.pop(key)
     data = _without_default_machine_keys(data)
+    if not data.get("quest_types"):
+        data.pop("quest_types", None)
     with path.open("wb") as f:
         tomli_w.dump(data, f)
     return path

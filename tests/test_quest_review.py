@@ -74,7 +74,8 @@ def _project(tmp_path: Path, mode: str = "approve", **reviewer: object) -> Path:
     script.write_text(REVIEWER)
     cmd = shlex.join([sys.executable, str(script), mode])
     agent = QuestAgent(cmd=cmd, sandbox=True, read_dirs=[str(script), sys.prefix], **reviewer)  # type: ignore[arg-type]
-    save_config(root, CognoiaConfig(mode="light", use_vec=False, quest_test_cmd=PASS, quest_agents={
+    save_config(root, CognoiaConfig(mode="light", use_vec=False, quest_test_cmd=PASS, quest_cross_review=True,
+                                    quest_agents={
         "cloud": replace(agent, reviewed_by="mini", reviews="any"),
         "mini": replace(agent, reviewed_by="cloud"),
     }))

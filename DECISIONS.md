@@ -1157,3 +1157,13 @@
   - parecer em arquivo (o revisor precisaria de escrita);
   - campo "complexidade" à parte (só servia para escolher o revisor).
 - **Limites:** a rede continua aberta para o agente, que pode enviar o que lê, inclusive a própria chave. Projetos cujos testes precisam de rede ou Docker acabam com o líder. O sandbox é só Linux.
+
+## ADR-099: o líder revisa por padrão, tipos de missão, `fallback` e `quest setup` (2026-12-31)
+
+- **Contexto:** o usuário quer rotear por tipo (código no modelo local, pesado na nuvem), o Claude revisando, três executores (local, pago, gratuito), tudo montado uma vez e reaproveitado em outros projetos.
+- **Revisão:** `quest_cross_review` desligado por padrão: o que um executor com entrada em `quest_agents` faz espera o `quest_lead`; `reviewed_by` só vale com a opção ligada. Substitui o padrão do ADR-098.
+- **Tipos:** `[quest_types]` no projeto; `--type` (ou o nome em `to`) escolhe o destino ao postar. Sem coluna nova no quadro.
+- **`fallback`:** agente que sai com erro entrega a missão ao outro executor, com o commit parcial; evento `fallback`; quem já falhou não a recebe de novo. O Cline 3.0.77 sai com 1 em modelo inválido e cota esgotada (testado), então o código de saída basta.
+- **`quest setup`:** máquina na configuração do usuário (só se não houver executor), projeto em `[quest_types]` (acrescentado ao fim, mantendo comentários) e bloco marcado no `CLAUDE.md`. Pago e gratuito usam o mesmo `--data-dir`: três chamadas simultâneas funcionaram.
+- **Rejeitado:** reconhecer "cota esgotada" pelo texto (cada provedor escreve de um jeito); `fallback` ligado por padrão (gratuito para pago gasta dinheiro); campo de tipo no quadro.
+- **Limites:** o sandbox não expõe a GPU; Blender não foi testado. O gratuito e o pago leem a mesma chave.

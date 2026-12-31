@@ -56,6 +56,7 @@ def post(
     priority: Annotated[int, typer.Option("--priority", "-P", help="0 (highest) to 4.")] = 2,
     parent: Annotated[str | None, typer.Option("--parent", help="Parent quest id (sub-mission).")] = None,
     target: Annotated[list[str] | None, typer.Option("--target", "-t", help="Graph node id or file (repeatable).")] = None,
+    type_: Annotated[str, typer.Option("--type", help="Mission type of [quest_types]; says who does it (--to wins).")] = "",
     complex_: Annotated[bool, typer.Option("--complex", help="Leave the review to the lead (quest_lead, default claude-code).")] = False,
     reviewer: Annotated[str, typer.Option("--reviewer", help="Who reviews it (default: the reviewed_by of whoever does it).")] = "",
     as_: AsOpt = None,
@@ -66,10 +67,20 @@ def post(
     if complex_ and reviewer:
         console.print("[red]use --complex or --reviewer, not both[/red]")
         raise typer.Exit(1)
-    q = _run(path, lambda b: b.post(title, actor=actor, body=body, accept=accept, to=to,
-                                     priority=priority, parent=parent, targets=target,
-                                     reviewer=b.lead if complex_ else reviewer))
+    def create(b: QuestBoard) -> Quest:
+        if type_ and type_ not in b.types:
+            raise QuestError(f"no mission type {type_!r}: [quest_types] has {', '.join(b.types) or 'none'}")
+        return b.post(title, actor=actor, body=body, accept=accept, to=to or b.types.get(type_, ""),
+                      priority=priority, parent=parent, targets=target,
+                      reviewer=b.lead if complex_ else reviewer)
+
+    q = _run(path, create)
     _done(q, "posted")
+    from cognoia.cli._common import resolve_root
+    from cognoia.quests.checks import uncommitted_warning
+
+    if warning := uncommitted_warning(resolve_root(path)):
+        console.print(f"warning: {warning}", style="yellow", markup=False)
 
 
 @quest_app.command("board")
@@ -279,7 +290,7 @@ def run(
                 raise typer.Exit(1) from exc
         if outcome is not None:
             done += 1
-            style = {"review": "yellow", "done": "green"}.get(outcome.status, "red")
+            style = {"review": "yellow", "done": "green", "open": "cyan"}.get(outcome.status, "red")
             console.print(f"[{style}]{outcome.quest} -> {outcome.status}[/] ({outcome.branch})")
         if qid or once:
             break
@@ -289,6 +300,24 @@ def run(
             time.sleep(interval)
     if not done:
         console.print(f"No quest waiting for {actor} (posted --to {to}).")
+
+
+@quest_app.command("setup")
+def setup(
+    type_: Annotated[list[str] | None, typer.Option("--type", help="name=agent: who does a mission type (repeatable).")] = None,
+    path: PathOpt = Path("."),
+) -> None:
+    """Set up orchestration here: mission types, rules for Claude Code, and this machine's runners if missing."""
+    from cognoia.cli._common import resolve_root
+    from cognoia.quests.scaffold import scaffold
+
+    try:
+        done = scaffold(resolve_root(path), type_ or [])
+    except ValueError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(1) from exc
+    for line in done:
+        console.print(line, markup=False, soft_wrap=True)
 
 
 @quest_app.command("clean")

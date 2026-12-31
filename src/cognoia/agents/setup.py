@@ -175,13 +175,13 @@ def _set_cline_mcp(root: Path, entry: dict[str, Any]) -> Path | None:
     return _merge_json_file(path, lambda d: d.setdefault("mcpServers", {}).__setitem__(key, entry))
 
 
-def _upsert_block(path: Path, block: str) -> Path:
+def _upsert_block(path: Path, block: str, markers: tuple[str, str] = (AGENTS_MD_START, AGENTS_MD_END)) -> Path:
     """Insert Cognoia's marked block, or refresh it in place; the rest of the file is untouched."""
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
     fresh = block.strip("\n")
-    start, end = existing.find(AGENTS_MD_START), existing.find(AGENTS_MD_END)
+    start, end = existing.find(markers[0]), existing.find(markers[1])
     if start != -1 and end != -1:
-        updated = existing[:start] + fresh + existing[end + len(AGENTS_MD_END) :]
+        updated = existing[:start] + fresh + existing[end + len(markers[1]) :]
     else:
         sep = "" if not existing or existing.endswith("\n") else "\n"
         updated = existing + sep + ("\n" if existing.strip() else "") + fresh + "\n"

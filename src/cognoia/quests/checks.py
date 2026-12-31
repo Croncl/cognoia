@@ -28,7 +28,7 @@ from cognoia.quests.board import Quest, QuestBoard, QuestError
 
 CHECK_TAG = "[submit check]"
 # Events that take a quest off the straight path from claim to approval.
-SETBACKS = frozenset({"reject", "reject+block", "block", "release"})
+SETBACKS = frozenset({"reject", "reject+block", "block", "release", "fallback"})
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -45,6 +45,18 @@ def unmerged(board: QuestBoard) -> list[Quest]:
     out = _git(main, "for-each-ref", "--no-merged=HEAD", "--format=%(refname:short)", "refs/heads").stdout
     names = set(out.splitlines())
     return [q for q in done if q.branch in names]
+
+
+def uncommitted_warning(repo_root: Path) -> str:
+    """What the main checkout has not committed: a quest starts from HEAD, so its runner does
+    not see it (ADR-099). '' when there is nothing, or no git."""
+    main = main_worktree_root(repo_root) or repo_root
+    proc = _git(main, "status", "--porcelain", "-z", "--no-renames", "--", ".", ":(exclude).cognoia")
+    files = [row[3:] for row in proc.stdout.split("\0") if row] if proc.returncode == 0 else []
+    if not files:
+        return ""
+    some = ", ".join(files[:3]) + (", ..." if len(files) > 3 else "")
+    return f"{len(files)} uncommitted change(s) ({some}): the runner starts from HEAD and will not see them"
 
 
 def _target_paths(targets: list[str]) -> list[str]:

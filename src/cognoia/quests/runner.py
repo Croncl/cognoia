@@ -8,7 +8,7 @@ For each quest the runner:
 3. writes the mission (quest, acceptance criteria, reviewer notes, graph context) to a file
    and runs the configured agent CLI there (`quest_agent_cmd`, e.g. Qwen Code or opencode
    pointed at a local model), with a timeout;
-4. commits whatever the agent left uncommitted, runs `quest_test_cmd` and submits the quest
+4. if the agent failed and names a `fallback`, hands the quest to it; else commits whatever the agent left uncommitted, runs `quest_test_cmd` and submits the quest
    for review with the diffstat, the test outcome and the end of the agent's output.
 
 An agent that changed nothing gets the quest blocked with a note, not resubmitted forever.
@@ -40,6 +40,7 @@ from cognoia.config import (
 from cognoia.memory_engine.safety import find_secrets, redact_secrets
 from cognoia.quests import sandbox
 from cognoia.quests.board import Quest, QuestBoard, QuestError, recipients
+from cognoia.quests.checks import uncommitted_warning
 from cognoia.quests.locks import machine_slot
 
 LOCAL = "local"
@@ -64,7 +65,7 @@ class RunnerConfigError(RunnerError):
 @dataclass
 class RunOutcome:
     quest: str
-    status: str  # review | blocked | error
+    status: str  # review | blocked | open (handed to the fallback) | error
     branch: str
     worktree: Path
     agent_exit: int | None
@@ -205,7 +206,11 @@ def build_prompt(
         parts += ["", "## Acceptance criteria", quest.accept]
     if quest.targets:
         parts += ["", "## Start from", *[f"- {t}" for t in quest.targets]]
-    rejections = [e for e in board.events(quest.id) if e["event"].startswith("reject")]
+    events = board.events(quest.id)
+    if any(e["event"] == "fallback" for e in events):
+        parts += ["", "## Another runner stopped before finishing",
+                  "What it did is already in this branch, maybe incomplete. Check it and finish the quest."]
+    rejections = [e for e in events if e["event"].startswith("reject")]
     if rejections:
         parts += ["", "## A reviewer sent the previous attempt back",
                   "The previous attempt is already in this branch. Fix what the reviewer asked:",
@@ -378,6 +383,16 @@ def next_quest(board: QuestBoard, actor: str, target: str) -> Quest | None:
     return None
 
 
+def fallback_for(board: QuestBoard, qid: str, actor: str, named: QuestAgent | None,
+                 agent_exit: int | None) -> str:
+    """The runner to hand a failed quest to, '' for none: the agent has to end with an error (a
+    timeout is not one), and nobody who already failed on it gets it again."""
+    if named is None or not named.fallback or agent_exit in (0, None):
+        return ""
+    failed = {e["actor"] for e in board.events(qid) if e["event"] == "fallback"}
+    return "" if named.fallback in failed | {actor} else named.fallback
+
+
 def _safe(text: str) -> str:
     return redact_secrets(text) if find_secrets(text) else text
 
@@ -441,7 +456,8 @@ def _run_quest_unlocked(
     named = cfg.quest_agents.get(actor) or cfg.quest_agents.get(target)
     agent_cmd = agent_cmd if agent_cmd is not None else (named.cmd if named else cfg.quest_agent_cmd)
     test_cmd = test_cmd if test_cmd is not None else cfg.quest_test_cmd
-    timeout_s = 60 * (timeout_min if timeout_min is not None else cfg.quest_timeout_min)
+    own_timeout = named.timeout_min if named else 0
+    timeout_s = 60 * (timeout_min if timeout_min is not None else own_timeout or cfg.quest_timeout_min)
     window = context_tokens if context_tokens is not None else (
         named.context_tokens if named else cfg.quest_context_tokens)
     label = "" if model else named.model if named and named.cmd == agent_cmd else ""
@@ -468,6 +484,8 @@ def _run_quest_unlocked(
             if quest.status != "claimed":
                 quest = board.claim(quest.id, actor=actor, lease_hours=max(2.0, 2 * timeout_s / 3600))
         echo(f"{quest.id} claimed: {quest.title}")
+        if warning := uncommitted_warning(main):
+            echo(f"warning: {warning}")
 
         try:
             worktree, branch, base = ensure_worktree(main, quest)
@@ -504,6 +522,13 @@ def _run_quest_unlocked(
         changed = [ln for ln in _git(worktree, "diff", "--name-only", f"{base}..HEAD").stdout.splitlines() if ln]
         stat = _git(worktree, "diff", "--stat", f"{base}..HEAD").stdout.strip()
         agent_line = f"agent `{program}` exit {'timeout' if agent_exit is None else agent_exit}, {minutes:.1f} min"
+
+        if other := fallback_for(board, quest.id, actor, named, agent_exit):
+            note = _safe(f"runner: {agent_line}; handed to {other}, {len(changed)} file(s) kept in {branch}.\n"
+                         f"{_tail(agent_out, 6)}")[:1500]
+            board.hand_over(quest.id, actor=actor, to=other, note=note)
+            echo(f"{quest.id} handed to {other}: the agent failed (full output in {agent_log})")
+            return RunOutcome(quest.id, "open", branch, worktree, agent_exit, None, len(changed), note)
 
         if not changed:
             note = _safe(f"runner: the agent changed nothing ({agent_line}); full output in {agent_log}.\n"

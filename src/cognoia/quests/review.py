@@ -230,7 +230,7 @@ def run_review(
     agent = replace(agent, cmd=with_model(agent.cmd, model or agent.model), model=model or agent.model)
     check_agent(agent, agent.cmd)
     test_cmd = test_cmd if test_cmd is not None else cfg.quest_test_cmd
-    timeout_s = 60 * (timeout_min if timeout_min is not None else cfg.quest_timeout_min)
+    timeout_s = 60 * (timeout_min if timeout_min is not None else agent.timeout_min or cfg.quest_timeout_min)
 
     with QuestBoard(main) as board:
         if next_review(board, main, actor, qid) is None:
