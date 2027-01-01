@@ -688,7 +688,7 @@ O executor só faz commit no branch `quest/Q-NNN`; push e merge são seus. Ele p
 
 **Passar adiante quando falha.** `fallback = "cline-local"` na entrada de um executor faz a missão ir para o outro quando o agente termina com erro (cota, modelo inexistente, queda), junto com o que já foi feito. Tempo esgotado não conta, e nenhum executor recebe de volta a missão em que já falhou. Vem desligado. `timeout_min` na entrada dá um limite próprio a cada executor.
 
-**Tarefas pesadas.** Com modelo na nuvem, só o modelo roda fora: Blender e renderização usam o seu computador. Ponha `exclusive = "gpu"` no executor que as recebe, para não disputar memória com o modelo local. No sandbox a GPU não aparece (renderização só por CPU) e programas instalados na sua pasta pessoal precisam entrar em `read_dirs`; não testei com o Blender.
+**Tarefas pesadas.** Com modelo na nuvem, só o modelo roda fora: Blender e renderização usam o seu computador. Ponha `exclusive = "gpu"` no executor que as recebe, para não disputar memória com o modelo local. No sandbox a GPU não aparece (renderização só por CPU) e, dos programas instalados na sua pasta pessoal, só o do próprio executor é liberado sozinho: os outros precisam entrar em `read_dirs`; não testei com o Blender.
 
 ### Revisão cruzada: um executor revisa o outro (ADR-098)
 
@@ -742,7 +742,7 @@ Antes de perguntar ao modelo, o executor roda os testes de novo, num checkout li
 - **Instruções no diff não valem.** O revisor roda, só para leitura, no commit de onde o trabalho partiu, então regras (`.clinerules`, `AGENTS.md`) criadas pela branch não são carregadas. O parecer leva um código sorteado a cada revisão. Isso reduz o risco, mas um modelo pequeno ainda pode errar o julgamento.
 - **O Cline nunca usa Claude.** O modelo padrão do Cline é um Claude, por isso um comando `cline` sem `-P` e `-m`, com modelo ou provedor Claude/Anthropic, ou com `openrouter/auto`, é recusado antes de pegar a missão. `{model}` no comando recebe o `model` da entrada ou `quest run --model`.
 
-**Sandbox (`sandbox = true`, só Linux, precisa do `bwrap`).** O agente só escreve na worktree e em `write_dirs`. A pasta pessoal, outros discos, `/run` (Docker) e o resto do checkout principal, com o quadro e o `.env`, ficam invisíveis, menos as pastas de ferramentas e `read_dirs`. As variáveis do seu terminal não passam (use `env`, nunca para chaves). Os testes rodam sem rede. É obrigatório para `--review` e opcional para os demais. Limite: o agente precisa da rede para falar com o modelo, então ainda pode enviar para fora o que consegue ler, inclusive a própria chave. Use uma chave separada, com limite de gasto.
+**Sandbox (`sandbox = true`, só Linux, precisa do `bwrap`).** O agente só escreve na worktree e em `write_dirs`. A pasta pessoal, outros discos, `/run` (Docker) e o resto do checkout principal, com o quadro e o `.env`, ficam invisíveis, menos as pastas de ferramentas, o que o programa do executor precisa para iniciar (as pastas `bin` e o `node_modules` dele e do interpretador) e `read_dirs`. As variáveis do seu terminal não passam (use `env`, nunca para chaves). Os testes rodam sem rede. É obrigatório para `--review` e opcional para os demais. Limite: o agente precisa da rede para falar com o modelo, então ainda pode enviar para fora o que consegue ler, inclusive a própria chave. Use uma chave separada, com limite de gasto.
 
 Outros executores, com as credenciais que já estão nas pastas deles:
 

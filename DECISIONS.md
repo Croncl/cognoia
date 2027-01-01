@@ -1167,3 +1167,10 @@
 - **`quest setup`:** máquina na configuração do usuário (só se não houver executor), projeto em `[quest_types]` (acrescentado ao fim, mantendo comentários) e bloco marcado no `CLAUDE.md`. Pago e gratuito usam o mesmo `--data-dir`: três chamadas simultâneas funcionaram.
 - **Rejeitado:** reconhecer "cota esgotada" pelo texto (cada provedor escreve de um jeito); `fallback` ligado por padrão (gratuito para pago gasta dinheiro); campo de tipo no quadro.
 - **Limites:** o sandbox não expõe a GPU; Blender não foi testado. O gratuito e o pago leem a mesma chave.
+
+## ADR-100: o sandbox libera o que o programa do executor precisa para iniciar (2026-12-31)
+
+- **Contexto:** com `npm -g` num prefixo da pasta pessoal e o Node descompactado nela, o `bwrap` não achava o `cline` (`execvp cline: No such file or directory`). O runner bloqueou 46 missões em menos de um minuto. O `read_dirs` gerado pelo `quest setup` só cobria o pacote, não o atalho nem o Node.
+- **Decisão:** `sandbox.wrap` segue os links do programa e o interpretador do shebang e monta, só para leitura, as pastas `bin` e `node_modules` do caminho. Vale para configurações já existentes, sem mudá-las.
+- **Limite de exposição:** só pastas com esses dois nomes, só dentro do que o sandbox esconde, nunca dentro nem acima do checkout principal.
+- **Rejeitado:** montar o prefixo inteiro (`~/.local` tem dados e chaves de outros executores); corrigir só o `quest setup` (não alcança quem já configurou).

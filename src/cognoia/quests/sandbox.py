@@ -8,7 +8,9 @@ and `/tmp` are empty; what the job needs is mounted back:
 - the worktree (writable for a runner, read-only for a reviewer), its `.git` file read-only;
 - the repository's `.git`, `.venv` and `node_modules`, read-only. The rest of the main checkout,
   with the questboard and untracked files such as `.env`, is not there at all;
-- the usual tool folders of the home, and the agent's own `read_dirs` / `write_dirs`.
+- the usual tool folders of the home, and the agent's own `read_dirs` / `write_dirs`;
+- what the program to run needs to start: the `bin` folders along its links and its interpreter's,
+  and its `node_modules` (`npm -g` and Node unpacked in the home live outside the usual folders).
 
 What it does not do: an agent needs the network to reach its model, so it can still send away
 what it can read. Tests get no network.
@@ -47,6 +49,47 @@ def _expand(paths: Iterable[str]) -> list[Path]:
     return [Path(os.path.abspath(os.path.expanduser(p))) for p in paths]
 
 
+def _interpreter(program: Path) -> str | None:
+    """The interpreter of a script: `node` of `#!/usr/bin/env node`, or the path of the shebang."""
+    try:
+        with program.open("rb") as file:
+            line = file.readline(256)
+    except OSError:
+        return None
+    words = line[2:].decode(errors="replace").split() if line.startswith(b"#!") else []
+    if words and Path(words[0]).name == "env":
+        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+    return words[0] if words else None
+
+
+def program_dirs(program: str, main: Path) -> list[Path]:
+    """The folders `program` needs to start, when the home or `/tmp` hides them.
+
+    Only folders named `bin` or `node_modules`, never one inside or above the main checkout: a
+    program in some other folder of the home still has to be named in `read_dirs`."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+    todo: list[str] = [program]
+    while todo:
+        name = shutil.which(todo.pop())
+        if name is None or not os.path.isabs(name):
+            continue
+        path = Path(os.path.abspath(name))
+        while path not in seen:
+            seen.add(path)
+            modules = next((p for p in reversed(path.parents) if p.name == "node_modules"), None)
+            found += [d for d in (modules, path.parent) if d is not None and d.name in ("bin", "node_modules")]
+            if not path.is_symlink():
+                if interpreter := _interpreter(path):
+                    todo.append(interpreter)
+                break
+            path = Path(os.path.normpath(path.parent / os.readlink(path)))
+    main = main.resolve()
+    return [d for d in dict.fromkeys(found)
+            if not (d.resolve().is_relative_to(main) or main.is_relative_to(d.resolve()))
+            and any(d.is_relative_to(hidden) for hidden in HIDDEN)]
+
+
 def wrap(
     argv: list[str],
     *,
@@ -72,7 +115,8 @@ def wrap(
     resolv = Path("/etc/resolv.conf").resolve()
     if resolv.is_relative_to("/run"):
         cmd += ["--ro-bind-try", str(resolv), str(resolv)]
-    for p in [*_expand(TOOL_DIRS), *(main / d for d in REPO_DIRS)]:
+    tools = [*_expand(TOOL_DIRS), *program_dirs(argv[0], main)]
+    for p in [*tools, *(main / d for d in REPO_DIRS)]:
         cmd += ["--ro-bind-try", str(p), str(p)]
     cmd += ["--bind" if writable else "--ro-bind", str(worktree), str(worktree)]
     if (worktree / ".git").exists():  # rewriting it would point the runner's git elsewhere
